@@ -4631,6 +4631,10 @@ function createVnModeController() {
     // (its arrow keys swipe) and can stop them.
     window.addEventListener('keydown', (event) => {
         if (!vnEnabled || !host.classList.contains('active')) return;
+        // A minigame (Nonstop Debate, Rebuttal Showdown...) hides the box but
+        // leaves VN mode on; its own keys (Space fires at White Noise, Enter
+        // holds a lie...) must not be swallowed as "next line".
+        if (document.body.classList.contains('dangan-minigame-active')) return;
         if (transcriptOpen) {
             if (event.key !== 'Escape') return;
             if (transcriptSelecting) setTranscriptSelecting(false);
@@ -14331,6 +14335,7 @@ jQuery(async () => {
         tbcycle: document.getElementById("trial_sfx_tbcycle"),
         tbmiss: document.getElementById("trial_sfx_tbmiss"),
         countersfx: document.getElementById("trial_sfx_counter"),
+        screenbreak: document.getElementById("trial_sfx_screenbreak"),
         tb_shot: document.getElementById("trial_sfx_tb_shot"),
         tb_spent: document.getElementById("trial_sfx_tb_spent"),
         rejected_shot: document.getElementById("trial_sfx_rejected_shot"),

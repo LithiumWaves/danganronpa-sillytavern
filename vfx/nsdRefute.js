@@ -348,7 +348,7 @@ async function shatterGlass(layer, cutin, impactX, impactY, playSfx, token) {
     }
     layer.appendChild(cracks);
     cracks.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 70, fill: "forwards" });
-    playSfx?.("trust_shatter");
+    playSfx?.("screenbreak");
     await token.delay(170);
     if (token.skipped) return;
 

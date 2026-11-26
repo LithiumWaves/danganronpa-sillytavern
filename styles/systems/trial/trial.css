@@ -2436,3 +2436,19 @@ body.dangan-mpd-active #dangan-bullet-intro-cylinder .dangan-cyl-line {
 .dangan-suspect-refresh-btn:hover {
     color: #00ffff;
 }
+
+/* Counter refute sequence: only the Counter / BREAK banners on screen.
+   (visibility, so it also beats the debug controls' display:flex !important) */
+body.dangan-nsd-refuting .dangan-trial-top-left,
+body.dangan-nsd-refuting .dangan-trial-bottom-left,
+body.dangan-nsd-refuting #dangan-nsd-timer-wrap,
+body.dangan-nsd-refuting #dangan-nsd-status-bar,
+body.dangan-nsd-refuting #dangan-nsd-hearts,
+body.dangan-nsd-refuting #dangan-concentrate-stars,
+body.dangan-nsd-refuting #dangan-xp-popup,
+body.dangan-nsd-refuting #dangan-levelup-popup,
+body.dangan-nsd-refuting #monocoin-toast,
+body.dangan-nsd-refuting #dangan-hud-topright,
+body.dangan-nsd-refuting #trust-debug-controls {
+    visibility: hidden !important;
+}

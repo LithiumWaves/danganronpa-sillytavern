@@ -6008,11 +6008,11 @@ ${historyText}
             setTimeout(() => parentStatement.remove(), 250);
         }
 
-        // 3. Award XP for completing the debate
+        // 3. XP for completing the debate (awarded once the refute sequence or
+        //    banner is over, so its popup doesn't sit on top of the cut-in)
         const isMpd = currentState === TrialPhases.MASS_PANIC_DEBATE;
         const xpKey = isMpd ? 'massPanicDebate' : 'nonStopDebate';
         const xpAmount = xpRewards?.[xpKey] ?? (isMpd ? 18 : 15);
-        awardXp?.(xpAmount, isMpd ? 'mass panic debate completed' : 'non-stop debate completed');
 
         // 4. Show the refute sequence, or the PERJURY / LIE banner
         const refutedText = wp.textContent;
@@ -6020,6 +6020,7 @@ ${historyText}
             ? playCounterRefute(wp, parentStatement, targetX, targetY)
             : showTrialBanner(bannerType);
         played.then(() => {
+            awardXp?.(xpAmount, isMpd ? 'mass panic debate completed' : 'non-stop debate completed');
             setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
             showExplanationUI(currentBullet, refutedText);
         });
@@ -6027,6 +6028,8 @@ ${historyText}
 
     async function playCounterRefute(wp, statement, x, y) {
         refuteFreeze = true;
+        // Only the Counter / BREAK banners on screen while it plays.
+        document.body.classList.add('dangan-nsd-refuting');
         try {
             // No player portrait on the Counter band for now (counter.png alone).
             await playRefuteSequence({
@@ -6045,6 +6048,7 @@ ${historyText}
             await showTrialBanner('counter').catch(() => {});
         } finally {
             refuteFreeze = false;
+            document.body.classList.remove('dangan-nsd-refuting');
             statement?.remove();
         }
     }
