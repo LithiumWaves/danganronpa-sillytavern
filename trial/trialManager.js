@@ -1834,6 +1834,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             heading: 'Minigames',
             items: [
                 { cmd: '/nonstopdebate', desc: 'Force-starts a Non-Stop Debate with manually provided lines. Each line supports [[weak spot]] and ((agreement)) markup.', opts: ['s1-q … s8-q (at least one required) — Dialogue lines for sections 1–8', '(unnamed) — Shorthand for a single-line debate'] },
+                { cmd: '/nonstopdebatetest', desc: 'Debug: starts a Non-Stop Debate where every line uses a different expression from the speaker\'s own sprites, to check sprite changes. A toast lists the expressions in order.', opts: ['speakers — How many characters speak (1–8, default 4)', 'lines — Lines in a row per speaker, each a different expression (1–4, default 2)'] },
                 { cmd: '/masspanicdebate', desc: 'Starts a Mass Panic Debate with up to 8 scenarios. Each scenario requires all three columns; mark the weak spot in one column with [[brackets]].', opts: ['sc1-c1-q … sc8-c3-q (at least one full scenario) — Dialogue text', 'sc1-c1-speaker … sc8-c3-speaker — Speaker name per column'] },
                 { cmd: '/interjection', desc: 'Plays the rebuttal interjection cinematic, switches BGM to the configured INTERJECTION track(s), then the interjector replies.', opts: ['character — Character name for the interjection sprite (defaults to last speaker)'] },
                 { cmd: '/rebuttalshowdown', desc: 'Starts a Rebuttal Showdown — cut through scrolling statements, then land the correct Truth Blade on the weak point.', opts: ['opponent — Opponent character name (defaults to last speaker)', 'player — Player character name (defaults to Prome player profile)', 's1-q … sN-q — Statement phrases (auto-split into chunks)'] },
@@ -2895,6 +2896,12 @@ ${historyText}
         }
     }
 
+    // Living characters who can speak in a debate (no hosts, dead, missing or silenced).
+    function getDebateSpeakerPool() {
+        return getChatCardMembers().map(s => s.name).filter(Boolean)
+            .filter(n => !isCharacterDead(n) && !isCharacterMissing(n) && !isSilenced(n) && !isNonPlayer(n));
+    }
+
     async function debugStartNonStopDebateWithLines(lines) {
         const list = Array.isArray(lines) ? lines.map(l => {
             if (l && typeof l === 'object') {
@@ -2902,22 +2909,24 @@ ${historyText}
                     text: String(l.text || '').trim(),
                     speaker: String(l.speaker || '').trim(),
                     whiteNoise: normalizeWhiteNoise(l.whiteNoise),
+                    // Optional explicit expression; otherwise guessed from the text.
+                    emotion: String(l.emotion || '').trim().toLowerCase(),
                 };
             }
-            return { text: String(l || '').trim(), speaker: '', whiteNoise: null };
+            return { text: String(l || '').trim(), speaker: '', whiteNoise: null, emotion: '' };
         }).filter(e => e.text) : [];
         if (!list.length) return false;
 
         await promptMinigameTutorial("nonStopDebate");
 
-        const speakers = getChatCardMembers().map(s => s.name).filter(Boolean).filter(n => !isCharacterDead(n) && !isCharacterMissing(n) && !isSilenced(n) && !isNonPlayer(n));
+        const speakers = getDebateSpeakerPool();
         const speakerPool = speakers.length ? speakers : ['???'];
 
         debateHistoryBeforeDebate = [...persistentDebateHistory];
         persistentDebateHistory = [];
         debateSeatingPlan = null;
         currentDebateSections = Math.min(24, Math.max(1, list.length));
-        preparedDebateSections = list.slice(0, currentDebateSections).map(({ text, speaker, whiteNoise }) => {
+        preparedDebateSections = list.slice(0, currentDebateSections).map(({ text, speaker, whiteNoise, emotion }) => {
             // If an explicit speaker is dead or is Monokuma, pick a living one instead
             const speakerName = (speaker && !isCharacterDead(speaker) && !isCharacterMissing(speaker) && !isNonPlayer(speaker))
                 ? speaker
@@ -2932,7 +2941,7 @@ ${historyText}
 
             const parts = splitStatementIntoParts(normalized).map(p => ({
                 ...p,
-                emotion: inferEmotionFromText(p.text),
+                emotion: emotion || inferEmotionFromText(p.text),
             }));
             return { speakerName, statement: normalized, parts, whiteNoise: whiteNoise || null };
         });
@@ -9025,6 +9034,7 @@ JUDGMENT RULES:
             setState(TrialPhases.MASS_PANIC_DEBATE);
         },
         debugStartNonStopDebateWithLines,
+        getDebateSpeakerPool,
         onMessageSent,
         getState: () => currentState,
         refreshTrialBadge,

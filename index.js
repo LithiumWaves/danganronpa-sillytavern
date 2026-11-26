@@ -76,6 +76,7 @@ import { deleteSprite as deleteSpriteFile, fetchSprites as fetchSpriteFiles, ini
 import {
     EXACT_SPRITE_LABELS,
     MANAGED_SPRITES,
+    SPECIAL_SPRITES,
     displayStem,
     expressionLabelsFromSprites,
     resolveEmotionPath,
@@ -21863,6 +21864,62 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
     },
     unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Character name, or next / prev', typeList: [ARGUMENT_TYPE.STRING], isRequired: true })],
     helpString: 'During a Class Trial, points the camera at a character (or Monokuma) without moving the chat. <code>/trialfocus next</code> and <code>/trialfocus prev</code> step around the seats. The next message moves the camera back to its speaker.',
+}));
+
+// Debug: a Nonstop Debate where every line uses a different expression the
+// speaker actually has a sprite for, so sprite changes (2D and 3D) are easy
+// to check. Each speaker gets several lines in a row (same speaker, new face)
+// before the next speaker takes over (new speaker, new face).
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'nonstopdebatetest',
+    callback: async (args) => {
+        if (!trialManager?.getDebateSpeakerPool) return '';
+        const speakerCount = Math.min(8, Math.max(1, Number(args.speakers) || 4));
+        const linesEach = Math.min(4, Math.max(1, Number(args.lines) || 2));
+        const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+        const pool = shuffle([...trialManager.getDebateSpeakerPool()]).slice(0, speakerCount);
+        if (!pool.length) {
+            toastr.warning('No living characters to speak. Run this in a trial group chat.', 'Danganronpa');
+            return '';
+        }
+        const skip = new Set([...SPECIAL_SPRITES, 'neutral'].map(x => x.toLowerCase()));
+        const entries = [];
+        const report = [];
+        const stuck = [];
+        let lastLabel = '';
+        for (const name of pool) {
+            const all = await getAvailableExpressionLabels(name);
+            let labels = shuffle(all.filter(l => !skip.has(String(l).toLowerCase())));
+            if (!labels.length) labels = all.length ? [...all] : ['neutral'];
+            if (labels.length < 2) stuck.push(name);
+            // Don't open on the face the previous speaker ended with.
+            if (labels.length > 1 && labels[0] === lastLabel) labels.push(labels.shift());
+            const picked = [];
+            for (let i = 0; i < linesEach && entries.length < 24; i++) {
+                const label = labels[i % labels.length];
+                picked.push(label);
+                entries.push({
+                    speaker: name,
+                    emotion: label,
+                    text: `(${i + 1}/${linesEach}) This is my [[${label}]] expression.`,
+                });
+                lastLabel = label;
+            }
+            report.push(`${name.split(' ')[0]}: ${picked.join(' → ')}`);
+        }
+        if (stuck.length) {
+            toastr.warning(`Only one expression found for ${stuck.join(', ')}, so their sprite can't change between lines.`, 'Danganronpa', { timeOut: 8000 });
+        }
+        toastr.info(report.join('<br>'), 'Expression test', { timeOut: 10000, escapeHtml: false });
+        trialManager.debugStartNonStopDebateWithLines(entries);
+        return '';
+    },
+    namedArguments: [
+        SlashCommandNamedArgument.fromProps({ name: 'speakers', description: 'How many characters speak (1-8, default 4)', typeList: [ARGUMENT_TYPE.NUMBER] }),
+        SlashCommandNamedArgument.fromProps({ name: 'lines', description: 'Lines in a row per speaker, each with a different expression (1-4, default 2)', typeList: [ARGUMENT_TYPE.NUMBER] }),
+    ],
+    helpString: 'Debug: starts a Nonstop Debate where every line uses a different expression from the speaker\'s own sprite folder (neutral is skipped). Each speaker says several lines in a row, then the next speaker takes over, so both kinds of sprite change are exercised. A toast lists the expressions in order. Example: <code>/nonstopdebatetest speakers=5 lines=3</code>',
 }));
 
 // ── Rebuttal Showdown sized commands ────────────────────────────────────────
