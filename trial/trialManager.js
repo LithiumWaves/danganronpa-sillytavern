@@ -5,7 +5,7 @@ import { attachCursorSway } from "../vfx/cursorSway.js";
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml } from "../vfx/nsdStatementLayout.js";
-import { playRefuteSequence, preloadRefuteAssets } from "../vfx/nsdRefute.js";
+import { playRefuteSequence, preloadRefuteAssets, playStartBanner } from "../vfx/nsdRefute.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 
 export const TrialPhases = {
@@ -132,7 +132,7 @@ export function createTrialManager(deps) {
     // True while the refute sequence plays: statements, white noise, the
     // camera drift and the debate timer all hold still (V3's hit-stop).
     let refuteFreeze = false;
-    function debateDelta(dt) { return refuteFreeze ? 0 : dt * speedModifier; }
+    function debateDelta(dt) { return (refuteFreeze || nsdAsidePlaying) ? 0 : dt * speedModifier; }
     let revolverAngle  = 0;
     let revolverTarget = 0;
     let revolverSpinRaf = null;
@@ -264,6 +264,7 @@ export function createTrialManager(deps) {
     let lieGenerationPromise = null; // kicked off at scan start, awaited at completion
     let nsdLieLoading = false;       // true while awaiting the generated lie
     let nsdIntroPlaying = false;     // true during pre-intro + bullet intro — blocks fires
+    let nsdAsidePlaying = false;     // loop-end protagonist aside: debate clock stopped
 
     function showLieLoadingState() {
         const activeCartridge = document.querySelector('.dangan-bullet-cartridge--active');
@@ -574,6 +575,7 @@ export function createTrialManager(deps) {
         document.body.classList.toggle('dangan-nsd-running', isNsd);
         gcp3d?.setTimeScale(isNsd ? debateDelta : null);
         if (wasDebate && !isDebate) {
+            document.body.classList.remove('dangan-nsd-concentrating');
             cleanupNSDListeners();
             resetChunkCamera();
             endDebateSession?.();
@@ -1092,6 +1094,8 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         const wasFastForward = speedModifier > 1.0;
         speedModifier = mod;
         const isFastForward  = mod > 1.0;
+        // Concentration grades the scene (room, cast, statements) green, as in V3.
+        document.body.classList.toggle('dangan-nsd-concentrating', mod < 1.0);
 
         if (isFastForward && !wasFastForward) {
             if (!ffAudio) {
@@ -1511,6 +1515,9 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 <div id="dgn-fx-seating-list" class="dgn-fx-seating-circle"></div>
                 <div class="dgn-fx-seating-hint" id="dgn-fx-seating-hint" style="display:none">Click two seats to swap, then Save.</div>
             </div>
+            <div class="dgn-fx-focus-row" title="After each full loop of a Nonstop Debate, your character thinks out loud before the loop restarts (V3).">
+                <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-nsd-aside"><span class="dgn-fx-seating-label">Debate Loop Aside</span></label>
+            </div>
             <div class="dgn-fx-focus-row" title="Point the camera at someone without moving the chat. Also Shift+←/→, or click a seat above.">
                 <span class="dgn-fx-seating-label">Camera Focus</span>
                 <div class="dgn-fx-seating-actions">
@@ -1580,6 +1587,18 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
 
         // ── 3D Courtroom section ─────────────────────────────────────────
         wireCourtroom3dControls(fxSection);
+
+        // ── Nonstop Debate loop aside toggle ─────────────────────────────
+        const asideEl = fxSection.querySelector('#dgn-fx-nsd-aside');
+        if (asideEl) {
+            asideEl.checked = isNsdLoopAsideOn();
+            asideEl.addEventListener('change', () => {
+                const root = extensionSettings?.[extensionName];
+                if (!root) return;
+                root.nsdLoopAside = asideEl.checked;
+                saveSettingsDebounced?.();
+            });
+        }
 
         // ── Camera focus (independent of the dialogue) ───────────────────
         fxSection.querySelector('.dgn-fx-focus-row')?.addEventListener('click', (e) => {
@@ -4165,7 +4184,7 @@ ${historyText}
         startConcentrateLoop();
 
         nsdIntroPlaying = true;
-        playNsdPreIntro().then(() => showBulletIntroScreen()).then(() => {
+        playNsdPreIntro().then(() => playNsdStart()).then(() => showBulletIntroScreen()).then(() => {
             nsdIntroPlaying = false;
             if (currentState === TrialPhases.MASS_PANIC_DEBATE) {
                 startMassPanicDebatePlayback();
@@ -4181,6 +4200,94 @@ ${historyText}
         });
     }
 
+    // "START!" over a fast sweep along the ring (3D), as V3 does after the
+    // Nonstop Debate title and again when a loop restarts.
+    function playNsdStart() {
+        const isMpd = currentState === TrialPhases.MASS_PANIC_DEBATE;
+        if (gcp3d && !isMpd) { gcp3d.ringSweep(); gcp3dSwoopPending = true; }
+        return playStartBanner({ isMpd }).catch(() => {});
+    }
+
+    // ── Loop-end aside ───────────────────────────────────────────────────
+    // After every full loop of statements the player thinks out loud in a
+    // dialogue box (V3), then the loop restarts with "START!". Toggleable.
+    const NSD_ASIDE_LINES = [
+        "There's definitely a contradiction in one of those statements...",
+        "If I present the right evidence, I can blow that contradiction away...",
+        "Something they said doesn't add up. I just have to find it.",
+        "Calm down... Listen to every word. The truth is in there somewhere.",
+        "One of those statements is wrong. I'm sure of it.",
+        "I can't let anything slip past me. Let's hear it again.",
+        "Think... Which statement clashes with what I already know?",
+        "There's a weak point in there. I need to aim for it.",
+        "Wait... something about that didn't sound right.",
+        "Everyone's lives are on the line. I can't miss this.",
+    ];
+    let lastAsideLine = -1;
+
+    function isNsdLoopAsideOn() {
+        return extensionSettings?.[extensionName]?.nsdLoopAside !== false;
+    }
+
+    function playNsdLoopAside() {
+        return new Promise((resolve) => {
+            nsdAsidePlaying = true;
+            nsdIntroPlaying = true; // no shots while the box is up
+            clearAllWhiteNoise();
+            document.body.classList.add('dangan-nsd-aside');
+
+            const playerSlot = gcpSlots.find(s => s.isPlayer);
+            if (gcp3d) {
+                if (playerSlot) gcp3d.cut(playerSlot.name, { drift: false });
+                else gcp3d.wide(0);
+            }
+            const ctx = window.SillyTavern?.getContext?.();
+            const who = getPlayerName() || ctx?.name1 || 'You';
+            let i;
+            do { i = Math.floor(Math.random() * NSD_ASIDE_LINES.length); } while (i === lastAsideLine && NSD_ASIDE_LINES.length > 1);
+            lastAsideLine = i;
+            const line = NSD_ASIDE_LINES[i];
+
+            const box = document.createElement('div');
+            box.id = 'dangan-nsd-aside';
+            box.innerHTML = `<div class="nsd-aside-name"></div><div class="nsd-aside-text"></div>`;
+            box.querySelector('.nsd-aside-name').textContent = who;
+            const textEl = box.querySelector('.nsd-aside-text');
+            document.body.appendChild(box);
+
+            let shown = 0, typeTimer = 0, holdTimer = 0, done = false;
+            const finish = () => {
+                if (done) return;
+                done = true;
+                clearInterval(typeTimer); clearTimeout(holdTimer);
+                document.removeEventListener('keydown', onKey, true);
+                box.classList.add('nsd-aside-out');
+                setTimeout(() => box.remove(), 220);
+                document.body.classList.remove('dangan-nsd-aside');
+                nsdAsidePlaying = false;
+                resolve();
+            };
+            const advance = () => {
+                if (shown < line.length) { shown = line.length; textEl.textContent = line; armHold(); return; }
+                finish();
+            };
+            const armHold = () => { clearTimeout(holdTimer); holdTimer = setTimeout(finish, 2600); };
+            const onKey = (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault(); e.stopImmediatePropagation();
+                advance();
+            };
+            box.addEventListener('click', advance);
+            document.addEventListener('keydown', onKey, true);
+            typeTimer = setInterval(() => {
+                if (currentState !== TrialPhases.NON_STOP_DEBATE) { finish(); return; }
+                shown = Math.min(line.length, shown + 2);
+                textEl.textContent = line.slice(0, shown);
+                if (shown >= line.length) { clearInterval(typeTimer); armHold(); }
+            }, 30);
+        });
+    }
+
     function playNsdPreIntro() {
         return new Promise((resolve) => {
             const src = getAssetUrl('nonstop-pre-intro.webm');
@@ -4188,7 +4295,7 @@ ${historyText}
             if (debateOverlay) debateOverlay.classList.add('nsd-pre-intro');
             // 3D: a real orbit around the courtroom instead of the DOM parade.
             if (gcp3d) {
-                if (currentState === TrialPhases.NON_STOP_DEBATE) { gcp3d.orbit(); gcp3dSwoopPending = true; }
+                if (currentState === TrialPhases.NON_STOP_DEBATE) { gcp3d.overhead(); gcp3dSwoopPending = true; }
                 else gcp3d.wide(0); // Mass Panic Debate keeps its 2D columns over the room
             }
             else paradeController = startSeatingParade();
@@ -5125,9 +5232,20 @@ ${historyText}
         }).then(() => {
             if (currentState !== TrialPhases.NON_STOP_DEBATE) return;
             debatePartIndex++;
+            let loopEnded = false;
             if (debatePartIndex >= parts.length) {
                 debatePartIndex = 0;
                 debateSectionIndex = (debateSectionIndex + 1) % currentDebateSections;
+                loopEnded = debateSectionIndex === 0;
+            }
+            if (loopEnded && isNsdLoopAsideOn()) {
+                playNsdLoopAside()
+                    .then(() => (currentState === TrialPhases.NON_STOP_DEBATE ? playNsdStart() : null))
+                    .then(() => {
+                        nsdIntroPlaying = false;
+                        if (currentState === TrialPhases.NON_STOP_DEBATE) playNextChunk();
+                    });
+                return;
             }
             playbackTimerId = window.setTimeout(playNextChunk, 1200);
         });
@@ -6439,6 +6557,9 @@ JUDGMENT RULES:
     }
 
     function cleanupDebateUI() {
+        document.getElementById('dangan-nsd-aside')?.remove();
+        document.body.classList.remove('dangan-nsd-aside');
+        nsdAsidePlaying = false;
         // Was a debate actually on-screen? syncUI() runs cleanupDebateUI() on
         // IDLE / PRE_DEBATE / TRUTH_BULLET_EXPLANATION — which includes every
         // CHAT_CHANGED via initFromPersistentState(). stopDebatesTrack() fades

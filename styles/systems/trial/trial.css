@@ -2452,3 +2452,68 @@ body.dangan-nsd-refuting #dangan-hud-topright,
 body.dangan-nsd-refuting #trust-debug-controls {
     visibility: hidden !important;
 }
+
+/* Concentration (slow motion): the scene turns green, as in V3. Only the
+   scene layers are graded (3D room + cast, 2D backdrop/portraits, the
+   statements); the HUD keeps its colours. */
+/* (bg-loop keeps its opacity fade for the Monokuma overlay) */
+body.dangan-trial-active #dangan-gcp-bg-loop {
+    transition: filter 220ms ease, opacity 0.55s ease;
+}
+body.dangan-trial-active #dangan-gcp-bg-loop.dangan-gcp-pan {
+    transition: background-position-x 0.5s ease-in-out, opacity 0.55s ease, filter 220ms ease;
+}
+body.dangan-nsd-concentrating #dangan-gcp-bg-loop,
+body.dangan-nsd-concentrating #dangan-nonstop-debate-overlay .dangan-trial-portrait-stage,
+body.dangan-nsd-concentrating .dangan-floating-statement {
+    filter: sepia(1) hue-rotate(60deg) saturate(2.2) brightness(0.95);
+}
+
+/* Loop-end aside: the player's thought in a V3-style dialogue box. */
+body.dangan-nsd-aside .dangan-trial-top-left,
+body.dangan-nsd-aside .dangan-trial-bottom-left,
+body.dangan-nsd-aside #dangan-nsd-timer-wrap,
+body.dangan-nsd-aside #dangan-nsd-status-bar,
+body.dangan-nsd-aside #dangan-nsd-hearts,
+body.dangan-nsd-aside #dangan-concentrate-stars,
+body.dangan-nsd-aside #dangan-trial-reticle {
+    visibility: hidden !important;
+}
+#dangan-nsd-aside {
+    position: fixed;
+    left: 50%;
+    bottom: 5vh;
+    transform: translateX(-50%);
+    width: min(1000px, 90vw);
+    min-height: 92px;
+    padding: 30px 26px 18px;
+    box-sizing: border-box;
+    z-index: 2147483641;
+    background: linear-gradient(180deg, rgba(14, 6, 40, 0.88), rgba(8, 4, 26, 0.94));
+    border: 1px solid rgba(255, 90, 210, 0.75);
+    box-shadow: 0 0 18px rgba(255, 60, 200, 0.35), inset 0 0 24px rgba(90, 40, 200, 0.25);
+    clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
+    cursor: pointer;
+    animation: nsdAsideIn 220ms ease-out both;
+}
+#dangan-nsd-aside.nsd-aside-out {
+    animation: nsdAsideOut 200ms ease-in both;
+}
+#dangan-nsd-aside .nsd-aside-name {
+    position: absolute;
+    top: 6px;
+    left: 22px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 15px;
+    letter-spacing: 0.08em;
+    color: #3fe0ff;
+    text-shadow: 0 0 6px rgba(63, 224, 255, 0.7);
+}
+#dangan-nsd-aside .nsd-aside-text {
+    font-family: 'Noto Sans', sans-serif;
+    font-size: 19px;
+    line-height: 1.45;
+    color: #7dffa1;
+}
+@keyframes nsdAsideIn { from { opacity: 0; transform: translateX(-50%) translateY(12px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+@keyframes nsdAsideOut { to { opacity: 0; transform: translateX(-50%) translateY(8px); } }

@@ -591,6 +591,39 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             setShot((t) => wideRig(ang0 + cfg.direction * (t / 1000) * THREE.MathUtils.degToRad(2.5)), 0, true);
             drift = null;
         },
+        // High above the podium ring looking steeply down, turning slowly
+        // (V3's Nonstop Debate title shot). Runs until replaced.
+        overhead({ degPerSec = 14 } = {}) {
+            setShot((t) => {
+                const ang = cfg.direction * (t / 1000) * THREE.MathUtils.degToRad(degPerSec);
+                const sx = Math.sin(ang), sz = Math.cos(ang);
+                return {
+                    // Not quite straight down: flat sprites seen from directly
+                    // above look like cut-outs lying on the floor.
+                    pos: new THREE.Vector3(-sx * 3.4, 6.2, -sz * 3.4),
+                    look: new THREE.Vector3(sx * 0.7, 0.5, sz * 0.7),
+                    roll: 0,
+                    fov: 62,
+                };
+            }, 0, true);
+            drift = null;
+        },
+        // Low and close to the podiums, panning fast along the ring so the
+        // cast streams past (V3's "START!" sweep). Runs until replaced.
+        ringSweep({ degPerSec = 75, startTarget } = {}) {
+            const ang0 = startTarget !== undefined ? angleOfTarget(startTarget) : Math.random() * Math.PI * 2;
+            setShot((t) => {
+                const ang = ang0 + cfg.direction * (t / 1000) * THREE.MathUtils.degToRad(degPerSec);
+                const ahead = ang + cfg.direction * 0.75;
+                return {
+                    pos: new THREE.Vector3(Math.sin(ang) * 0.9, 2.15, Math.cos(ang) * 0.9),
+                    look: new THREE.Vector3(Math.sin(ahead) * cfg.charDistance, 1.55, Math.cos(ahead) * cfg.charDistance),
+                    roll: THREE.MathUtils.degToRad(-4 * cfg.direction),
+                    fov: 56,
+                };
+            }, 0, true);
+            drift = null;
+        },
         // Continuous orbit around the room (Nonstop Debate intro). Runs until
         // another shot replaces it.
         orbit({ degPerSec = 150, startTarget } = {}) {
