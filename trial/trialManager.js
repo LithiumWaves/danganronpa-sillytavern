@@ -6,6 +6,7 @@ import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml } from "../vfx/nsdStatementLayout.js";
 import { playRefuteSequence, preloadRefuteAssets } from "../vfx/nsdRefute.js";
+import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 
 export const TrialPhases = {
     IDLE: 'idle',
@@ -294,6 +295,8 @@ export function createTrialManager(deps) {
     let gcpBgLoopEl     = null;      // repeating background overlay for seamless circular pan
     let gcpBgImgWidth   = 0;         // rendered px width of background image at current viewport height
     let gcpBgCurrentPx  = 0;        // current background-position-x in pixels (for wrap detection)
+    let gcp3d           = null;      // 3D courtroom controller (trial/courtroom3d.js) when the option is on and loaded
+    let gcp3dToken      = 0;         // bumps on teardown so a slow model load can't attach to a dead stage
     let nsdShiftParadeStop = null;   // stop fn for in-progress speaker-shift parade (NSD only)
     let lastCamShot = null;
     const CAM_SHOTS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
@@ -1514,6 +1517,24 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 </div>
             </div>
             <div class="dgn-fx-divider" aria-hidden="true"></div>
+            <div class="dgn-fx-3d-row">
+                <label class="dgn-fx-3d-toggle">
+                    <input type="checkbox" id="dgn-fx-3d-enabled">
+                    <span class="dgn-fx-podium-label">3D Courtroom</span>
+                </label>
+                <div class="dgn-fx-3d-body" id="dgn-fx-3d-body">
+                    <div class="dgn-fx-3d-model">
+                        <input type="text" id="dgn-fx-3d-url" class="dgn-fx-3d-url" spellcheck="false" placeholder="${COURTROOM_3D_DEFAULTS.modelUrl}" title="A .glb or .gltf file: a URL, or a path inside the extension folder">
+                        <button type="button" id="dgn-fx-3d-load" class="dgn-fx-seating-btn">Load</button>
+                    </div>
+                    <div class="dgn-fx-3d-sliders" id="dgn-fx-3d-sliders"></div>
+                    <div class="dgn-fx-3d-actions">
+                        <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-3d-reverse"><span class="dgn-fx-podium-label">Reverse seat order</span></label>
+                        <button type="button" id="dgn-fx-3d-reset" class="dgn-fx-seating-btn dgn-fx-seating-btn-danger">Reset</button>
+                    </div>
+                </div>
+            </div>
+            <div class="dgn-fx-divider" aria-hidden="true"></div>
             <div class="dgn-fx-commands-row">
                 <button type="button" id="dgn-fx-commands-btn" class="dgn-fx-commands-btn">View Commands</button>
             </div>
@@ -1545,6 +1566,9 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 setTrialPodiumOffset?.(v);
             });
         }
+
+        // ── 3D Courtroom section ─────────────────────────────────────────
+        wireCourtroom3dControls(fxSection);
 
         // ── Seating Plan section (circular diagram + edit/save) ─────────
         const seatingListEl  = fxSection.querySelector('#dgn-fx-seating-list');
@@ -7755,6 +7779,132 @@ JUDGMENT RULES:
             };
             probe.src = urlMatch[1];
         }
+        gcpAttach3d();
+    }
+
+    function getCourtroom3dSettings() {
+        return normalizeCourtroom3dSettings(extensionSettings?.[extensionName]?.trial3d);
+    }
+
+    function saveCourtroom3dSettings(next) {
+        const root = extensionSettings?.[extensionName];
+        if (!root) return;
+        root.trial3d = normalizeCourtroom3dSettings(next);
+        saveSettingsDebounced?.();
+    }
+
+    // Swap the 2D panorama for the 3D courtroom when the option is on. The 2D
+    // loop stays up until the model has loaded, and stays for good if it
+    // fails, so a missing or broken model never leaves the trial blank.
+    function gcpAttach3d() {
+        const cfg = getCourtroom3dSettings();
+        if (!cfg.enabled || !gcpBgLoopEl || gcp3d) return;
+        const host = gcpBgLoopEl;
+        const token = ++gcp3dToken;
+        createCourtroom3d({ container: host, settings: cfg, extensionFolderPath })
+            .then((ctrl) => {
+                if (token !== gcp3dToken || host !== gcpBgLoopEl) { ctrl.dispose(); return; }
+                gcp3d = ctrl;
+                host.classList.add('dangan-courtroom3d-on');
+                gcp3d.setSeatCount(gcpSlots.length);
+                gcp3d.panToSeat(Math.round(gcpCurrentFloat), false);
+            })
+            .catch((err) => {
+                console.warn('[Dangan][Trial] 3D courtroom unavailable, keeping the 2D background:', err);
+                if (token === gcp3dToken) window.toastr?.warning?.(`3D courtroom couldn't load (${err?.message || err}). Using the 2D background.`, 'Danganronpa', { timeOut: 6000 });
+            });
+    }
+
+    const COURTROOM_3D_SLIDERS = [
+        { key: 'rotationDeg',  label: 'Rotation',      min: -180, max: 180, step: 1,   unit: '°' },
+        { key: 'ringRadius',   label: 'Seat Distance', min: 0.5,  max: 10,  step: 0.1, unit: '' },
+        { key: 'seatHeight',   label: 'Look Height',   min: 0,    max: 8,   step: 0.1, unit: '' },
+        { key: 'cameraBack',   label: 'Camera Back',   min: -5,   max: 9,   step: 0.1, unit: '' },
+        { key: 'cameraHeight', label: 'Camera Height', min: 0,    max: 8,   step: 0.1, unit: '' },
+        { key: 'fov',          label: 'Field of View', min: 20,   max: 100, step: 1,   unit: '°' },
+    ];
+
+    function wireCourtroom3dControls(root) {
+        const enabledEl = root.querySelector('#dgn-fx-3d-enabled');
+        const bodyEl    = root.querySelector('#dgn-fx-3d-body');
+        const urlEl     = root.querySelector('#dgn-fx-3d-url');
+        const loadBtn   = root.querySelector('#dgn-fx-3d-load');
+        const slidersEl = root.querySelector('#dgn-fx-3d-sliders');
+        const reverseEl = root.querySelector('#dgn-fx-3d-reverse');
+        const resetBtn  = root.querySelector('#dgn-fx-3d-reset');
+        if (!enabledEl || !slidersEl) return;
+
+        const inputs = new Map();
+        for (const def of COURTROOM_3D_SLIDERS) {
+            const row = document.createElement('div');
+            row.className = 'dgn-fx-podium-row';
+            row.innerHTML = `
+                <label class="dgn-fx-podium-label" for="dgn-fx-3d-${def.key}">${def.label}</label>
+                <div class="dgn-fx-podium-slider-wrap">
+                    <input type="range" id="dgn-fx-3d-${def.key}" class="dgn-fx-podium-slider" min="${def.min}" max="${def.max}" step="${def.step}">
+                    <span class="dgn-fx-podium-value"></span>
+                </div>`;
+            const input = row.querySelector('input');
+            const value = row.querySelector('.dgn-fx-podium-value');
+            input.addEventListener('input', () => {
+                const v = Number(input.value);
+                value.textContent = `${v}${def.unit}`;
+                commit({ [def.key]: v });
+            });
+            inputs.set(def.key, { input, value, def });
+            slidersEl.appendChild(row);
+        }
+
+        function sync() {
+            const cfg = getCourtroom3dSettings();
+            enabledEl.checked = cfg.enabled;
+            bodyEl.style.display = cfg.enabled ? '' : 'none';
+            urlEl.value = cfg.modelUrl;
+            reverseEl.checked = cfg.direction === -1;
+            for (const [key, { input, value, def }] of inputs) {
+                input.value = String(cfg[key]);
+                value.textContent = `${cfg[key]}${def.unit}`;
+            }
+        }
+
+        function commit(patch) {
+            const next = { ...getCourtroom3dSettings(), ...patch };
+            saveCourtroom3dSettings(next);
+            gcp3d?.updateSettings(next);
+        }
+
+        function reload() {
+            gcpDetach3d();
+            if (getCourtroom3dSettings().enabled) gcpAttach3d();
+        }
+
+        enabledEl.addEventListener('change', () => {
+            saveCourtroom3dSettings({ ...getCourtroom3dSettings(), enabled: enabledEl.checked });
+            sync();
+            reload();
+        });
+        loadBtn.addEventListener('click', () => {
+            saveCourtroom3dSettings({ ...getCourtroom3dSettings(), modelUrl: urlEl.value.trim() || COURTROOM_3D_DEFAULTS.modelUrl });
+            sync();
+            reload();
+        });
+        urlEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadBtn.click(); } });
+        reverseEl.addEventListener('change', () => commit({ direction: reverseEl.checked ? -1 : 1 }));
+        resetBtn.addEventListener('click', () => {
+            const { enabled, modelUrl } = getCourtroom3dSettings();
+            const next = { ...COURTROOM_3D_DEFAULTS, enabled, modelUrl };
+            saveCourtroom3dSettings(next);
+            gcp3d?.updateSettings(next);
+            sync();
+        });
+        sync();
+    }
+
+    function gcpDetach3d() {
+        gcp3dToken++;
+        gcp3d?.dispose();
+        gcp3d = null;
+        gcpBgLoopEl?.classList.remove('dangan-courtroom3d-on');
     }
 
     // Pan the background overlay.  animate=false snaps immediately; animate=true transitions.
@@ -7762,6 +7912,11 @@ JUDGMENT RULES:
         const bg = gcpBgLoopEl;
         if (!bg) return;
         const n = gcpSlots.length;
+        if (gcp3d) {
+            gcp3d.setSeatCount(n);
+            gcp3d.panToSeat(idx, animate);
+            return;
+        }
         if (n <= 1) return;
 
         if (gcpBgImgWidth > 0) {
@@ -8529,6 +8684,7 @@ JUDGMENT RULES:
         gcpStage      = null;
         gcpSlots      = [];
         gcpIndexMap   = new Map();
+        gcpDetach3d();
         gcpBgLoopEl?.remove();
         gcpBgLoopEl   = null;
         gcpBgImgWidth = 0;

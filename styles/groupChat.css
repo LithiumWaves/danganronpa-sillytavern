@@ -184,3 +184,16 @@ body.dangan-mono-speaker #dangan-monokuma-overlay {
 }
 
 
+
+/* 3D courtroom: the canvas fills the panorama layer, so camera-shot classes
+   and the Monokuma fade on #dangan-gcp-bg-loop still apply to it. */
+#dangan-gcp-bg-loop.dangan-courtroom3d-on {
+    background-image: none !important;
+}
+#dangan-gcp-bg-loop .dangan-courtroom3d-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+}
