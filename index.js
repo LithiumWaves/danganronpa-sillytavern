@@ -21851,6 +21851,19 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
     helpString: 'Plays a rebuttal interjection cinematic and switches BGM to the configured INTERJECTION track(s). Use <code>character="Name"</code> to specify who interjects (defaults to the last speaker). If the character differs from the last speaker, the seating plan scrolls to focus on them.',
 }));
 
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'trialfocus',
+    callback: async (_args, value) => {
+        const v = String(value || '').trim();
+        if (!trialManager) return '';
+        if (v === 'next' || v === 'prev') { trialManager.stepFocus(v === 'next' ? 1 : -1); return ''; }
+        if (v && !trialManager.focusCharacter(v)) toastr?.warning?.(`No seat found for "${v}".`, 'Danganronpa');
+        return '';
+    },
+    unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Character name, or next / prev', typeList: [ARGUMENT_TYPE.STRING], isRequired: true })],
+    helpString: 'During a Class Trial, points the camera at a character (or Monokuma) without moving the chat. <code>/trialfocus next</code> and <code>/trialfocus prev</code> step around the seats. The next message moves the camera back to its speaker.',
+}));
+
 // ── Rebuttal Showdown sized commands ────────────────────────────────────────
 
 function rsGetContext(args) {

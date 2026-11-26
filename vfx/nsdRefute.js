@@ -141,8 +141,12 @@ function lightning(layer, x, y, sceneEl, isMpd) {
     svg.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 520, fill: "forwards" });
 
     // Green alert grade with red tracer lines converging on the hit.
-    if (sceneEl && !isMpd) {
-        sceneEl.animate([
+    // In 3D courtroom mode the cast lives on the room canvas behind the
+    // overlay, so it gets the same grade.
+    const room3d = document.querySelector("body.dangan-court3d #dangan-gcp-bg-loop");
+    for (const el of (isMpd ? [] : [sceneEl, room3d])) {
+        if (!el) continue;
+        el.animate([
             { filter: "none" },
             { filter: "brightness(1.8) saturate(1.6)", offset: 0.12 },
             { filter: "sepia(1) hue-rotate(55deg) saturate(3.2) brightness(.95)", offset: 0.35 },

@@ -297,6 +297,7 @@ export function createTrialManager(deps) {
     let gcpBgCurrentPx  = 0;        // current background-position-x in pixels (for wrap detection)
     let gcp3d           = null;      // 3D courtroom controller (trial/courtroom3d.js) when the option is on and loaded
     let gcp3dToken      = 0;         // bumps on teardown so a slow model load can't attach to a dead stage
+    let gcp3dObservers  = [];        // MutationObservers mirroring slot sprites onto 3D billboards
     let nsdShiftParadeStop = null;   // stop fn for in-progress speaker-shift parade (NSD only)
     let lastCamShot = null;
     const CAM_SHOTS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
@@ -570,6 +571,7 @@ export function createTrialManager(deps) {
         const isDebate  = newState === TrialPhases.NON_STOP_DEBATE || newState === TrialPhases.MASS_PANIC_DEBATE;
         const isNsd     = newState === TrialPhases.NON_STOP_DEBATE;
         document.body.classList.toggle('dangan-nsd-running', isNsd);
+        gcp3d?.setTimeScale(isNsd ? debateDelta : null);
         if (wasDebate && !isDebate) {
             cleanupNSDListeners();
             resetChunkCamera();
@@ -1671,6 +1673,9 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
 
                 if (editing) {
                     chip.addEventListener('click', () => handleEditClick(i));
+                } else {
+                    // Outside edit mode a seat click points the camera at them.
+                    chip.addEventListener('click', () => { if (focusControlsAllowed()) focusCharacter(name); });
                 }
                 seatingListEl.appendChild(chip);
             }
@@ -3565,23 +3570,17 @@ ${historyText}
     }
 
     function showMonokumaOverlay(emo) {
-        let overlay = document.getElementById('dangan-monokuma-overlay');
-        if (!overlay) {
-            overlay = document.createElement('div');
-            overlay.id = 'dangan-monokuma-overlay';
-            const img = document.createElement('img');
-            img.alt = 'Monokuma';
-            overlay.appendChild(img);
-            document.body.appendChild(overlay);
-            void overlay.offsetWidth; // flush so opacity:0 is committed before transition fires
-        }
+        const overlay = ensureMonokumaOverlay();
         const img = overlay.querySelector('img');
         if (img) {
             getCharSpriteUrl('Monokuma', emo || 'neutral')
                 .then(url => { if (url && img) img.src = url; })
                 .catch(() => {});
         }
-        if (trialActive) applyCamShot(overlay, gcpBgLoopEl);
+        // 3D: he's on the throne at the back of the room (his sprite reaches
+        // the billboard through the overlay img); 2D: the centred overlay.
+        if (gcp3d && trialActive) gcp3d.throne();
+        else if (trialActive) applyCamShot(overlay, gcpBgLoopEl);
         document.body.classList.add('dangan-mono-speaker');
     }
 
@@ -4160,7 +4159,12 @@ ${historyText}
             const src = getAssetUrl('nonstop-pre-intro.webm');
 
             if (debateOverlay) debateOverlay.classList.add('nsd-pre-intro');
-            paradeController = startSeatingParade();
+            // 3D: a real orbit around the courtroom instead of the DOM parade.
+            if (gcp3d) {
+                if (currentState === TrialPhases.NON_STOP_DEBATE) gcp3d.orbit({ degPerSec: 42 });
+                else gcp3d.wide(0); // Mass Panic Debate keeps its 2D columns over the room
+            }
+            else paradeController = startSeatingParade();
 
             const overlay = document.createElement('div');
             overlay.id = 'dangan-nsd-pre-intro';
@@ -5069,8 +5073,13 @@ ${historyText}
         void updateDebatePortraits(speakerName, emotion);
         updateSeatingDebug(speakerName);
 
-        // Parade-scroll to the new speaker on section change (NSD only, not MPD)
-        if (prevSpeaker !== null && prevSpeaker !== speakerName) {
+        // Parade-scroll to the new speaker on section change (NSD only, not MPD).
+        // 3D: swoop along the ring instead (also from the intro orbit to the
+        // first speaker).
+        if (gcp3d) {
+            const actor = gcp3dActorName(speakerName);
+            if (actor && (prevSpeaker === null || prevSpeaker !== speakerName)) gcp3d.swoop(actor);
+        } else if (prevSpeaker !== null && prevSpeaker !== speakerName) {
             startSpeakerShiftParade(prevSpeaker, speakerName, emotion);
         }
 
@@ -5189,6 +5198,10 @@ ${historyText}
                 el.src = url;
                 el.style.display = 'block';
                 el.style.filter = grayscale ? 'grayscale(1) brightness(0.6)' : '';
+                if (gcp3d && el === portraitImgEl) {
+                    const actor = gcp3dActorName(charName);
+                    if (actor) gcp3d.setActorTexture(actor, url);
+                }
                 // Store under both normalized full-name and first-token so lookups succeed
                 // even when the NSD speaker name ("Alex") differs from the GCP slot name ("Alex Rivera")
                 characterSpriteUrls.set(normalizeSeatName(charName), url);
@@ -5454,6 +5467,7 @@ ${historyText}
         do { idx = Math.floor(Math.random() * CHUNK_CAM_PRESETS.length); } while (idx === chunkCam.lastPreset);
         chunkCam.lastPreset = idx;
         const target = CHUNK_CAM_PRESETS[idx];
+        if (gcp3d) { gcp3d.drift(target, 6500); return; }
         const from = { s: chunkCam.s, x: chunkCam.x, y: chunkCam.y, r: chunkCam.r };
         const DURATION = 6500;
         let elapsed = 0;
@@ -6511,8 +6525,9 @@ JUDGMENT RULES:
         if (vnWrapper) vnWrapper.style.visibility = '';
         fadeInChatUI();
         // Snap GCP to the last debate speaker so chat view resumes on them
+        gcp3dRestoreSlotTextures();
         if (lastDebateSpeaker) {
-            const snapIdx = findSeatIndex(lastDebateSpeaker);
+            const snapIdx = gcpFindIdx(lastDebateSpeaker);
             if (snapIdx >= 0) gcpPositionSlots(snapIdx);
         }
         characterEmotions = new Map();
@@ -7801,13 +7816,16 @@ JUDGMENT RULES:
         if (!cfg.enabled || !gcpBgLoopEl || gcp3d) return;
         const host = gcpBgLoopEl;
         const token = ++gcp3dToken;
-        createCourtroom3d({ container: host, settings: cfg, extensionFolderPath })
+        createCourtroom3d({ container: host, settings: cfg, extensionFolderPath, onFrame: gcp3dPlaceProxies })
             .then((ctrl) => {
                 if (token !== gcp3dToken || host !== gcpBgLoopEl) { ctrl.dispose(); return; }
                 gcp3d = ctrl;
                 host.classList.add('dangan-courtroom3d-on');
-                gcp3d.setSeatCount(gcpSlots.length);
-                gcp3d.panToSeat(Math.round(gcpCurrentFloat), false);
+                document.body.classList.add('dangan-court3d');
+                gcp3d.setTimeScale(currentState === TrialPhases.NON_STOP_DEBATE ? debateDelta : null);
+                gcpSync3dCast();
+                if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
+                else gcp3d.cut(gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? Math.round(gcpCurrentFloat), { drift: false });
             })
             .catch((err) => {
                 console.warn('[Dangan][Trial] 3D courtroom unavailable, keeping the 2D background:', err);
@@ -7816,12 +7834,13 @@ JUDGMENT RULES:
     }
 
     const COURTROOM_3D_SLIDERS = [
-        { key: 'rotationDeg',  label: 'Rotation',      min: -180, max: 180, step: 1,   unit: '°' },
-        { key: 'ringRadius',   label: 'Seat Distance', min: 0.5,  max: 10,  step: 0.1, unit: '' },
-        { key: 'seatHeight',   label: 'Look Height',   min: 0,    max: 8,   step: 0.1, unit: '' },
-        { key: 'cameraBack',   label: 'Camera Back',   min: -5,   max: 9,   step: 0.1, unit: '' },
-        { key: 'cameraHeight', label: 'Camera Height', min: 0,    max: 8,   step: 0.1, unit: '' },
-        { key: 'fov',          label: 'Field of View', min: 20,   max: 100, step: 1,   unit: '°' },
+        { key: 'rotationDeg',  label: 'Rotation',      min: -180, max: 180, step: 1,    unit: '°' },
+        { key: 'charScale',    label: 'Character Size', min: 0.5, max: 1.6, step: 0.01, unit: '×' },
+        { key: 'charDistance', label: 'Stand Distance', min: 1.6, max: 3.4, step: 0.05, unit: '' },
+        { key: 'fov',          label: 'Field of View', min: 15,   max: 60,  step: 1,    unit: '°' },
+        { key: 'shotDistance', label: 'Shot Distance', min: 0.6,  max: 1.8, step: 0.05, unit: '×' },
+        { key: 'shotHeight',   label: 'Shot Height',   min: -1,   max: 1,   step: 0.05, unit: '' },
+        { key: 'throneLift',   label: 'Monokuma Height', min: -1, max: 1,   step: 0.05, unit: '' },
     ];
 
     function wireCourtroom3dControls(root) {
@@ -7902,10 +7921,227 @@ JUDGMENT RULES:
 
     function gcpDetach3d() {
         gcp3dToken++;
+        const wasOn = !!gcp3d;
+        for (const o of gcp3dObservers) o.disconnect();
+        gcp3dObservers = [];
         gcp3d?.dispose();
         gcp3d = null;
         gcpBgLoopEl?.classList.remove('dangan-courtroom3d-on');
+        document.body.classList.remove('dangan-court3d');
+        if (wasOn && gcpSlots.length) {
+            // Hand the slots back to the 2D carousel layout.
+            const sw = gcpSlotW();
+            for (const slot of gcpSlots) {
+                slot.el.style.left = ''; slot.el.style.top = ''; slot.el.style.bottom = '';
+                slot.el.style.width = `${sw}px`;
+                slot.el.style.height = `${slot.heightPx}px`;
+                slot.el.style.visibility = '';
+            }
+            gcpPositionSlots(Math.round(gcpCurrentFloat));
+        }
     }
+
+    // ── 3D cast ───────────────────────────────────────────────────────────
+    // The DOM carousel stays the source of truth: every slot.img src and
+    // gcp-dead class is mirrored onto a billboard in the 3D room, and each
+    // slot is moved over its billboard every frame (imgs at opacity 0), so
+    // VFX overlays that measure the img and every lookup by slot keep working.
+    const THRONE_ACTOR = '__throne__';
+    const GCP3D_HORSE_LIFT = 0.3; // the 2D horse's 98px, in room units
+
+    function gcp3dActorName(name) {
+        if (!name) return null;
+        if (isMonokuma(name)) return THRONE_ACTOR;
+        const idx = gcpFindIdx(name);
+        if (idx >= 0) return gcpSlots[idx]?.name ?? null;
+        if (normalizeSeatName(name) === normalizeSeatName(getPlayerName() || '')) {
+            return gcpSlots.find(s => s.isPlayer)?.name ?? null;
+        }
+        return null;
+    }
+
+    function ensureMonokumaOverlay() {
+        let overlay = document.getElementById('dangan-monokuma-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'dangan-monokuma-overlay';
+            const img = document.createElement('img');
+            img.alt = 'Monokuma';
+            overlay.appendChild(img);
+            document.body.appendChild(overlay);
+            void overlay.offsetWidth; // flush so opacity:0 is committed before transition fires
+        }
+        return overlay;
+    }
+
+    function gcpSync3dCast() {
+        if (!gcp3d) return;
+        for (const o of gcp3dObservers) o.disconnect();
+        gcp3dObservers = [];
+        const list = gcpSlots.map(slot => {
+            const cmName = slot.isPlayer ? (getPlayerName() || slot.name) : slot.name;
+            return {
+                name: slot.name,
+                heightCm: getCharacterHeightCm(cmName),
+                lift: needsGymnasticsHorse(cmName) ? GCP3D_HORSE_LIFT : 0,
+                dead: slot.el.classList.contains('gcp-dead'),
+            };
+        });
+        if (trialActive) list.push({ name: THRONE_ACTOR, seat: 'throne', heightCm: 65 });
+        gcp3d.setActors(list);
+
+        const mirror = (actor, img, el) => {
+            const push = () => {
+                if (!gcp3d) return;
+                const src = img?.getAttribute('src') ? img.src : '';
+                const hidden = img?.style.display === 'none';
+                gcp3d.setActorTexture(actor, hidden ? '' : src);
+                if (el) gcp3d.setActorState(actor, { dead: el.classList.contains('gcp-dead') });
+            };
+            const mo = new MutationObserver(push);
+            if (img) mo.observe(img, { attributes: true, attributeFilter: ['src', 'style'] });
+            if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+            gcp3dObservers.push(mo);
+            push();
+        };
+        for (const slot of gcpSlots) mirror(slot.name, slot.img, slot.el);
+
+        if (trialActive) {
+            const monoImg = ensureMonokumaOverlay().querySelector('img');
+            mirror(THRONE_ACTOR, monoImg, null);
+            if (monoImg && !monoImg.getAttribute('src')) {
+                const emo = characterEmotions.get('Monokuma') || 'neutral';
+                getCharSpriteUrl('Monokuma', emo).then(url => { if (url && !monoImg.getAttribute('src')) monoImg.src = url; }).catch(() => {});
+            }
+        }
+
+        // Hide the cast whenever something hides the carousel stage (minigames,
+        // announcements, Rebuttal Showdown...), except during a Nonstop Debate,
+        // where the 3D cast is the stage.
+        if (gcpStage) {
+            const mo = new MutationObserver(gcp3dSyncCastVisibility);
+            mo.observe(gcpStage, { attributes: true, attributeFilter: ['style'] });
+            gcp3dObservers.push(mo);
+        }
+        gcp3dSyncCastVisibility();
+    }
+
+    function gcp3dSyncCastVisibility() {
+        if (!gcp3d) return;
+        const stageShown = !!gcpStage && gcpStage.style.display !== 'none';
+        gcp3d.setActorsVisible(stageShown || currentState === TrialPhases.NON_STOP_DEBATE);
+    }
+
+    // Debate sprites are picked by updateDebatePortraits; after a debate, put
+    // every billboard back on its carousel slot's sprite.
+    function gcp3dRestoreSlotTextures() {
+        if (!gcp3d) return;
+        for (const slot of gcpSlots) {
+            const src = slot.img?.getAttribute('src') ? slot.img.src : '';
+            gcp3d.setActorTexture(slot.name, slot.img?.style.display === 'none' ? '' : src);
+        }
+    }
+
+    function gcp3dPlaceProxies(rects) {
+        if (!gcpStage) return;
+        const stageRect = gcpStage.getBoundingClientRect();
+        for (const slot of gcpSlots) {
+            const r = rects.get(slot.name);
+            const st = slot.el.style;
+            st.transition = 'none';
+            st.transform = 'none';
+            if (!r?.visible) { st.visibility = 'hidden'; continue; }
+            st.visibility = '';
+            st.left = `${(r.x - stageRect.left).toFixed(1)}px`;
+            st.top = `${(r.y - stageRect.top).toFixed(1)}px`;
+            st.bottom = 'auto';
+            st.width = `${r.w.toFixed(1)}px`;
+            st.height = `${r.h.toFixed(1)}px`;
+        }
+    }
+
+    // ── Camera focus, independent of the dialogue ─────────────────────────
+    // Ring order: seated characters, with Monokuma's throne slotted in at the
+    // point of the ring it faces (half-way round, like the 3D room).
+    function getFocusRing() {
+        const ring = gcpSlots.map((slot, idx) => ({ kind: 'slot', idx, name: slot.name })).filter(e => !gcpSlots[e.idx].isMissing);
+        if (trialActive) ring.splice(Math.floor(ring.length / 2), 0, { kind: 'throne', name: 'Monokuma' });
+        return ring;
+    }
+
+    function applyFocus(entry) {
+        if (!entry) return false;
+        if (entry.kind === 'throne') {
+            const emo = characterEmotions.get('Monokuma') || 'neutral';
+            showMonokumaOverlay(emo);
+            return true;
+        }
+        hideMonokumaOverlay();
+        gcpScrollTo(entry.idx, { force: true });
+        return true;
+    }
+
+    function stepFocus(delta) {
+        const ring = getFocusRing();
+        if (!ring.length) return false;
+        let cur = document.body.classList.contains('dangan-mono-speaker')
+            ? ring.findIndex(e => e.kind === 'throne')
+            : ring.findIndex(e => e.kind === 'slot' && e.idx === Math.round(gcpCurrentFloat));
+        if (cur < 0) cur = 0;
+        return applyFocus(ring[(cur + delta + ring.length * 4) % ring.length]);
+    }
+
+    // Point the camera at `name` (Monokuma included) without touching the chat.
+    function focusCharacter(name) {
+        if (!gcpSlots.length) return false;
+        if (isMonokuma(name)) return applyFocus({ kind: 'throne' });
+        let idx = gcpFindIdx(name);
+        if (idx < 0 && normalizeSeatName(name) === normalizeSeatName(getPlayerName() || '')) idx = gcpSlots.findIndex(s => s.isPlayer);
+        if (idx < 0) return false;
+        return applyFocus({ kind: 'slot', idx });
+    }
+
+    function focusCurrentSpeaker() {
+        if (currentSpeaker) updateGroupChatSpeaker(currentSpeaker);
+    }
+
+    function focusControlsAllowed() {
+        return trialActive && !!gcpStage && gcpStage.style.display !== 'none'
+            && currentState !== TrialPhases.NON_STOP_DEBATE && currentState !== TrialPhases.MASS_PANIC_DEBATE;
+    }
+
+    function mountFocusControls() {
+        if (document.getElementById('dangan-trial-focus')) return;
+        const bar = document.createElement('div');
+        bar.id = 'dangan-trial-focus';
+        bar.innerHTML = `
+            <button type="button" data-focus="-1" title="Previous character (Shift+←)">◀</button>
+            <button type="button" data-focus="0" title="Back to the speaker">⟲</button>
+            <button type="button" data-focus="1" title="Next character (Shift+→)">▶</button>`;
+        bar.addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-focus]');
+            if (!btn || !focusControlsAllowed()) return;
+            e.stopPropagation();
+            const d = Number(btn.dataset.focus);
+            if (d === 0) focusCurrentSpeaker(); else stepFocus(d);
+        });
+        document.body.appendChild(bar);
+    }
+
+    function unmountFocusControls() {
+        document.getElementById('dangan-trial-focus')?.remove();
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (!e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        const t = e.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
+        if (!focusControlsAllowed()) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stepFocus(e.key === 'ArrowLeft' ? -1 : 1);
+    }, true);
 
     // Pan the background overlay.  animate=false snaps immediately; animate=true transitions.
     function gcpPanBackground(idx, animate = true) {
@@ -7913,8 +8149,8 @@ JUDGMENT RULES:
         if (!bg) return;
         const n = gcpSlots.length;
         if (gcp3d) {
-            gcp3d.setSeatCount(n);
-            gcp3d.panToSeat(idx, animate);
+            const name = gcpSlots[idx]?.name;
+            if (animate) gcp3d.swoop(name ?? idx); else gcp3d.cut(name ?? idx);
             return;
         }
         if (n <= 1) return;
@@ -8153,7 +8389,21 @@ JUDGMENT RULES:
     // outside rather than teleporting mid-scroll.  gcpCircularDiff is only called once
     // per slot at setup time — never during the tick — which prevents the discontinuity
     // that occurs when centerFloat crosses the n/2 ring boundary.
-    function gcpScrollTo(targetIdx) {
+    function gcpScrollTo(targetIdx, { force = false } = {}) {
+        // 3D courtroom: a hard cut to the new speaker, like the games. Runs even
+        // when the index is unchanged, so leaving Monokuma's throne cuts back.
+        if (gcp3d && trialActive && gcpSlots[targetIdx]) {
+            if (gcpAnimRafId) { cancelAnimationFrame(gcpAnimRafId); gcpAnimRafId = null; }
+            const changed = Math.round(gcpCurrentFloat) !== targetIdx;
+            gcpCurrentFloat = targetIdx;
+            gcpLastCamIdx = targetIdx;
+            const name = gcpSlots[targetIdx].name;
+            // Now and then open a new speaker on a wide shot across the ring.
+            if (changed && !force && Math.random() < 0.12) gcp3d.wide(name);
+            else gcp3d.cut(name);
+            notifyGcpSeatingListRenderers();
+            return;
+        }
         if (gcpCurrentFloat === targetIdx) return;
         if (gcpAnimRafId) { cancelAnimationFrame(gcpAnimRafId); gcpAnimRafId = null; }
         if (!gcpSlots.length) return;
@@ -8479,6 +8729,7 @@ JUDGMENT RULES:
                 if (trialActive) {
                     gcpBuildBgLoop();
                     gcpPositionSlots(initIdx);
+                    mountFocusControls();
                     gcpSyncFromPromeExpressions();
                     // Delayed second sync: Prome may still be resolving expression imgs when we first build.
                     setTimeout(() => gcpSyncFromPromeExpressions(), 600);
@@ -8672,6 +8923,7 @@ JUDGMENT RULES:
     function setGroupChatPortraitsVisible(visible) {
         if (gcpStage) gcpStage.style.display = visible ? '' : 'none';
         document.body.classList.toggle('dangan-gcp-visible', !!visible);
+        gcp3dSyncCastVisibility();
     }
 
     function destroyGroupChatPortraits() {
@@ -8685,6 +8937,7 @@ JUDGMENT RULES:
         gcpSlots      = [];
         gcpIndexMap   = new Map();
         gcpDetach3d();
+        unmountFocusControls();
         gcpBgLoopEl?.remove();
         gcpBgLoopEl   = null;
         gcpBgImgWidth = 0;
@@ -8852,6 +9105,9 @@ JUDGMENT RULES:
             // Fallback: current centered speaker
             return gcpSlots[Math.round(gcpCurrentFloat)]?.img ?? null;
         },
+        // Point the trial camera at a character (or Monokuma) without moving the chat.
+        focusCharacter: (name) => focusCharacter(String(name || '').trim()),
+        stepFocus: (delta) => stepFocus(Number(delta) || 0),
         markCharacterExecuted: async (characterName) => {
             if (!characterName) return;
             const key = normalizeSeatName(characterName);
