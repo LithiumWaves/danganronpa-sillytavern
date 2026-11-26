@@ -4008,6 +4008,7 @@ ${historyText}
         document.body.appendChild(debateOverlay);
         fadeOutChatUI();
         portraitImgEl  = debateOverlay.querySelector('#dangan-trial-portrait-img');
+        gcp3dWatchDebatePortrait();
         portraitLeftEl = debateOverlay.querySelector('#dangan-portrait-left-img');
         portraitRightEl = debateOverlay.querySelector('#dangan-portrait-right-img');
 
@@ -5218,10 +5219,6 @@ ${historyText}
                 el.src = url;
                 el.style.display = 'block';
                 el.style.filter = grayscale ? 'grayscale(1) brightness(0.6)' : '';
-                if (gcp3d && el === portraitImgEl) {
-                    const actor = gcp3dActorName(charName);
-                    if (actor) gcp3d.setActorTexture(actor, url);
-                }
                 // Store under both normalized full-name and first-token so lookups succeed
                 // even when the NSD speaker name ("Alex") differs from the GCP slot name ("Alex Rivera")
                 characterSpriteUrls.set(normalizeSeatName(charName), url);
@@ -6545,6 +6542,7 @@ JUDGMENT RULES:
         if (vnWrapper) vnWrapper.style.visibility = '';
         fadeInChatUI();
         // Snap GCP to the last debate speaker so chat view resumes on them
+        gcp3dUnwatchDebatePortrait();
         gcp3dRestoreSlotTextures();
         if (lastDebateSpeaker) {
             const snapIdx = gcpFindIdx(lastDebateSpeaker);
@@ -7945,6 +7943,7 @@ JUDGMENT RULES:
         const wasOn = !!gcp3d;
         for (const o of gcp3dObservers) o.disconnect();
         gcp3dObservers = [];
+        gcp3dUnwatchDebatePortrait();
         gcp3d?.dispose();
         gcp3d = null;
         gcpBgLoopEl?.classList.remove('dangan-courtroom3d-on');
@@ -8045,6 +8044,7 @@ JUDGMENT RULES:
             gcp3dObservers.push(mo);
         }
         gcp3dSyncCastVisibility();
+        if (portraitImgEl) gcp3dWatchDebatePortrait();
     }
 
     function gcp3dSyncCastVisibility() {
@@ -8061,6 +8061,29 @@ JUDGMENT RULES:
             const src = slot.img?.getAttribute('src') ? slot.img.src : '';
             gcp3d.setActorTexture(slot.name, slot.img?.style.display === 'none' ? '' : src);
         }
+    }
+
+    // Nonstop Debate: every path that changes the speaker's 2D portrait (the
+    // setup preload, updateDebatePortraits...) reaches the 3D speaker through
+    // this one observer. portraitSpeaker is always set before the src, and
+    // stale loads are dropped by the portraitToken checks.
+    let gcp3dPortraitObserver = null;
+    function gcp3dWatchDebatePortrait() {
+        gcp3dUnwatchDebatePortrait();
+        if (!gcp3d || !portraitImgEl) return;
+        const img = portraitImgEl;
+        const push = () => {
+            if (!gcp3d || !img.getAttribute('src')) return;
+            const actor = gcp3dActorName(portraitSpeaker);
+            if (actor) gcp3d.setActorTexture(actor, img.src);
+        };
+        gcp3dPortraitObserver = new MutationObserver(push);
+        gcp3dPortraitObserver.observe(img, { attributes: true, attributeFilter: ['src'] });
+        push();
+    }
+    function gcp3dUnwatchDebatePortrait() {
+        gcp3dPortraitObserver?.disconnect();
+        gcp3dPortraitObserver = null;
     }
 
     function gcp3dPlaceProxies(rects) {
