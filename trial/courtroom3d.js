@@ -20,12 +20,17 @@ const ROOM_RADIUS = 10;
 export const COURTROOM_3D_DEFAULTS = Object.freeze({
     enabled: false,
     modelUrl: 'assets/courtroom3d/courtroom.glb',
+    // Tuned for the Sketchfab "Danganronpa Trial Grounds" model (CC-BY-4.0,
+    // timedrfreeman): after normalising, its 16 podiums sit on a ring of
+    // radius ~1.8 with tops at ~1.3, and the walls are at ~9.5. The camera
+    // stands at the centre at standing eye level and looks out past the
+    // speaker's podium toward the wall, like the 2D panorama.
     rotationDeg: 0,       // which direction seat 0 sits in
-    ringRadius: 5.5,      // how far the seats are from the centre (room radius = 10)
-    seatHeight: 1.6,      // eye level at the seats
-    cameraBack: 1.5,      // camera distance behind the centre, away from the speaker
-    cameraHeight: 2.2,    // camera eye height
-    fov: 45,
+    ringRadius: 6,        // how far out the camera aims (room radius = 10)
+    seatHeight: 2,        // height of the point the camera aims at
+    cameraBack: 0,        // camera distance behind the centre, away from the speaker
+    cameraHeight: 2.1,    // camera eye height
+    fov: 50,
     direction: 1,         // 1 = seats run clockwise, -1 = counter-clockwise
 });
 
