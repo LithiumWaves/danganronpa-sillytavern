@@ -22,7 +22,14 @@
 
 const ROOM_RADIUS = 10;
 const PODIUMS = 16;
-const UNITS_PER_170CM = 2.2;   // a 170 cm sprite is this tall (railing ~ waist)
+const UNITS_PER_170CM = 2.0;   // a 170 cm character's sprite image is this tall
+// Danganronpa sprites stop around mid-thigh or the knees, so the image bottom
+// sits below the railing (spriteBase) rather than on the floor; the railing
+// top (y~1.29) then crosses the sprite around the hips.
+// Dialogue shots frame this reference character, whatever the speaker's size,
+// so Character Size changes how big people are, not the zoom.
+const REF_LOOK_FRAC = 0.66;    // aim at the chest of a 170 cm sprite
+const REF_VISIBLE = 1.8;       // world units visible top-to-bottom in a dialogue shot
 const THRONE_RADIUS = 5.1;    // seat cushion, in front of the backrest
 const THRONE_SEAT_Y = 1.45;
 const DEAD_PORTRAIT_H = 0.85;  // memorial portraits are a fixed size
@@ -30,7 +37,7 @@ const DEAD_PORTRAIT_Y = 1.05;  // ...propped up on the podium
 
 // Bump when the meaning of the numeric settings changes, so values saved by
 // an older version fall back to the new defaults instead of misframing.
-const SETTINGS_VERSION = 2;
+const SETTINGS_VERSION = 3;
 
 export const COURTROOM_3D_DEFAULTS = Object.freeze({
     version: SETTINGS_VERSION,
@@ -40,13 +47,14 @@ export const COURTROOM_3D_DEFAULTS = Object.freeze({
     direction: 1,         // 1 = seats run clockwise, -1 = counter-clockwise
     charScale: 1,         // multiplies every character's height
     charDistance: 2.2,    // how far from the centre characters stand
-    fov: 28,              // dialogue shot field of view
+    spriteBase: 0.4,      // height of the sprite image's bottom edge
+    fov: 32,              // dialogue shot field of view
     shotDistance: 1,      // multiplies the camera's distance in dialogue shots
     shotHeight: 0,        // raises or lowers the dialogue camera
     throneLift: 0,        // raises or lowers Monokuma on the throne
 });
 
-const NUMERIC_KEYS = ['rotationDeg', 'charScale', 'charDistance', 'fov', 'shotDistance', 'shotHeight', 'throneLift'];
+const NUMERIC_KEYS = ['rotationDeg', 'charScale', 'charDistance', 'spriteBase', 'fov', 'shotDistance', 'shotHeight', 'throneLift'];
 
 export function normalizeCourtroom3dSettings(raw) {
     const out = { ...COURTROOM_3D_DEFAULTS };
@@ -188,8 +196,18 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         return THREE.MathUtils.degToRad(cfg.rotationDeg) + cfg.direction * podium * step;
     }
 
+    // Seated index -> angle. Up to 16 people stand at podium centres, spread
+    // evenly over the 16 podiums; more than that are spaced evenly around the
+    // ring so nobody shares a podium.
+    function seatAngle(idx) {
+        const n = Math.max(1, seatCount);
+        const i = ((Math.round(idx) % n) + n) % n;
+        if (n <= PODIUMS) return podiumAngle(Math.round(i * PODIUMS / n) % PODIUMS);
+        return THREE.MathUtils.degToRad(cfg.rotationDeg) + cfg.direction * i * (Math.PI * 2 / n);
+    }
+
     function actorAngle(a) {
-        return a.seat === 'throne' ? podiumAngle(PODIUMS / 2) : podiumAngle(a.seat);
+        return a.seat === 'throne' ? podiumAngle(PODIUMS / 2) : seatAngle(a.seat);
     }
 
     function actorHeight(a) {
@@ -201,7 +219,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
     function actorBase(a) {
         if (a.seat === 'throne') return THRONE_SEAT_Y + cfg.throneLift;
         if (a.dead) return DEAD_PORTRAIT_Y;
-        return a.lift || 0;
+        return cfg.spriteBase + (a.lift || 0);
     }
 
     function actorRadius(a) {
@@ -261,16 +279,14 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         };
     }
 
-    // Waist-up dialogue framing of whoever stands at angle `ang`, radius `r`,
-    // base `base`, height `h`: camera opposite them, across the ring centre.
-    function dialogueRig(ang, r, base, h, { fov = cfg.fov, distMul = 1, lookFrac = 0.74, camLift = 0 } = {}) {
+    // Dialogue framing of whoever stands at angle `ang`, radius `r`: the
+    // camera sits across the ring centre at chest height and frames a
+    // standard 170 cm character from the podium railing to above the head.
+    function dialogueRig(ang, r, { fov = cfg.fov, distMul = 1 } = {}) {
         const sx = Math.sin(ang), sz = Math.cos(ang);
-        const lookY = base + h * lookFrac;
-        // Frame about half the body (waist to just over the head), which puts
-        // the neighbours at the frame edges like the reference shots.
-        const visible = Math.max(0.75, h * 0.5);
-        const d = (visible / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2))) * cfg.shotDistance * distMul;
-        const camY = lookY - 0.04 + cfg.shotHeight + camLift;
+        const lookY = cfg.spriteBase + UNITS_PER_170CM * cfg.charScale * REF_LOOK_FRAC;
+        const d = (REF_VISIBLE * cfg.charScale / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2))) * cfg.shotDistance * distMul;
+        const camY = lookY - 0.05 + cfg.shotHeight;
         return {
             pos: new THREE.Vector3(sx * (r - d), camY, sz * (r - d)),
             look: new THREE.Vector3(sx * r, lookY, sz * r),
@@ -281,26 +297,27 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
 
     function rigForActor(a, opts) {
         if (a.seat === 'throne') return throneRig();
-        return dialogueRig(actorAngle(a), actorRadius(a), actorBase(a), actorHeight(a), opts);
+        return dialogueRig(actorAngle(a), actorRadius(a), opts);
     }
 
-    // Default framing for a podium with nobody (or nobody known) on it.
-    function rigForPodium(podium, opts) {
-        const ref = { seat: podium, heightCm: 170 };
-        return dialogueRig(podiumAngle(podium), cfg.charDistance, 0, actorHeight(ref), opts);
+    // Framing for a seat index (whether or not anyone is standing there).
+    function rigForSeat(idx, opts) {
+        return dialogueRig(seatAngle(idx), cfg.charDistance, opts);
     }
 
-    // Monokuma: from just behind the far podium, looking up at the throne.
+    // Monokuma: a level shot from just behind the podiums in front of the
+    // throne, at his eye height.
     function throneRig() {
         const ang = podiumAngle(PODIUMS / 2);
         const sx = Math.sin(ang), sz = Math.cos(ang);
-        const seatY = THRONE_SEAT_Y + cfg.throneLift;
-        const camR = cfg.charDistance + 0.55;
+        const throneActor = [...actors.values()].find(a => a.seat === 'throne');
+        const eyeY = THRONE_SEAT_Y + cfg.throneLift + (throneActor ? actorHeight(throneActor) : 0.75) * 0.55;
+        const camR = cfg.charDistance + 0.6;
         return {
-            pos: new THREE.Vector3(sx * camR, seatY - 0.35, sz * camR),
-            look: new THREE.Vector3(sx * THRONE_RADIUS, seatY + 0.55, sz * THRONE_RADIUS),
+            pos: new THREE.Vector3(sx * camR, eyeY, sz * camR),
+            look: new THREE.Vector3(sx * THRONE_RADIUS, eyeY, sz * THRONE_RADIUS),
             roll: 0,
-            fov: 34,
+            fov: cfg.fov,
         };
     }
 
@@ -441,21 +458,17 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
     function resolveTarget(target) {
         if (target && typeof target === 'object' && 'pos' in target) return target;
         if (typeof target === 'number') {
-            const podium = podiumForIndex(target);
-            const a = [...actors.values()].find(x => x.seat === podium);
-            return a ? rigForActor(a) : rigForPodium(podium);
+            const n = Math.max(1, seatCount);
+            const i = ((Math.round(target) % n) + n) % n;
+            const a = [...actors.values()].find(x => x.seat === i);
+            return a ? rigForActor(a) : rigForSeat(i);
         }
         const a = actors.get(String(target || ''));
         return a ? rigForActor(a) : null;
     }
 
-    function podiumForIndex(idx) {
-        const n = Math.max(1, seatCount);
-        return ((Math.round(((idx % n) + n) % n * PODIUMS / n)) % PODIUMS);
-    }
-
     function angleOfTarget(target) {
-        if (typeof target === 'number') return podiumAngle(podiumForIndex(target));
+        if (typeof target === 'number') return seatAngle(target);
         const a = actors.get(String(target || ''));
         return a ? actorAngle(a) : 0;
     }
@@ -477,7 +490,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
 
     container.appendChild(canvas);
     resize();
-    setShot(() => rigForPodium(0));
+    setShot(() => rigForSeat(0));
 
     const api = {
         // ── Cast ──
@@ -500,7 +513,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
                 a.dead = !!entry.dead;
                 layoutActor(a);
             };
-            seated.forEach((entry, i) => place(entry, podiumForIndex(i)));
+            seated.forEach((entry, i) => place(entry, i));
             list.filter(x => x && x.seat === 'throne').forEach(entry => place(entry, 'throne'));
             for (const [name, a] of actors) {
                 if (keep.has(name)) continue;
@@ -580,7 +593,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         },
         // Continuous orbit around the room (Nonstop Debate intro). Runs until
         // another shot replaces it.
-        orbit({ degPerSec = 40, startTarget } = {}) {
+        orbit({ degPerSec = 150, startTarget } = {}) {
             const ang0 = startTarget !== undefined ? angleOfTarget(startTarget) : angleOfTarget(0);
             const from = currentRig();
             const blend = 600;

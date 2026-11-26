@@ -12843,6 +12843,10 @@ function attachDraggablePositioning(element, { storageKey, handleSelector, suppr
         pointerId = event.pointerId;
         dragging = true;
         moved = false;
+        // Capture right away: pointermove only reaches the element while the
+        // cursor is over it, and an ordinary drag leaves a 48px button on its
+        // first move, so waiting for the 8px threshold lost every drag.
+        try { element.setPointerCapture?.(pointerId); } catch { /* ignore */ }
     });
 
     element.addEventListener("pointermove", event => {
@@ -12852,12 +12856,9 @@ function attachDraggablePositioning(element, { storageKey, handleSelector, suppr
         const nextTop = originTop + (event.clientY - startY);
         const { left, top } = clampUiPosition(element, nextLeft, nextTop);
 
-        if (Math.abs(event.clientX - startX) > 8 || Math.abs(event.clientY - startY) > 8) {
-            if (!moved) {
-                moved = true;
-                element.setPointerCapture?.(pointerId);
-            }
-        }
+        if (Math.abs(event.clientX - startX) > 8 || Math.abs(event.clientY - startY) > 8) moved = true;
+        // Below the threshold it's still a click; don't nudge the element.
+        if (!moved) return;
 
         element.style.setProperty("left", `${left}px`, "important");
         element.style.setProperty("top", `${top}px`, "important");

@@ -224,38 +224,3 @@ body.dangan-court3d.dangan-nsd-running #dangan-nonstop-debate-overlay .dangan-tr
 body.dangan-court3d.dangan-nsd-running #dangan-nsd-parade {
     visibility: hidden !important;
 }
-
-/* Trial camera focus buttons (◀ ⟲ ▶), independent of the dialogue. */
-#dangan-trial-focus {
-    position: fixed;
-    right: 12px;
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 30;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-#dangan-trial-focus button {
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    border: 1px solid rgba(255, 255, 255, 0.55);
-    border-radius: 50%;
-    background: rgba(10, 4, 18, 0.65);
-    color: #fff;
-    font-size: 14px;
-    line-height: 1;
-    cursor: pointer;
-    opacity: 0.55;
-    transition: opacity 0.15s ease, background 0.15s ease;
-}
-#dangan-trial-focus button:hover,
-#dangan-trial-focus button:focus-visible {
-    opacity: 1;
-    background: rgba(200, 30, 90, 0.75);
-}
-body:not(.dangan-gcp-visible) #dangan-trial-focus,
-body.dangan-minigame-active #dangan-trial-focus {
-    display: none;
-}

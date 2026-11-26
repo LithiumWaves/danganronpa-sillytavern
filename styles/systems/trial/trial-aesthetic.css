@@ -1641,3 +1641,15 @@ body.dangan-trial-active .dgn-fx-3d-url {
     padding: 3px 6px;
     font-size: 11px;
 }
+
+/* ── Camera Focus row (Controls Panel) ─────────────────────────────────────── */
+body.dangan-trial-active .dgn-fx-focus-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 8px;
+}
+body.dangan-trial-active .dgn-fx-focus-row .dgn-fx-seating-btn {
+    min-width: 28px;
+}

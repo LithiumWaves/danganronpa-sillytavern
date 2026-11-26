@@ -298,6 +298,7 @@ export function createTrialManager(deps) {
     let gcp3d           = null;      // 3D courtroom controller (trial/courtroom3d.js) when the option is on and loaded
     let gcp3dToken      = 0;         // bumps on teardown so a slow model load can't attach to a dead stage
     let gcp3dObservers  = [];        // MutationObservers mirroring slot sprites onto 3D billboards
+    let gcp3dSwoopPending = false;   // NSD: the intro orbit is running; the first statement must land on its speaker
     let nsdShiftParadeStop = null;   // stop fn for in-progress speaker-shift parade (NSD only)
     let lastCamShot = null;
     const CAM_SHOTS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
@@ -1510,6 +1511,14 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 <div id="dgn-fx-seating-list" class="dgn-fx-seating-circle"></div>
                 <div class="dgn-fx-seating-hint" id="dgn-fx-seating-hint" style="display:none">Click two seats to swap, then Save.</div>
             </div>
+            <div class="dgn-fx-focus-row" title="Point the camera at someone without moving the chat. Also Shift+←/→, or click a seat above.">
+                <span class="dgn-fx-seating-label">Camera Focus</span>
+                <div class="dgn-fx-seating-actions">
+                    <button type="button" class="dgn-fx-seating-btn" data-focus="-1" title="Previous character (Shift+←)">◀</button>
+                    <button type="button" class="dgn-fx-seating-btn" data-focus="0" title="Back to the speaker">⟲</button>
+                    <button type="button" class="dgn-fx-seating-btn" data-focus="1" title="Next character (Shift+→)">▶</button>
+                </div>
+            </div>
             <div class="dgn-fx-divider" aria-hidden="true"></div>
             <div class="dgn-fx-podium-row">
                 <label for="dgn-fx-podium-slider" class="dgn-fx-podium-label">Podium Height</label>
@@ -1571,6 +1580,14 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
 
         // ── 3D Courtroom section ─────────────────────────────────────────
         wireCourtroom3dControls(fxSection);
+
+        // ── Camera focus (independent of the dialogue) ───────────────────
+        fxSection.querySelector('.dgn-fx-focus-row')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-focus]');
+            if (!btn || !focusControlsAllowed()) return;
+            const d = Number(btn.dataset.focus);
+            if (d === 0) focusCurrentSpeaker(); else stepFocus(d);
+        });
 
         // ── Seating Plan section (circular diagram + edit/save) ─────────
         const seatingListEl  = fxSection.querySelector('#dgn-fx-seating-list');
@@ -4161,7 +4178,7 @@ ${historyText}
             if (debateOverlay) debateOverlay.classList.add('nsd-pre-intro');
             // 3D: a real orbit around the courtroom instead of the DOM parade.
             if (gcp3d) {
-                if (currentState === TrialPhases.NON_STOP_DEBATE) gcp3d.orbit({ degPerSec: 42 });
+                if (currentState === TrialPhases.NON_STOP_DEBATE) { gcp3d.orbit(); gcp3dSwoopPending = true; }
                 else gcp3d.wide(0); // Mass Panic Debate keeps its 2D columns over the room
             }
             else paradeController = startSeatingParade();
@@ -5078,7 +5095,10 @@ ${historyText}
         // first speaker).
         if (gcp3d) {
             const actor = gcp3dActorName(speakerName);
-            if (actor && (prevSpeaker === null || prevSpeaker !== speakerName)) gcp3d.swoop(actor);
+            // The setup preload already sets portraitSpeaker to the first
+            // speaker, so line 1 needs the pending flag to stop the orbit.
+            if (actor && (gcp3dSwoopPending || prevSpeaker === null || prevSpeaker !== speakerName)) gcp3d.swoop(actor);
+            gcp3dSwoopPending = false;
         } else if (prevSpeaker !== null && prevSpeaker !== speakerName) {
             startSpeakerShiftParade(prevSpeaker, speakerName, emotion);
         }
@@ -7837,6 +7857,7 @@ JUDGMENT RULES:
         { key: 'rotationDeg',  label: 'Rotation',      min: -180, max: 180, step: 1,    unit: '°' },
         { key: 'charScale',    label: 'Character Size', min: 0.5, max: 1.6, step: 0.01, unit: '×' },
         { key: 'charDistance', label: 'Stand Distance', min: 1.6, max: 3.4, step: 0.05, unit: '' },
+        { key: 'spriteBase',   label: 'Sprite Base',   min: -0.6, max: 1.4, step: 0.05, unit: '' },
         { key: 'fov',          label: 'Field of View', min: 15,   max: 60,  step: 1,    unit: '°' },
         { key: 'shotDistance', label: 'Shot Distance', min: 0.6,  max: 1.8, step: 0.05, unit: '×' },
         { key: 'shotHeight',   label: 'Shot Height',   min: -1,   max: 1,   step: 0.05, unit: '' },
@@ -8108,28 +8129,6 @@ JUDGMENT RULES:
     function focusControlsAllowed() {
         return trialActive && !!gcpStage && gcpStage.style.display !== 'none'
             && currentState !== TrialPhases.NON_STOP_DEBATE && currentState !== TrialPhases.MASS_PANIC_DEBATE;
-    }
-
-    function mountFocusControls() {
-        if (document.getElementById('dangan-trial-focus')) return;
-        const bar = document.createElement('div');
-        bar.id = 'dangan-trial-focus';
-        bar.innerHTML = `
-            <button type="button" data-focus="-1" title="Previous character (Shift+←)">◀</button>
-            <button type="button" data-focus="0" title="Back to the speaker">⟲</button>
-            <button type="button" data-focus="1" title="Next character (Shift+→)">▶</button>`;
-        bar.addEventListener('click', (e) => {
-            const btn = e.target.closest('button[data-focus]');
-            if (!btn || !focusControlsAllowed()) return;
-            e.stopPropagation();
-            const d = Number(btn.dataset.focus);
-            if (d === 0) focusCurrentSpeaker(); else stepFocus(d);
-        });
-        document.body.appendChild(bar);
-    }
-
-    function unmountFocusControls() {
-        document.getElementById('dangan-trial-focus')?.remove();
     }
 
     document.addEventListener('keydown', (e) => {
@@ -8729,7 +8728,6 @@ JUDGMENT RULES:
                 if (trialActive) {
                     gcpBuildBgLoop();
                     gcpPositionSlots(initIdx);
-                    mountFocusControls();
                     gcpSyncFromPromeExpressions();
                     // Delayed second sync: Prome may still be resolving expression imgs when we first build.
                     setTimeout(() => gcpSyncFromPromeExpressions(), 600);
@@ -8937,7 +8935,6 @@ JUDGMENT RULES:
         gcpSlots      = [];
         gcpIndexMap   = new Map();
         gcpDetach3d();
-        unmountFocusControls();
         gcpBgLoopEl?.remove();
         gcpBgLoopEl   = null;
         gcpBgImgWidth = 0;
