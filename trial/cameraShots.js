@@ -142,6 +142,43 @@ export const INTRO_SEQUENCES = {
 
 export const INTRO_NAMES = Object.freeze(Object.keys(INTRO_SEQUENCES));
 
+// Camera moves used by other openings (Mass Panic Debate), not picked at
+// random for the Nonstop Debate. Same contract as INTRO_SEQUENCES.
+export const CAMERA_MOVES = {
+    // High over the ring, steeply down on the far side of it, turning and
+    // sinking slowly for as long as the title takes. (Not straight down: the
+    // cast are flat cutouts facing the centre and vanish edge-on from above.)
+    mpdOverhead(ctx, rand) {
+        const spin0 = rand() * TAU;
+        return {
+            rigAt(t) {
+                const a = spin0 + ctx.dir * t * 0.00028;
+                const y = 9.5 - 1.6 * easeOut(clamp01(t / 4000));
+                const sx = Math.sin(a), sz = Math.cos(a);
+                return { pos: [-sx * 2.1, y, -sz * 2.1], look: [sx * 1.1, 0.6, sz * 1.1], roll: 0, fov: 62 };
+            },
+        };
+    },
+    // Low and wide on the row of podiums facing the camera, drifting
+    // sideways: the beat before the screen splits.
+    mpdFrontRow(ctx) {
+        const back = 0.5;
+        return {
+            rigAt(t) {
+                const a = ctx.startAng + ctx.dir * t * (4 * DEG / 1000);
+                // Level, so the top of the frame stays on the walls (most
+                // rooms have no ceiling to look into).
+                return {
+                    pos: [-Math.sin(a) * back, ctx.chestY, -Math.cos(a) * back],
+                    look: ringPoint(a, ctx.ringR, ctx.chestY - 0.25),
+                    roll: 0,
+                    fov: 58,
+                };
+            },
+        };
+    },
+};
+
 // Labels for the Controls Panel preview.
 export const INTRO_LABELS = Object.freeze({
     birdsEyeDive: "Bird's-eye dive",

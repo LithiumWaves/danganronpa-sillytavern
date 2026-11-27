@@ -8,6 +8,8 @@
 //                      lettering and the player's portrait
 //   5. glass break   — the cut-in cracks and its shards fly at the camera
 //   6. Break         — brushed "Break" on black, revealed like a brush stroke
+//   (Mass Panic: between 3 and 4, the hit panel cracks into red lasers and
+//   white glass — `panelClip`.)
 //
 // Skippable (Escape via the skip registry, or click / any key once the
 // Counter cut-in has landed). Resolves when everything has been removed.
@@ -29,6 +31,10 @@ function loadBrushFont() {
     }
     return brushFontPromise;
 }
+
+// The brush lettering font (shared with the Mass Panic title).
+export const BRUSH_FONT_FAMILY = BRUSH_FAMILY;
+export function ensureBrushFont() { return loadBrushFont(); }
 
 export function preloadRefuteAssets({ counterImgUrl, playerSpriteUrl } = {}) {
     loadBrushFont();
@@ -381,6 +387,79 @@ async function shatterGlass(layer, cutin, impactX, impactY, playSfx, token) {
     cracks.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" });
 }
 
+// ── Mass Panic: the hit panel cracks ────────────────────────────────────────
+// Red laser cracks race out from the impact and the panel (only that panel,
+// through `clip`) fills with white glass shards edged in black, as in DRV3.
+function panelBreak(layer, clip, x, y) {
+    const W = window.innerWidth, H = window.innerHeight;
+    const wrap = el("div", `position:fixed;inset:0;pointer-events:none;clip-path:${clip};`, layer);
+    const tint = el("div", `position:absolute;inset:0;background:radial-gradient(circle at ${x}px ${y}px,
+        rgba(255,50,50,.55) 0%, rgba(150,0,0,.4) 45%, rgba(60,0,0,.3) 100%);`, wrap);
+    tint.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90, fill: "forwards" });
+
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;";
+    wrap.appendChild(svg);
+    const reach = Math.hypot(W, H);
+
+    // Glass: a fan of triangles in two rings around the impact.
+    const glass = document.createElementNS(NS, "g");
+    glass.style.opacity = "0";
+    svg.appendChild(glass);
+    const spokes = 16;
+    const angles = Array.from({ length: spokes }, (_, i) => (i / spokes) * Math.PI * 2 + rand(-0.12, 0.12));
+    const ring = (r) => angles.map((a) => [x + Math.cos(a) * r * rand(0.8, 1.2), y + Math.sin(a) * r * rand(0.8, 1.2)]);
+    const r1 = ring(reach * 0.16), r2 = ring(reach * 0.42), r3 = ring(reach * 1.1);
+    const tri = (pts, shade) => {
+        const poly = document.createElementNS(NS, "polygon");
+        poly.setAttribute("points", pts.map((p) => p.join(",")).join(" "));
+        poly.setAttribute("fill", shade);
+        poly.setAttribute("stroke", "#111");
+        poly.setAttribute("stroke-width", "2");
+        poly.setAttribute("stroke-linejoin", "round");
+        glass.appendChild(poly);
+    };
+    for (let i = 0; i < spokes; i++) {
+        const j = (i + 1) % spokes;
+        const light = () => `hsl(0,0%,${Math.round(rand(88, 100))}%)`;
+        tri([[x, y], r1[i], r1[j]], light());
+        tri([r1[i], r2[i], r2[j]], light());
+        tri([r1[i], r2[j], r1[j]], light());
+        tri([r2[i], r3[i], r3[j]], light());
+        tri([r2[i], r3[j], r2[j]], light());
+    }
+
+    // Lasers: jagged red cracks, drawn outward.
+    for (let i = 0; i < 12; i++) {
+        let a = rand(0, Math.PI * 2);
+        let px = x, py = y;
+        const pts = [[px, py]];
+        const len = reach * rand(0.35, 0.9);
+        for (let k = 0; k < 5; k++) {
+            a += rand(-0.45, 0.45);
+            px += Math.cos(a) * len / 5;
+            py += Math.sin(a) * len / 5;
+            pts.push([px, py]);
+        }
+        const crack = document.createElementNS(NS, "polyline");
+        crack.setAttribute("points", pts.map((p) => p.join(",")).join(" "));
+        crack.setAttribute("fill", "none");
+        crack.setAttribute("stroke", i % 3 ? "#ff1e2e" : "#ffd0d0");
+        crack.setAttribute("stroke-width", String(rand(2, 5)));
+        crack.setAttribute("stroke-linecap", "round");
+        crack.style.filter = "drop-shadow(0 0 6px #ff0018)";
+        crack.style.strokeDasharray = `${len * 1.4}`;
+        crack.style.strokeDashoffset = `${len * 1.4}`;
+        svg.appendChild(crack);
+        crack.animate([{ strokeDashoffset: len * 1.4 }, { strokeDashoffset: 0 }],
+            { duration: 150, delay: i * 14, easing: "ease-out", fill: "forwards" });
+    }
+    glass.animate([{ opacity: 0 }, { opacity: 0.96 }], { duration: 120, delay: 230, fill: "forwards" });
+    return wrap;
+}
+
 // ── 6. Break card ───────────────────────────────────────────────────────────
 function buildBreakCard(layer, isMpd) {
     const color = isMpd ? "#ff3348" : "#38c4ff";
@@ -415,6 +494,9 @@ export async function playRefuteSequence({
     shatter = null,
     // V-Refute: the shot struck the V-Point, so a red "V" slams onto the cut-in.
     vStamp = false,
+    // Mass Panic: CSS clip-path of the panel that was hit; it cracks into
+    // lasers and glass before the Counter cut-in.
+    panelClip = null,
 } = {}) {
     loadBrushFont();
     const token = createSkipToken();
@@ -460,7 +542,12 @@ export async function playRefuteSequence({
             else if (!reducedMotion()) shatterStatement(statementEl, x, y, layer);
             else if (statementEl) statementEl.style.visibility = "hidden";
             lightning(layer, x, y, sceneEl, isMpd);
-            await token.delay(620);
+            if (isMpd && panelClip && !reducedMotion()) {
+                panelBreak(layer, panelClip, x, y);
+                await token.delay(820);
+            } else {
+                await token.delay(620);
+            }
         }
 
         // 4. Counter cut-in

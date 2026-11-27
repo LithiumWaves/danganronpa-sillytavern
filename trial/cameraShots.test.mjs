@@ -1,4 +1,4 @@
-import { INTRO_SEQUENCES, INTRO_NAMES, INTRO_LABELS, pickIntro, sweepAngle } from "./cameraShots.js";
+import { INTRO_SEQUENCES, INTRO_NAMES, INTRO_LABELS, CAMERA_MOVES, pickIntro, sweepAngle } from "./cameraShots.js";
 
 function assert(cond, msg) {
     if (!cond) throw new Error(msg);
@@ -70,6 +70,23 @@ const ctxFor = (startAng, dir) => ({ startAng, ringR: 2.2, chestY: 1.72, dir, th
         const next = pickIntro(rand);
         assert(next !== prev, "intro varies");
         prev = next;
+    }
+}
+
+// The extra camera moves (Mass Panic opening): finite and smooth, and never
+// offered as a random Nonstop Debate intro.
+{
+    const rand = seeded(17);
+    for (const [name, fn] of Object.entries(CAMERA_MOVES)) {
+        assert(!INTRO_NAMES.includes(name), `${name} stays out of the NSD pool`);
+        const seq = fn(ctxFor(1.2, -1), rand);
+        let prev = seq.rigAt(0);
+        for (let t = 16; t < 8000; t += 16) {
+            const r = seq.rigAt(t);
+            assert(finite(r), `${name} finite at ${t}`);
+            assert(dist(r.pos, prev.pos) < 0.35 && dist(r.look, prev.look) < 0.35, `${name} smooth at ${t}`);
+            prev = r;
+        }
     }
 }
 

@@ -123,3 +123,46 @@ export function panelTextFrame(i, w, h, rand = Math.random) {
         width: Math.round(vertical ? h * 0.62 : t.width * w),
     };
 }
+
+// ── Who stands in which panel ──────────────────────────────────────────────
+// The panels draw from one pool of statements independently, and nobody may
+// be on two panels at once.
+
+// Who says `item` in panel `panel`.
+//   onScreen   the speaker currently held by each panel (index = panel)
+//   usable(n)  alive, not the player, present...
+//   same(a, b) name comparison
+//   standIns   everyone who could voice a line with no usable speaker
+// Returns the speaker, null to wait (the line's own speaker is on another
+// panel, or every stand-in is), or '' when there's nobody at all.
+export function pickPanelSpeaker(item, panel, { onScreen, usable, same, standIns = [], rand = Math.random }) {
+    const onOther = (n) => onScreen.some((x, i) => i !== panel && x && same(x, n));
+    const own = String(item?.speaker || "").trim();
+    if (usable(own)) return onOther(own) ? null : own;
+    const free = standIns.filter((n) => usable(n) && !onOther(n));
+    if (free.length) return free[Math.floor(rand() * free.length)];
+    return standIns.some(usable) ? null : "";
+}
+
+// Shared cursor through the pool. take(pick) returns the next statement that
+// pick(item) can place ({ item, speaker }), swapping it forward so every
+// statement still plays once per loop, or null when none can go up yet.
+export function createStatementCursor(pool) {
+    let order = pool.slice();
+    let cursor = 0;
+    let loops = 0;
+    return {
+        take(pick) {
+            if (!order.length) return null;
+            if (cursor >= order.length) { order = pool.slice(); cursor = 0; loops++; }
+            for (let j = cursor; j < order.length; j++) {
+                const speaker = pick(order[j]);
+                if (speaker === null) continue;
+                [order[cursor], order[j]] = [order[j], order[cursor]];
+                return { item: order[cursor++], speaker };
+            }
+            return null;
+        },
+        get loops() { return loops; },
+    };
+}

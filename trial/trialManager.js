@@ -6,11 +6,12 @@ import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
 import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdRefute.js";
+import { playMpdTitle } from "../vfx/mpdTitle.js";
 import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 import { pickIntro, INTRO_NAMES, INTRO_LABELS } from "./cameraShots.js";
-import { PANEL_LINES, PANEL_LAYOUT, panelAt, panelClipPath, panelTextFrame } from "../vfx/mpdPanels.js";
+import { PANEL_LINES, PANEL_LAYOUT, panelAt, panelClipPath, panelTextFrame, pickPanelSpeaker, createStatementCursor } from "../vfx/mpdPanels.js";
 
 // Where the user dragged the trial's side panels (localStorage keys).
 const CONTROLS_PANEL_POS_KEY = 'dangan-controls-panel-pos';
@@ -378,6 +379,7 @@ export function createTrialManager(deps) {
     let mpdLockAutoTimer    = null;   // breaks a lock nobody broke (panels have no scenario end any more)
     let mpdPlaybackToken    = 0;      // bumps to stop the panel loops
     let mpdUse3d            = false;  // panels are 3D camera views (else 2D sprites)
+    let mpdText3d           = [null, null, null]; // per-panel 3D statement text (nsdText3d)
     let mpdColEls           = [null, null, null];
     let mpdColAnims         = [null, null, null];
     let mpdColumnSpeakers   = [null, null, null];
@@ -4497,7 +4499,26 @@ ${historyText}
         });
     }
 
+    // Mass Panic Debate opening (DRV3): bird's-eye view of the ring while the
+    // brush title paints on, a cut to a low shot of the cast as it smears
+    // away, then red slashes split the screen into the three panels.
+    async function playMpdPreIntro() {
+        if (debateOverlay) debateOverlay.classList.add('nsd-pre-intro');
+        const firstActor = gcp3d ? gcp3dActorName(mpdColumnSpeakers.find(Boolean) || '') : null;
+        if (gcp3d) gcp3d.playIntro('mpdOverhead', { startTarget: firstActor ?? 0 });
+        else paradeController = startSeatingParade();
+        try {
+            await playMpdTitle({
+                onSmear: () => { if (gcp3d && currentState === TrialPhases.MASS_PANIC_DEBATE) gcp3d.playIntro('mpdFrontRow', { startTarget: firstActor ?? 0 }); },
+                onSplit: () => { if (currentState === TrialPhases.MASS_PANIC_DEBATE) mpdEnterPanels(); },
+            });
+        } finally {
+            if (debateOverlay) debateOverlay.classList.remove('nsd-pre-intro');
+        }
+    }
+
     function playNsdPreIntro() {
+        if (currentState === TrialPhases.MASS_PANIC_DEBATE) return playMpdPreIntro();
         return new Promise((resolve) => {
             const src = getAssetUrl('nonstop-pre-intro.webm');
 
@@ -4976,15 +4997,15 @@ ${historyText}
         return pool;
     }
 
-    // A speaker who can stand in a panel: alive, not the player, not on
-    // another panel. Falls back to someone from the seating plan.
-    function mpdResolveSpeaker(name, panel) {
-        const onOther = (n) => mpdColumnSpeakers.some((x, i) => i !== panel && x && normalizeSeatName(x) === normalizeSeatName(n));
-        const ok = (n) => n && !mpdIsPlayer(n) && !isCharacterDead(n) && !isSilenced(n) && !isCharacterMissing(n) && !onOther(n);
-        const clean = String(name || '').trim();
-        if (ok(clean)) return clean;
-        const living = (debateSeatingPlan || []).filter(ok);
-        return living.length ? living[Math.floor(Math.random() * living.length)] : (clean || null);
+    // Who says `item` in panel `panel` — never someone already on another
+    // panel (vfx/mpdPanels.js pickPanelSpeaker).
+    function mpdSpeakerFor(item, panel) {
+        return pickPanelSpeaker(item, panel, {
+            onScreen: mpdColumnSpeakers,
+            usable: (n) => !!n && !mpdIsPlayer(n) && !isCharacterDead(n) && !isSilenced(n) && !isCharacterMissing(n),
+            same: (a, b) => normalizeSeatName(a) === normalizeSeatName(b),
+            standIns: debateSeatingPlan || [],
+        });
     }
 
     async function startMassPanicDebatePlayback() {
@@ -5011,31 +5032,30 @@ ${historyText}
         const total = mpdScenarios.length;
         const token = ++mpdPlaybackToken;
 
-        if (mpdUse3d && !gcp3d?.setPanels({ lines: PANEL_LINES, panels: PANEL_LAYOUT.map(l => ({ focus: l.focus, scale: l.scale })) })) {
-            mpdUse3d = false; // (no model) keep the DOM panels; sprites come with the next statements
-        }
+        mpdEnterPanels();
 
-        // Shared cursor through the pool. A panel takes the next statement
-        // whose speaker isn't already on another panel (looking a few ahead
-        // and swapping it forward, so every statement still plays each loop).
-        let order = pool.slice();
-        let cursor = 0;
+        // A panel takes the next statement it can show without putting
+        // someone on two panels at once; if none of this loop's remaining
+        // lines can go up yet, it waits.
+        const cursor = createStatementCursor(pool);
         const takeNext = (panel) => {
-            if (cursor >= order.length) { order = pool.slice(); cursor = 0; }
-            const busy = (n) => mpdColumnSpeakers.some((x, i) => i !== panel && x && n && normalizeSeatName(x) === normalizeSeatName(n));
-            for (let j = cursor; j < Math.min(order.length, cursor + 4); j++) {
-                if (!busy(order[j].speaker)) { [order[cursor], order[j]] = [order[j], order[cursor]]; break; }
-            }
-            return order[cursor++];
+            const picked = cursor.take((item) => mpdSpeakerFor(item, panel));
+            // Claimed right away (before any await) so no other panel can
+            // take this speaker in the meantime.
+            if (picked) mpdColumnSpeakers[panel] = picked.speaker || null;
+            return picked;
         };
 
         const panelLoop = async (panel, startDelay) => {
             if (!(await mpdWait(startDelay, token))) return;
             while (token === mpdPlaybackToken && currentState === TrialPhases.MASS_PANIC_DEBATE) {
-                const item = takeNext(panel);
+                let picked = takeNext(panel);
+                while (!picked) {
+                    if (!(await mpdWait(250, token))) return;
+                    picked = takeNext(panel);
+                }
+                const { item, speaker } = picked;
                 updateSectionDots(item.scIdx + 1, total);
-                const speaker = mpdResolveSpeaker(item.speaker, panel);
-                mpdColumnSpeakers[panel] = speaker;
                 mpdShowPanelSpeaker(panel, speaker, mpdLockActive && panel === mpdFreeColumn ? 'disgust' : 'anger');
                 mpdMaybeScheduleLock();
                 await showMpdStatementInColumn(panel, { ...item, speaker });
@@ -5044,6 +5064,106 @@ ${historyText}
         };
         // Staggered starts so the panels never change at the same moment.
         await Promise.all([panelLoop(0, 0), panelLoop(1, 650), panelLoop(2, 1300)]);
+    }
+
+    // 3D: switch the courtroom to the split screen (once), with a text layer
+    // per panel. Falls back to the DOM panels if the courtroom can't.
+    function mpdEnterPanels() {
+        if (!mpdUse3d) return false;
+        if (!gcp3d?.panelsActive?.()) {
+            const ok = gcp3d?.setPanels({ lines: PANEL_LINES, panels: PANEL_LAYOUT.map(l => ({ focus: l.focus, scale: l.scale })) });
+            if (!ok) { mpdUse3d = false; debateOverlay?.classList.remove('mpd-3d'); return false; }
+            // Open on whoever the debate starts with.
+            mpdColumnSpeakers.forEach((name, i) => { const a = name && gcp3dActorName(name); if (a) gcp3d.panelCut(i, a); });
+        }
+        for (let i = 0; i < 3; i++) {
+            if (mpdText3d[i]?.court === gcp3d) continue;
+            mpdText3d[i]?.dispose();
+            const cam = gcp3d.panelCamera?.(i);
+            mpdText3d[i] = cam ? createNsdText3d(gcp3d, { camera: cam, layer: i + 1 }) : null;
+        }
+        return true;
+    }
+
+    function mpdDisposeText3d() {
+        for (let i = 0; i < 3; i++) { mpdText3d[i]?.dispose(); mpdText3d[i] = null; }
+    }
+
+    // 3D version of a panel statement: the line is built from glyphs in the
+    // scene, seen only by that panel's camera, resting at the panel's text
+    // spot and angle. Invisible DOM proxies over the weak point keep
+    // shooting, absorbing and locks working exactly as with the DOM text.
+    function showMpdStatement3d(col, { text, isWeakPoint, whiteNoise, speaker, emotion }) {
+        const t3 = mpdText3d[col];
+        if (mpdColAnims[col]) { try { mpdColAnims[col].cancel(); } catch {} mpdColAnims[col] = null; }
+        mpdColEls[col]?.remove();
+        mpdColEls[col] = null;
+        t3.clearAll({ animate: true });
+
+        const holder = document.createElement('div');
+        holder.className = 'dangan-floating-statement nsd3d-holder mpd-statement3d';
+        if (speaker) holder.dataset.speakerName = String(speaker);
+        (debateOverlay.querySelector(`#mpd-col-${col}`) || debateOverlay).appendChild(holder);
+        mpdColEls[col] = holder;
+
+        const raw = stripSurroundingQuotes(String(text || ''));
+        const plainLen = raw.replace(/\[\[|\]\]|\(\(|\)\)/g, '').length;
+        const frame = panelTextFrame(col, window.innerWidth || 1200, window.innerHeight || 800);
+
+        return new Promise((resolve) => {
+            let cancelled = false;
+            let rafId = 0;
+            let done = false;
+            const finish = (animateOut = true) => {
+                if (done) return;
+                done = true;
+                if (rafId) cancelAnimationFrame(rafId);
+                if (mpdWeakPointEl && holder.contains(mpdWeakPointEl)) mpdWeakPointEl = null;
+                if (mpdColEls[col] === holder) { mpdColEls[col] = null; t3.clearAll({ animate: animateOut }); }
+                holder.remove();
+                if (mpdColAnims[col] === anim) mpdColAnims[col] = null;
+                resolve();
+            };
+            const anim = { cancel: () => { cancelled = true; finish(false); } };
+            mpdColAnims[col] = anim;
+
+            t3.showPhrase({
+                raw,
+                isWeakPoint,
+                font: getEmotionFont?.(emotion, speaker),
+                speaker: speaker ? gcp3dActorName(speaker) : null,
+                first: true,
+                proxyContainer: holder,
+                scream: isAllCapsLine(raw.replace(/\[\[|\]\]/g, '')),
+                screen: frame,
+            }).then((handle) => {
+                if (cancelled || !handle) { finish(false); return; }
+                if (isWeakPoint) {
+                    const wp = handle.markup.find(m => m.kind === 'weak');
+                    if (wp) { wp.el.classList.add('mpd-weak-point'); mpdWeakPointEl = wp.el; }
+                }
+                handle.landed.then(() => {
+                    if (cancelled || currentState !== TrialPhases.MASS_PANIC_DEBATE) return;
+                    const c = handle.screenCenter();
+                    if (c && isWeakPoint && whiteNoise) spawnWhiteNoiseAround(whiteNoise, c.x, c.y);
+                });
+                // Reading time on the debate clock, about as long as the DOM lines.
+                const hold = Math.min(8600, 4800 + plainLen * 32 + (isWeakPoint ? 900 : 0));
+                let elapsed = 0;
+                let last = performance.now();
+                const tick = (now) => {
+                    if (cancelled || currentState !== TrialPhases.MASS_PANIC_DEBATE || mpdColEls[col] !== holder) { finish(false); return; }
+                    elapsed += debateDelta(Math.min(now - last, 100));
+                    last = now;
+                    if (elapsed >= hold) { finish(true); return; }
+                    rafId = requestAnimationFrame(tick);
+                };
+                rafId = requestAnimationFrame(tick);
+            }).catch((err) => {
+                console.warn('[Dangan][Trial] 3D MPD statement failed:', err);
+                finish(false);
+            });
+        });
     }
 
     // Each new statement has a small chance to chain two panels.
@@ -5099,6 +5219,7 @@ ${historyText}
     // uses per-column element/animation tracking, same NSD visual flair throughout.
     function showMpdStatementInColumn(col, { text, isWeakPoint, whiteNoise, speaker, emotion }) {
         if (!debateOverlay) return Promise.resolve();
+        if (mpdUse3d && mpdText3d[col]) return showMpdStatement3d(col, { text, isWeakPoint, whiteNoise, speaker, emotion });
 
         // Cancel any existing animation in this column
         if (mpdColAnims[col]) {
@@ -6701,6 +6822,13 @@ ${historyText}
         });
     }
 
+    // The 3D text of the MPD panel whose statement holds `wp`, if any.
+    function mpdRefuteText3d(wp) {
+        if (currentState !== TrialPhases.MASS_PANIC_DEBATE || !mpdUse3d || !wp) return null;
+        const col = mpdColEls.findIndex(el => el?.contains?.(wp));
+        return col >= 0 ? mpdText3d[col] : null;
+    }
+
     async function playCounterRefute(wp, statement, x, y, isVPoint = false) {
         refuteFreeze = true;
         // Only the Counter / BREAK banners on screen while it plays.
@@ -6717,9 +6845,12 @@ ${historyText}
                 isMpd: currentState === TrialPhases.MASS_PANIC_DEBATE,
                 playSfx: (key) => playSfx?.(key),
                 playVoice: () => playSfx?.(getSfx?.().vic_Monok_01_022 || 'vic_Monok_01_022'),
-                // 3D courtroom: the statement's glyphs shatter in the scene.
-                shatter: (gcp3d && nsdText3d) ? (ix, iy) => nsdText3d.shatter(ix, iy) : null,
+                // 3D courtroom: the statement's glyphs shatter in the scene
+                // (MPD: in the panel that was hit).
+                shatter: mpdRefuteText3d(wp) ? (ix, iy) => mpdRefuteText3d(wp).shatter(ix, iy)
+                    : (gcp3d && nsdText3d) ? (ix, iy) => nsdText3d.shatter(ix, iy) : null,
                 vStamp: isVPoint,
+                panelClip: currentState === TrialPhases.MASS_PANIC_DEBATE ? panelClipPath(mpdPanelAt(x, y)) : null,
             });
         } catch (err) {
             console.warn('[Dangan][Trial] refute sequence failed, falling back to banner:', err);
@@ -7177,6 +7308,7 @@ JUDGMENT RULES:
         if (mpdLockTimer) { clearTimeout(mpdLockTimer); mpdLockTimer = null; }
         clearTimeout(mpdLockAutoTimer); mpdLockAutoTimer = null;
         mpdPlaybackToken++;
+        mpdDisposeText3d();
         if (mpdUse3d) gcp3d?.setPanels?.(null);
         mpdUse3d = false;
         clearMpdRTimers();

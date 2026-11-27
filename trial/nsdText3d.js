@@ -48,14 +48,20 @@ async function ensureFont(family) {
     } catch { /* fall back to whatever the canvas has */ }
 }
 
-export function createNsdText3d(court) {
+// Options (Mass Panic Debate split screen; omitted for the Nonstop Debate):
+//   camera   the camera this text is seen through (a panel's), for placing,
+//            projecting and picking. Default: the courtroom's main camera.
+//   layer    render layer for the glyphs, so only that camera draws them.
+export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } = {}) {
     const THREE = court.three;
-    const { camera, scene } = court;
+    const { scene } = court;
+    const camera = viewCamera || court.camera;
     const root = new THREE.Group();
     root.name = "nsd-text";
     scene.add(root);
 
     const raycaster = new THREE.Raycaster();
+    raycaster.layers.set(layer);
     const live = [];      // phrases on screen (entering, resting or leaving)
     const shards = [];    // glyphs flying apart after a refute
     let lastEntrance = "";
@@ -166,9 +172,43 @@ export function createNsdText3d(court) {
         return pool[Math.floor(Math.random() * pool.length)];
     }
 
+    // Screen-anchored placement: the phrase rests at viewport point (x, y),
+    // turned by `rot` degrees and at most `width` px wide, at the depth of the
+    // speaker's shot in front of `camera`. Returns the same quantities the
+    // shot-slot placement produces.
+    function screenPlacement(speaker, screen, atlas, layout) {
+        const rect = court.canvas.getBoundingClientRect();
+        camera.updateMatrixWorld();
+        const shot = court.getActorShot(speaker);
+        const depth = shot ? shot.pos.distanceTo(shot.look) * 0.8 : 2.5;
+        const fwd = camera.getWorldDirection(new THREE.Vector3());
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+        const right = new THREE.Vector3().crossVectors(fwd, up).normalize();
+        const ray = new THREE.Vector3(
+            ((screen.x - rect.left) / rect.width) * 2 - 1,
+            -((screen.y - rect.top) / rect.height) * 2 + 1,
+            0.5,
+        ).unproject(camera).sub(camera.position).normalize();
+        const rest = camera.position.clone().addScaledVector(ray, depth / Math.max(0.2, ray.dot(fwd)));
+        // World units per screen pixel at that depth.
+        const unitsPerPx = (2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / Math.max(1, rect.height);
+        // Panels are smaller than the screen: a little smaller than the NSD text.
+        let k = (TEXT_HEIGHT_FRAC * 0.82 * rect.height * unitsPerPx) / (BASE_PX * 1.06);
+        const maxW = Math.max(60, Number(screen.width) || rect.width * 0.4) * unitsPerPx;
+        if (atlas.blockW * k > maxW) k = maxW / atlas.blockW;
+        const vertical = layout.layout === "vertical";
+        return {
+            k, rest,
+            roll: vertical ? 0 : Number(screen.rot) || 0,
+            basis: { pos: camera.position.clone(), fwd, right, up, dist: depth / 0.8 },
+        };
+    }
+
     // Show one phrase. Returns a handle once it has been built and placed:
     //   { markup: [{ kind, text, el }], landed: Promise, screenCenter() }
-    async function showPhrase({ raw, isWeakPoint = false, font, speaker, first = false, proxyContainer, scream = false }) {
+    // `screen` ({ x, y, rot, width }, viewport px / degrees) pins it to a
+    // spot on screen instead of a free slot in the speaker's shot.
+    async function showPhrase({ raw, isWeakPoint = false, font, speaker, first = false, proxyContainer, scream = false, screen = null }) {
         const family = font || "'Noto Sans', sans-serif";
         await ensureFont(family);
         if (disposed) return null;
@@ -182,8 +222,9 @@ export function createNsdText3d(court) {
         // cast or the room, even while it flies in from behind them.
         const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, opacity: 0 });
 
-        const basis = shotBasis(speaker);
         const vertical = layout.layout === "vertical";
+        const pinned = screen ? screenPlacement(speaker, screen, atlas, layout) : null;
+        const basis = pinned ? pinned.basis : shotBasis(speaker);
         if (first) placed = [];
         const depth = basis.dist * 0.8;     // a little in front of the speaker
         const hh = depth * Math.tan(THREE.MathUtils.degToRad(basis.fov) / 2);
@@ -194,6 +235,7 @@ export function createNsdText3d(court) {
         let k = (2 * hh * TEXT_HEIGHT_FRAC) / (BASE_PX * 1.06);
         const span = vertical ? atlas.blockW * k / (1.6 * hh) : atlas.blockW * k / (1.3 * hw);
         if (span > 1) k /= span;
+        if (pinned) k = pinned.k;
 
         // Screen box of the (tilted) phrase, in the same normalised units.
         const th = THREE.MathUtils.degToRad(layout.tilt);
@@ -217,11 +259,11 @@ export function createNsdText3d(court) {
         });
         candidates.sort((a, b) => a.cost - b.cost);
         const slot = [candidates[0].cx, candidates[0].cy];
-        placed.push({ x: slot[0], y: slot[1], hx: halfX, hy: halfY });
+        if (!pinned) placed.push({ x: slot[0], y: slot[1], hx: halfX, hy: halfY });
 
         const group = new THREE.Group();
         const tilt = new THREE.Group();
-        tilt.rotation.z = THREE.MathUtils.degToRad(-layout.tilt);
+        tilt.rotation.z = THREE.MathUtils.degToRad(-layout.tilt - (pinned ? pinned.roll : 0));
         group.add(tilt);
         const meshes = atlas.glyphs.map((g, i) => {
             const geo = new THREE.PlaneGeometry((g.x1 - g.x0) * k, (g.y1 - g.y0) * k);
@@ -232,18 +274,26 @@ export function createNsdText3d(court) {
             m.position.set(((g.x0 + g.x1) / 2 - atlas.blockCx) * k, -((g.y0 + g.y1) / 2 - atlas.blockCy) * k, 0);
             m.userData = { rest: m.position.clone(), word: g.word, kind: atlas.words[g.word].kind, idx: i };
             m.renderOrder = 1000;
+            m.layers.set(layer);
             tilt.add(m);
             return m;
         });
 
-        const rest = basis.pos.clone()
+        const rest = pinned ? pinned.rest : basis.pos.clone()
             .addScaledVector(basis.fwd, depth)
             .addScaledVector(basis.right, slot[0] * hw)
             .addScaledVector(basis.up, slot[1] * hh);
         group.position.copy(rest);
-        group.lookAt(basis.pos);
-        group.rotateY(THREE.MathUtils.degToRad(rand(10, 24) * (slot[0] < 0 ? 1 : -1)));
-        group.rotateX(THREE.MathUtils.degToRad(rand(-10, 10)));
+        if (pinned) {
+            // Square to the panel's camera, with a slight lean for depth.
+            group.quaternion.copy(camera.quaternion);
+            group.rotateY(THREE.MathUtils.degToRad(rand(-9, 9)));
+            group.rotateX(THREE.MathUtils.degToRad(rand(-6, 6)));
+        } else {
+            group.lookAt(basis.pos);
+            group.rotateY(THREE.MathUtils.degToRad(rand(10, 24) * (slot[0] < 0 ? 1 : -1)));
+            group.rotateX(THREE.MathUtils.degToRad(rand(-10, 10)));
+        }
         const restQuat = group.quaternion.clone();
         root.add(group);
 

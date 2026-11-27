@@ -20,7 +20,7 @@
 // with its top at y~1.29, 16 podium centres at 22.5deg steps, throne at
 // 180deg, r~5.6.
 
-import { INTRO_SEQUENCES } from './cameraShots.js';
+import { INTRO_SEQUENCES, CAMERA_MOVES } from './cameraShots.js';
 
 const ROOM_RADIUS = 10;
 const PODIUMS = 16;
@@ -519,6 +519,8 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         const chans = [], rts = [];
         for (const layout of spec.panels) {
             const cam = new THREE.PerspectiveCamera(cfg.fov, camera.aspect, 0.05, ROOM_RADIUS * 20);
+            // Layer i+1 carries panel i's own statement text (nsdText3d `layer`).
+            cam.layers.enable(chans.length + 1);
             const ch = makeChannel(cam);
             ch.focus = layout.focus;
             ch.fovScale = Number(layout.scale) || 1;
@@ -838,10 +840,11 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         // until another shot replaces it. Returns the intro's name.
         playIntro(name, { startTarget } = {}) {
             main.drift = null;
-            const intro = INTRO_SEQUENCES[name] ? name : 'orbit';
+            const seqFor = (n) => INTRO_SEQUENCES[n] || CAMERA_MOVES[n];
+            const intro = seqFor(name) ? name : 'orbit';
             const startAng = angleOfTarget(startTarget ?? 0);
             if (reducedMotion) { api.wide(startTarget ?? 0); return 'wide'; }
-            const seq = INTRO_SEQUENCES[intro]({
+            const seq = seqFor(intro)({
                 startAng,
                 ringR: cfg.charDistance,
                 chestY: cfg.spriteBase + UNITS_PER_170CM * cfg.charScale * REF_LOOK_FRAC,
@@ -868,6 +871,9 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         // ── Split screen (Mass Panic Debate) ──
         setPanels(spec) { return setSplit(spec); },
         panelsActive() { return !!split; },
+        // Panel i's camera (for text placed in that panel; its glyphs go on
+        // render layer i + 1, which only that camera draws).
+        panelCamera(i) { return split?.chans[i]?.cam || null; },
         // Hard cut panel `i` to a dialogue framing of `target`, then a slow drift.
         panelCut(i, target, { drift: withDrift = true } = {}) {
             const ch = split?.chans[i];
