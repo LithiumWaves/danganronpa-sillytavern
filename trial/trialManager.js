@@ -271,7 +271,6 @@ export function createTrialManager(deps) {
     let nsdAsidePlaying = false;     // loop-end protagonist aside: debate clock stopped
     let nsdText3d = null;            // 3D debate text layer (trial/nsdText3d.js)
     let trialSkin = null;            // per-game trial chrome (trial/trialSkin.js)
-    let sidePanelPinHandler = null;  // click on a side panel's edge tab pins it open
     let gcp3dPortraitObserver = null; // mirrors the debate portrait onto the 3D speaker
     let vPointRaf = 0;               // V-Points: reveal loop, dot, lines, last shown spot, hits
     let vPointDot = null;
@@ -1366,17 +1365,6 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         if (!trialSkin) {
             trialSkin = mountTrialSkin({ getChapterIndex: () => Number(extensionSettings?.[extensionName]?.chapterIndex ?? 0) });
         }
-        // The side panels sit as tabs on the screen edges and slide out on
-        // hover; clicking a tab pins its panel open (and clicking it again
-        // lets it tuck away). Clicks on the tab land on the panel itself.
-        if (!sidePanelPinHandler) {
-            sidePanelPinHandler = (e) => {
-                const panel = e.target;
-                if (!(panel instanceof HTMLElement) || !panel.classList.contains('dgn-side-panel')) return;
-                panel.classList.toggle('ts-pinned');
-            };
-            document.addEventListener('click', sidePanelPinHandler, true);
-        }
 
         // Subscribe to VN nameplate updates so the sticker follows the active speaker.
         const speakerNameEl = document.getElementById('dangan-vn-name');
@@ -1442,10 +1430,6 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         document.getElementById('dangan-trial-speaker-sticker')?.remove();
         trialSkin?.destroy();
         trialSkin = null;
-        if (sidePanelPinHandler) {
-            document.removeEventListener('click', sidePanelPinHandler, true);
-            sidePanelPinHandler = null;
-        }
         uninstallBgmAccordion();
         if (trialSpeakerObserver) {
             trialSpeakerObserver.disconnect();
@@ -1559,7 +1543,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             <div class="dgn-fx-focus-row" title="After each full loop of a Nonstop Debate, your character thinks out loud before the loop restarts (V3).">
                 <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-nsd-aside"><span class="dgn-fx-seating-label">Debate Loop Aside</span></label>
             </div>
-            <div class="dgn-fx-focus-row" title="Point the camera at someone without moving the chat. Also Shift+←/→, or click a seat above.">
+            <div class="dgn-fx-focus-row" id="dgn-fx-camera-focus" title="Point the camera at someone without moving the chat. Also Shift+←/→, or click a seat above.">
                 <span class="dgn-fx-seating-label">Camera Focus</span>
                 <div class="dgn-fx-seating-actions">
                     <button type="button" class="dgn-fx-seating-btn" data-focus="-1" title="Previous character (Shift+←)">◀</button>
@@ -1642,7 +1626,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         }
 
         // ── Camera focus (independent of the dialogue) ───────────────────
-        fxSection.querySelector('.dgn-fx-focus-row')?.addEventListener('click', (e) => {
+        fxSection.querySelector('#dgn-fx-camera-focus')?.addEventListener('click', (e) => {
             const btn = e.target.closest('button[data-focus]');
             if (!btn || !focusControlsAllowed()) return;
             const d = Number(btn.dataset.focus);

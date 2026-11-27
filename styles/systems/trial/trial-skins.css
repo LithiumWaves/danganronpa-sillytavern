@@ -8,8 +8,8 @@
    look. body.dangan-ts-on is set while a game look is mounted.
 
    Every trial (all four styles) is also decluttered: the SillyTavern top bar
-   slides away (hover the top edge to bring it back), the box buttons only
-   show while the box is hovered, and the side panels tuck into edge tabs. */
+   slides away (hover the top edge to bring it back) and the box buttons only
+   show while the box is hovered. */
 
 
 /* ── Decluttering, every style ─────────────────────────────────────────── */
@@ -120,68 +120,6 @@ body.dangan-trial-active.dangan-ts-on #dangan-trial-speaker-sticker {
     display: none !important;
 }
 
-/* Side panels as edge tabs, both on the right edge (TRIAL above CONTROLS)
-   so they never cover the game styles' cut-ins on the left. Hover a tab to
-   slide its panel out; click the tab to pin it open. While a panel is out,
-   an invisible strip keeps the hover alive over where its tab was, since a
-   collapsed panel is only a header tall. */
-body.dangan-trial-active .dgn-side-panel {
-    transition: transform 260ms ease;
-}
-body.dangan-trial-active #dangan-bgm-panel {
-    left: auto !important;
-    right: 0 !important;
-}
-body.dangan-trial-active :is(#dangan-bgm-panel, #dangan-trial-pre-debate-notif):not(:hover):not(:focus-within):not(.ts-pinned) {
-    transform: translateX(100%);
-}
-body.dangan-trial-active :is(#dangan-bgm-panel, #dangan-trial-pre-debate-notif)::after {
-    position: absolute;
-    right: 100%;
-    width: 26px;
-    padding: 14px 0;
-    writing-mode: vertical-rl;
-    text-orientation: mixed;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--dgn-panel-bg);
-    border: 1.5px solid var(--dgn-panel-border);
-    border-right: none;
-    box-shadow: var(--dgn-panel-glow);
-    color: var(--dgn-neon);
-    font-family: 'Orbitron', sans-serif;
-    font-size: 11px;
-    letter-spacing: 0.2em;
-    text-shadow: 0 0 6px var(--dgn-neon-soft);
-    cursor: pointer;
-    pointer-events: auto;
-}
-body.dangan-trial-active #dangan-trial-pre-debate-notif::after {
-    content: "TRIAL";
-    top: 48px;
-}
-body.dangan-trial-active #dangan-bgm-panel::after {
-    content: "CONTROLS";
-    top: 150px;
-}
-/* Out of the way while its panel is out (the hover strip below keeps the
-   panel open, and a click there still pins it). */
-body.dangan-trial-active :is(#dangan-bgm-panel, #dangan-trial-pre-debate-notif):is(:hover, :focus-within, .ts-pinned)::after {
-    visibility: hidden;
-}
-body.dangan-trial-active :is(#dangan-bgm-panel, #dangan-trial-pre-debate-notif):is(:hover, :focus-within, .ts-pinned)::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: calc(100% + 26px);
-    z-index: -1;
-    pointer-events: auto;
-}
-body.dangan-trial-active #dangan-trial-pre-debate-notif:is(:hover, :focus-within, .ts-pinned)::before { height: 150px; }
-body.dangan-trial-active #dangan-bgm-panel:is(:hover, :focus-within, .ts-pinned)::before { height: 290px; }
-
 /* The game chrome (and the 2D-cast drift text) steps aside for minigames. */
 body.dangan-trial-active:is(.dangan-minigame-active, .dangan-nsd-running, .dangan-mpd-active, .dangan-rs-active) #dangan-trial-skin {
     display: none !important;
@@ -278,11 +216,22 @@ body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #dangan-v
 body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #dangan-vn-overlay .dangan-vn-advance {
     display: none !important;
 }
-/* Typing bar: a slim strip under the box, in the style's colours. */
-body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #send_form,
-body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #form_sheld {
-    box-shadow: none !important;
-    border: 0 !important;
+/* Typing bar: the same docked bar as daily life (styles/systems/vn/skins.css
+   applies in trials too). Classic gets the trial theme's colours so it
+   matches the neon box above it; THH's box is full width in trials, so its
+   bar drops the curved corner that finishes the daily-life box. */
+body.dangan-trial-active[data-dangan-vn-skin="current"] .dangan-vn-compose-docked {
+    --SmartThemeBlurTintColor: var(--dgn-panel-bg);
+    --SmartThemeBorderColor: var(--dgn-panel-border);
+    --SmartThemeBodyColor: #f5e6f8;
+    --dangan-nameplate-glow-rgb: var(--dgn-neon-rgb);
+    border-color: var(--dgn-panel-border) !important;
+}
+body.dangan-trial-active[data-dangan-vn-skin="current"] .dangan-vn-compose-docked :is(#send_textarea, textarea, .send_textarea) {
+    border-color: rgba(var(--dgn-neon-rgb), 0.45) !important;
+}
+body.dangan-trial-active[data-dangan-vn-skin="thh"] .dangan-vn-compose-docked {
+    border-radius: 0 !important;
 }
 
 
@@ -330,9 +279,6 @@ body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-over
     font: 700 clamp(15px, 4.3vh, 36px)/1.62 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
     letter-spacing: 0.005em;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
-}
-body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #send_form {
-    background: rgba(28, 28, 30, 0.92) !important;
 }
 
 #dangan-trial-skin.ts-thh .ts-arcs {
@@ -411,9 +357,6 @@ body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-ove
 }
 body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-overlay .dangan-vn-text {
     font: 700 clamp(15px, 1.65vw, 24px)/1.5 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
-}
-body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #send_form {
-    background: rgba(14, 10, 16, 0.94) !important;
 }
 
 #dangan-trial-skin.ts-sdr2 .ts-case-tab {
@@ -503,11 +446,6 @@ body.dangan-trial-active[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn
 body.dangan-trial-active[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn-text {
     font: 500 clamp(16px, 3.9vh, 32px)/1.5 "Noto Sans", sans-serif !important;
     letter-spacing: 0.01em;
-}
-body.dangan-trial-active[data-dangan-vn-skin="v3"] #send_form {
-    box-shadow: none !important;
-    border: 0 !important;
-    border-top: 1px solid rgba(var(--dgn-neon-rgb, 239, 77, 255), 0.45) !important;
 }
 
 

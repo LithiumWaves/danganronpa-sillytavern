@@ -1556,36 +1556,6 @@ body.dangan-trial-active #dangan-vn-overlay .dangan-vn-nav-button:hover {
     box-shadow: 0 0 14px var(--dgn-neon);
 }
 
-/* SillyTavern composer recolouring while in trial — match BGM panel */
-body.dangan-trial-active #send_form {
-    /* Vertical anchor is owned by the VN compose-docking JS, which pins the
-       composer to the viewport bottom in trials (see index.js dockTypingSection).
-       A hardcoded top here (was 915px) overrides that inline value via !important
-       and leaves the panel floating mid-screen on taller viewports. */
-    background: var(--dgn-panel-bg) !important;
-    border: 1.5px solid var(--dgn-panel-border) !important;
-    border-radius: 0 !important;
-    box-shadow:
-        0 0 18px rgba(var(--dgn-neon-rgb), 0.65),
-        0 0 32px rgba(var(--dgn-neon-rgb), 0.40),
-        inset 0 0 22px rgba(var(--dgn-neon-rgb), 0.15) !important;
-    margin: 0 !important;
-}
-body.dangan-trial-active #send_textarea {
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    border-radius: 0 !important;
-}
-/* Remove gap between #form_sheld and #send_form so they touch the bottom edge.
-   Pink glow on #form_sheld (no border-radius — that lives on #send_form). */
-body.dangan-trial-active #form_sheld {
-    margin-bottom: 0 !important;
-    padding-bottom: 0 !important;
-    box-shadow:
-        0 0 18px rgba(var(--dgn-neon-rgb), 0.65),
-        0 0 32px rgba(var(--dgn-neon-rgb), 0.40) !important;
-}
 /* Lift the composer above the magenta frame overlay AND the VN dialogue
    frame so the user can always type. #sheld is already position:absolute
    in SillyTavern — don't touch its position or its inner flex layout,
@@ -1593,16 +1563,6 @@ body.dangan-trial-active #form_sheld {
 body.dangan-trial-active #sheld {
     z-index: 9994 !important;
 }
-body.dangan-trial-active #send_textarea {
-    color: #f5e6f8 !important;
-    caret-color: var(--dgn-neon) !important;
-}
-body.dangan-trial-active #send_textarea::placeholder {
-    color: var(--dgn-neon-soft) !important;
-    text-transform: uppercase;
-    letter-spacing: 0.16em;
-}
-
 /* ── 3D Courtroom (Controls Panel) ─────────────────────────────────────────── */
 body.dangan-trial-active .dgn-fx-3d-row {
     display: flex;
