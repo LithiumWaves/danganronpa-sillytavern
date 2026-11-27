@@ -112,10 +112,8 @@ body.dangan-trial-active #dangan-vn-overlay .dangan-vn-chrome-toggle {
     }
 }
 
-/* Neon frame overlay: quieter in the "current" style, gone in the game ones. */
-body.dangan-trial-active #dangan-trial-frame .dgn-frame-img {
-    opacity: 0.3;
-}
+/* The neon frame (the triangles round the screen) stays at full strength in
+   "current" and V3 — it's their whole flair; the THH / SDR2 looks drop it. */
 body.dangan-trial-active.dangan-ts-on #dangan-trial-frame,
 body.dangan-trial-active.dangan-ts-on #dangan-trial-badge,
 body.dangan-trial-active.dangan-ts-on #dangan-trial-speaker-sticker {
@@ -496,7 +494,9 @@ body.dangan-trial-active[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn
     height: max(118px, calc(24vh - var(--dgn-input-height, 44px)));
     box-sizing: border-box;
     padding: 2.6vh 5vw 1.6vh min(330px, 26vw) !important;
-    background: linear-gradient(0deg, rgba(4, 2, 14, 0.94), rgba(14, 4, 30, 0.8));
+    /* Translucent so the frame's triangles show through it, as in the game,
+       while the text stays crisp on top. */
+    background: linear-gradient(0deg, rgba(4, 2, 14, 0.72), rgba(14, 4, 30, 0.5));
     border-top: 2px solid var(--dgn-neon, #ef4dff);
     box-shadow: 0 -2px 14px rgba(var(--dgn-neon-rgb, 239, 77, 255), 0.55);
 }
