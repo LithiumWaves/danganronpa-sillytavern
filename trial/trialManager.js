@@ -611,7 +611,7 @@ export function createTrialManager(deps) {
             debateHistoryBeforeDebate = null;
         } else if (isDebate && !wasDebate) {
             setupNSDListeners();
-            preloadRefuteAssets({ counterImgUrl: getAssetUrl('counter.png') });
+            preloadRefuteAssets();
             const historyBefore = debateHistoryBeforeDebate ?? [...persistentDebateHistory];
             const stateBefore = oldState;
             endDebateSession = beginMinigame({
@@ -6834,14 +6834,12 @@ ${historyText}
         // Only the Counter / BREAK banners on screen while it plays.
         document.body.classList.add('dangan-nsd-refuting');
         try {
-            // No player portrait on the Counter band for now (counter.png alone).
+            // V3 Counter band, lettering drawn live; no portrait.
             await playRefuteSequence({
                 weakPointEl: wp,
                 statementEl: statement,
-                sceneEl: debateOverlay,
                 impactX: x,
                 impactY: y,
-                counterImgUrl: getAssetUrl('counter.png'),
                 isMpd: currentState === TrialPhases.MASS_PANIC_DEBATE,
                 playSfx: (key) => playSfx?.(key),
                 playVoice: () => playSfx?.(getSfx?.().vic_Monok_01_022 || 'vic_Monok_01_022'),

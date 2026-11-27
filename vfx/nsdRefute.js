@@ -1,15 +1,25 @@
-// V3-style refute sequence for Non-Stop / Mass Panic Debates.
+// V3-style refute sequence for Non-Stop / Mass Panic Debates, after the
+// reference footage (blue for the Nonstop Debate, red-orange for Mass Panic).
 //
 // Plays when a Truth Bullet lands on a weak point:
-//   1. hit-stop      — white flash, weak point shudders, debate freezes
-//   2. shatter       — the statement breaks into flying glyphs
-//   3. lightning     — yellow burst + bolts, then a green "alert" grade with red tracer lines
-//   4. Counter       — diagonal blue band with speedlines, ink splats, counter.png
-//                      lettering and the player's portrait
-//   5. glass break   — the cut-in cracks and its shards fly at the camera
-//   6. Break         — brushed "Break" on black, revealed like a brush stroke
-//   (Mass Panic: between 3 and 4, the hit panel cracks into red lasers and
-//   white glass — `panelClip`.)
+//   1. impact        — white flash, the weak point shudders, hit-stop
+//   2. spark         — a tight white/yellow star at the impact point
+//   3. dim + drift   — the scene sinks to dark navy (red) while the statement's
+//                      pieces hang in the air, drifting and turning
+//                      (Mass Panic: the hit panel also cracks into red lasers
+//                      and white glass — `panelClip`)
+//   4. Counter       — a wide band tilted down to the right bursts out of the
+//                      bottom-right corner (Mass Panic: slams in from the
+//                      right): ragged black ink edges, scrolling speed
+//                      hatching, a V-shaped flare that builds while it holds,
+//                      lightning off its top edge, "Coun / ter" in black brush
+//                      with a glowing aura. White flash and screen shake on
+//                      landing. No portrait.
+//   5. exit          — hard cut to a black ink blot with electric cracks, a
+//                      white torn flash, black web cracks, then the screen
+//                      breaks into falling black and white triangles
+//   6. Break         — brush "Break" painted on by a light streak, with a
+//                      motion trail, while the last shards fall
 //
 // Skippable (Escape via the skip registry, or click / any key once the
 // Counter cut-in has landed). Resolves when everything has been removed.
@@ -36,14 +46,9 @@ function loadBrushFont() {
 export const BRUSH_FONT_FAMILY = BRUSH_FAMILY;
 export function ensureBrushFont() { return loadBrushFont(); }
 
-export function preloadRefuteAssets({ counterImgUrl, playerSpriteUrl } = {}) {
+// The sequence draws everything itself; only the brush font needs loading.
+export function preloadRefuteAssets() {
     loadBrushFont();
-    for (const src of [counterImgUrl, playerSpriteUrl]) {
-        if (!src) continue;
-        const img = new Image();
-        img.decoding = "async";
-        img.src = src;
-    }
 }
 
 function reducedMotion() {
@@ -59,51 +64,6 @@ function el(tag, cssText, parent) {
 
 function rand(a, b) { return a + Math.random() * (b - a); }
 
-// ── 2. Statement → flying glyphs ────────────────────────────────────────────
-function shatterStatement(statementEl, impactX, impactY, layer) {
-    if (!statementEl || !document.body.contains(statementEl)) return;
-    const glyphs = [];
-    const walker = document.createTreeWalker(statementEl, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    let node;
-    while ((node = walker.nextNode()) && glyphs.length < 180) {
-        const parent = node.parentElement;
-        if (!parent) continue;
-        const cs = getComputedStyle(parent);
-        const isWeak = !!parent.closest(".dangan-weak-point");
-        const text = node.textContent || "";
-        for (let i = 0; i < text.length && glyphs.length < 180; i++) {
-            const ch = text[i];
-            if (!ch.trim()) continue;
-            range.setStart(node, i);
-            range.setEnd(node, i + 1);
-            const r = range.getBoundingClientRect();
-            if (!r.width || !r.height) continue;
-            glyphs.push({ ch, r, font: cs.font, isWeak });
-        }
-    }
-    statementEl.style.visibility = "hidden";
-    for (const g of glyphs) {
-        const span = el("div", `position:fixed;left:${g.r.left}px;top:${g.r.top}px;width:${g.r.width}px;height:${g.r.height}px;
-            display:flex;align-items:center;justify-content:center;font:${g.font};line-height:1;white-space:pre;
-            color:${g.isWeak ? "#ffb21a" : "#fff"};
-            text-shadow:${g.isWeak ? "0 0 12px rgba(255,160,0,.9)" : "0 0 8px rgba(120,200,255,.9)"};will-change:transform,opacity;`, layer);
-        span.textContent = g.ch;
-        const cx = g.r.left + g.r.width / 2;
-        const cy = g.r.top + g.r.height / 2;
-        let ang = Math.atan2(cy - impactY, cx - impactX);
-        if (!Number.isFinite(ang)) ang = rand(0, Math.PI * 2);
-        ang += rand(-0.5, 0.5);
-        const dist = rand(260, 820);
-        span.animate([
-            { transform: "translate(0,0) rotate(0deg) scale(1)", opacity: 1, filter: "blur(0px)" },
-            { transform: `translate(${Math.cos(ang) * dist * 0.35}px,${Math.sin(ang) * dist * 0.35}px) rotate(${rand(-200, 200)}deg) scale(${rand(1.1, 1.8)})`, opacity: 1, filter: "blur(0px)", offset: 0.25 },
-            { transform: `translate(${Math.cos(ang) * dist}px,${Math.sin(ang) * dist}px) rotate(${rand(-720, 720)}deg) scale(${rand(0.2, 0.7)})`, opacity: 0, filter: "blur(3px)" },
-        ], { duration: rand(600, 900), easing: "cubic-bezier(.12,.75,.3,1)", fill: "forwards" });
-    }
-}
-
-// ── 3. Lightning + green alert grade ────────────────────────────────────────
 function boltPath(x0, y0, x1, y1) {
     const segs = 9;
     const pts = [[x0, y0]];
@@ -117,34 +77,6 @@ function boltPath(x0, y0, x1, y1) {
     }
     pts.push([x1, y1]);
     return pts.map(p => p.map(v => v.toFixed(1)).join(",")).join(" ");
-}
-
-function lightning(layer, x, y, sceneEl, isMpd) {
-    const W = window.innerWidth, H = window.innerHeight;
-    const burst = el("div", `position:fixed;inset:0;pointer-events:none;mix-blend-mode:screen;
-        background:radial-gradient(circle at ${x}px ${y}px, rgba(255,255,255,1) 0, rgba(255,240,140,.95) 8%, rgba(255,200,40,.55) 24%, rgba(255,170,0,0) 55%);`, layer);
-    burst.animate([{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 0.85, offset: 0.5 }, { opacity: 0 }],
-        { duration: 700, easing: "ease-out", fill: "forwards" });
-
-    const svgNS = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("width", W);
-    svg.setAttribute("height", H);
-    svg.style.cssText = "position:fixed;inset:0;pointer-events:none;overflow:visible;filter:drop-shadow(0 0 6px #fff6a0) drop-shadow(0 0 18px #ffc400);";
-    const n = 9;
-    for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2 + rand(-0.3, 0.3);
-        const r = Math.hypot(W, H) * rand(0.35, 0.7);
-        const pl = document.createElementNS(svgNS, "polyline");
-        pl.setAttribute("points", boltPath(x, y, x + Math.cos(a) * r, y + Math.sin(a) * r));
-        pl.setAttribute("fill", "none");
-        pl.setAttribute("stroke", i % 3 === 0 ? "#ffffff" : "#fff3a8");
-        pl.setAttribute("stroke-width", String(rand(3, 9)));
-        pl.setAttribute("stroke-linejoin", "bevel");
-        svg.appendChild(pl);
-    }
-    layer.appendChild(svg);
-    svg.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 520, fill: "forwards" });
 }
 
 // A big red brush "V" slammed onto the screen (V-Refute / V-Agree / V-Lie).
@@ -176,122 +108,6 @@ export function playVStamp(label) {
     setTimeout(() => layer.remove(), 1600);
 }
 
-// ── 4. Counter cut-in ───────────────────────────────────────────────────────
-const BAND_CLIP = "polygon(0% 22%, 100% 6%, 100% 80%, 0% 96%)";
-
-function inkSplats(svgNS, W, H) {
-    const svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
-    // Clusters along the band's top-left and bottom-right edges, plus a couple of drips.
-    const clusters = [
-        { x: W * 0.06, y: H * 0.2 }, { x: W * 0.32, y: H * 0.16 }, { x: W * 0.94, y: H * 0.1 },
-        { x: W * 0.9, y: H * 0.8 }, { x: W * 0.55, y: H * 0.88 }, { x: W * 0.12, y: H * 0.93 },
-    ];
-    for (const c of clusters) {
-        const n = 4 + Math.floor(Math.random() * 6);
-        for (let i = 0; i < n; i++) {
-            const circ = document.createElementNS(svgNS, "ellipse");
-            const r = i === 0 ? rand(18, 46) : rand(3, 16);
-            circ.setAttribute("cx", (c.x + rand(-70, 70)).toFixed(1));
-            circ.setAttribute("cy", (c.y + rand(-28, 28)).toFixed(1));
-            circ.setAttribute("rx", r.toFixed(1));
-            circ.setAttribute("ry", (r * rand(0.6, 1.1)).toFixed(1));
-            circ.setAttribute("fill", "#05060c");
-            svg.appendChild(circ);
-        }
-        const drip = document.createElementNS(svgNS, "rect");
-        drip.setAttribute("x", (c.x + rand(-30, 30)).toFixed(1));
-        drip.setAttribute("y", c.y.toFixed(1));
-        drip.setAttribute("width", rand(3, 7).toFixed(1));
-        drip.setAttribute("height", rand(30, 90).toFixed(1));
-        drip.setAttribute("rx", "3");
-        drip.setAttribute("fill", "#05060c");
-        svg.appendChild(drip);
-    }
-    return svg;
-}
-
-function buildCutin(layer, { counterImgUrl, playerSpriteUrl, isMpd }) {
-    const W = window.innerWidth, H = window.innerHeight;
-    const svgNS = "http://www.w3.org/2000/svg";
-    const root = el("div", "position:fixed;inset:0;pointer-events:none;overflow:hidden;", layer);
-
-    // Dim the scene behind the band.
-    el("div", "position:absolute;inset:0;background:rgba(4,6,20,.55);", root);
-
-    const band = el("div", `position:absolute;inset:0;clip-path:${BAND_CLIP};overflow:hidden;
-        background:${isMpd
-            ? "linear-gradient(100deg,#5a0010 0%,#c0182c 45%,#ff5a3c 100%)"
-            : "linear-gradient(100deg,#062a6e 0%,#0b6fd6 40%,#26c6ff 78%,#9ef0ff 100%)"};`, root);
-    band.className = "nsdr-band";
-    // Speedlines.
-    // Horizontal streaks broken into dashes by a mask, scrolled sideways.
-    const speed = el("div", `position:absolute;inset:-10% -30%;opacity:.6;
-        background:repeating-linear-gradient(176deg, rgba(255,255,255,0) 0 9px, rgba(255,255,255,.6) 9px 11px, rgba(0,0,30,0) 11px 23px, rgba(0,10,50,.5) 23px 25px);
-        -webkit-mask-image:repeating-linear-gradient(90deg,#000 0 190px,transparent 190px 260px);
-        mask-image:repeating-linear-gradient(90deg,#000 0 190px,transparent 190px 260px);
-        animation:nsdrSpeed .28s linear infinite;`, band);
-    speed.className = "nsdr-speed";
-    // Diagonal light streaks.
-    el("div", `position:absolute;inset:0;mix-blend-mode:screen;
-        background:linear-gradient(170deg, transparent 30%, rgba(255,255,255,.35) 46%, transparent 52%),
-                   linear-gradient(172deg, transparent 58%, rgba(180,255,255,.25) 64%, transparent 68%);`, band);
-
-    let portrait = null;
-    if (playerSpriteUrl) {
-        portrait = el("img", `position:absolute;right:-6vw;top:-14vh;height:230vh;width:auto;max-width:none;
-            object-fit:contain;object-position:top center;
-            filter:drop-shadow(0 0 4px #fff);`, band);
-        portrait.className = "nsdr-portrait";
-        portrait.src = playerSpriteUrl;
-        portrait.alt = "";
-        portrait.onerror = () => portrait.remove();
-    }
-
-    // counter.png lettering: the art already carries its own band; fit it to
-    // the left two-thirds and let it sit over the speedlines.
-    const letters = el("img", `position:absolute;left:-4%;top:50%;width:${portrait ? 74 : 100}%;height:auto;
-        transform:translateY(-50%) rotate(-4deg);filter:drop-shadow(0 6px 0 rgba(0,0,20,.35));`, band);
-    letters.src = counterImgUrl;
-    letters.alt = "Counter";
-
-    // Hard edges of the band.
-    const edge = document.createElementNS(svgNS, "svg");
-    edge.setAttribute("viewBox", "0 0 100 100");
-    edge.setAttribute("preserveAspectRatio", "none");
-    edge.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
-    edge.innerHTML = `<polyline points="0,22 100,6" stroke="#fff" stroke-width="6" vector-effect="non-scaling-stroke" fill="none"/>
-        <polyline points="0,96 100,80" stroke="#fff" stroke-width="6" vector-effect="non-scaling-stroke" fill="none"/>`;
-    root.appendChild(edge);
-    root.appendChild(inkSplats(svgNS, W, H));
-
-    return { root, band, letters, portrait };
-}
-
-async function animateCutinIn({ root, band, letters, portrait }, token) {
-    const reduce = reducedMotion();
-    root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90, fill: "forwards" });
-    band.animate(reduce
-        ? [{ opacity: 0 }, { opacity: 1 }]
-        : [{ transform: "translateX(-105%) skewX(-12deg)" }, { transform: "translateX(3%) skewX(-4deg)", offset: 0.75 }, { transform: "translateX(0) skewX(0deg)" }],
-        { duration: 260, easing: "cubic-bezier(.2,.8,.3,1)", fill: "forwards" });
-    letters.animate([
-        { transform: "translate(-40%,-50%) rotate(-4deg) scale(1.4)", opacity: 0 },
-        { transform: "translate(2%,-50%) rotate(-4deg) scale(.98)", opacity: 1, offset: 0.7 },
-        { transform: "translate(0,-50%) rotate(-4deg) scale(1)", opacity: 1 },
-    ], { duration: 360, delay: 90, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
-    portrait?.animate([
-        { transform: "translateX(40%) scale(1.08)", opacity: 0 },
-        { transform: "translateX(-2%) scale(1.02)", opacity: 1, offset: 0.6 },
-        { transform: "translateX(0) scale(1)", opacity: 1 },
-    ], { duration: 420, delay: 140, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
-    // Slow push-in while it holds.
-    portrait?.animate([{ scale: "1" }, { scale: "1.05" }], { duration: 1600, delay: 560, fill: "forwards" });
-    await token.delay(380);
-}
-
 // ── 5. Glass shatter ────────────────────────────────────────────────────────
 // Jittered grid → two triangles per cell. Shared vertices keep cracks tidy.
 export function shardTriangles(cols, rows, W, H, jitter = 0.35, rng = Math.random) {
@@ -315,76 +131,6 @@ export function shardTriangles(cols, rows, W, H, jitter = 0.35, rng = Math.rando
         }
     }
     return tris;
-}
-
-async function shatterGlass(layer, cutin, impactX, impactY, playSfx, token) {
-    const W = window.innerWidth, H = window.innerHeight;
-    const svgNS = "http://www.w3.org/2000/svg";
-    // 16 shards: each is a full-viewport clone on its own 3D layer, so keep
-    // the count (and the clones' content) modest.
-    const tris = shardTriangles(4, 2, W, H);
-
-    // Crack lines first.
-    const cracks = document.createElementNS(svgNS, "svg");
-    cracks.setAttribute("width", W);
-    cracks.setAttribute("height", H);
-    cracks.style.cssText = "position:fixed;inset:0;pointer-events:none;filter:drop-shadow(0 0 3px #9fe8ff) drop-shadow(0 0 8px #3fb4ff);";
-    const cx = W * 0.62, cy = H * 0.5;
-    for (const t of tris) {
-        const poly = document.createElementNS(svgNS, "polygon");
-        poly.setAttribute("points", t.map(p => p.map(v => v.toFixed(1)).join(",")).join(" "));
-        poly.setAttribute("fill", "none");
-        poly.setAttribute("stroke", "#fff");
-        poly.setAttribute("stroke-width", "2");
-        cracks.appendChild(poly);
-    }
-    // A few radial cracks from the centre of the band.
-    for (let i = 0; i < 7; i++) {
-        const pl = document.createElementNS(svgNS, "polyline");
-        const a = rand(0, Math.PI * 2);
-        pl.setAttribute("points", boltPath(cx, cy, cx + Math.cos(a) * W * 0.6, cy + Math.sin(a) * H * 0.6));
-        pl.setAttribute("fill", "none");
-        pl.setAttribute("stroke", "#e8fbff");
-        pl.setAttribute("stroke-width", "1.5");
-        cracks.appendChild(pl);
-    }
-    layer.appendChild(cracks);
-    cracks.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 70, fill: "forwards" });
-    playSfx?.("screenbreak");
-    await token.delay(170);
-    if (token.skipped) return;
-
-    // Shards: clip a clone of the cut-in into each triangle and throw them.
-    const shardLayer = el("div", "position:fixed;inset:0;pointer-events:none;perspective:900px;", layer);
-    const reduce = reducedMotion();
-    for (const t of tris) {
-        const shard = el("div", `position:absolute;inset:0;clip-path:polygon(${t.map(p => `${p[0].toFixed(1)}px ${p[1].toFixed(1)}px`).join(",")});will-change:transform,opacity;`, shardLayer);
-        // Clones don't carry WAAPI state; every entry animation ends at the
-        // element's own static style, so the clone already looks "landed".
-        const clone = cutin.root.cloneNode(true);
-        clone.style.position = "absolute";
-        const clonePortrait = clone.querySelector(".nsdr-portrait");
-        if (clonePortrait) { clonePortrait.style.scale = "1.05"; clonePortrait.style.filter = "none"; }
-        // The animated, masked speedline layer is the costliest part to paint;
-        // freeze it in the clones.
-        clone.querySelector(".nsdr-speed")?.style.setProperty("animation", "none");
-        clone.querySelectorAll("img").forEach(img => { img.style.filter = "none"; });
-        shard.appendChild(clone);
-        const mx = (t[0][0] + t[1][0] + t[2][0]) / 3;
-        const my = (t[0][1] + t[1][1] + t[2][1]) / 3;
-        shard.style.transformOrigin = `${mx}px ${my}px`;
-        const ang = Math.atan2(my - cy, mx - cx);
-        const dist = rand(120, 420);
-        shard.animate(reduce
-            ? [{ opacity: 1 }, { opacity: 0 }]
-            : [
-                { transform: "translate3d(0,0,0) rotate3d(1,1,0,0deg)", opacity: 1 },
-                { transform: `translate3d(${Math.cos(ang) * dist * 0.15}px,${Math.sin(ang) * dist * 0.15}px,60px) rotate3d(${rand(-1, 1)},${rand(-1, 1)},${rand(-0.5, 0.5)},${rand(6, 14)}deg)`, opacity: 1, offset: 0.25 },
-                { transform: `translate3d(${Math.cos(ang) * dist}px,${Math.sin(ang) * dist + 160}px,${rand(250, 650)}px) rotate3d(${rand(-1, 1)},${rand(-1, 1)},${rand(-1, 1)},${rand(80, 260)}deg)`, opacity: 0 },
-            ], { duration: rand(620, 860), delay: Math.hypot(mx - cx, my - cy) / 9, easing: "cubic-bezier(.35,.05,.6,1)", fill: "forwards" });
-    }
-    cutin.root.remove();
-    cracks.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" });
 }
 
 // ── Mass Panic: the hit panel cracks ────────────────────────────────────────
@@ -460,32 +206,439 @@ function panelBreak(layer, clip, x, y) {
     return wrap;
 }
 
+const NS = "http://www.w3.org/2000/svg";
+
+function svgEl(tag, attrs = {}, parent = null) {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    if (parent) parent.appendChild(n);
+    return n;
+}
+
+// A full-size SVG in viewBox pixels (W×H), stretched over `parent`.
+function fullSvg(parent, W, H, css = "") {
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" }, parent);
+    svg.style.cssText = `position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;${css}`;
+    return svg;
+}
+
+let uid = 0;
+
+// Colour sets: blue (Nonstop Debate) and red-orange (Mass Panic).
+function palette(isMpd) {
+    return isMpd ? {
+        dim: "rgba(48,0,6,.74)",
+        shard: ["#ffd21a", "#ffb000", "#1a0503"],
+        bandBase: "linear-gradient(160deg,#9e0f08 0%,#d82a0a 30%,#ff5a0c 58%,#ff8a14 74%,#c41c06 100%)",
+        hatch: "rgba(255,214,120,.38)",
+        hatchDark: "rgba(90,0,0,.32)",
+        aura: "#ff9a2a",
+        flare: "#ffe36a",
+        crack: "#ff2436",
+        crackCore: "#ffd0d0",
+        brk: "#ff3348",
+        brkGlow: "rgba(255,40,60,.8)",
+    } : {
+        dim: "rgba(5,10,58,.74)",
+        shard: ["#ffa21a", "#ff8a00", "#ffc24a"],
+        bandBase: "linear-gradient(160deg,#0a54c4 0%,#0f86de 32%,#22b4ee 58%,#47ccf6 72%,#0c70d6 100%)",
+        hatch: "rgba(220,250,255,.38)",
+        hatchDark: "rgba(0,30,110,.35)",
+        aura: "#8af2ff",
+        flare: "#ffe94a",
+        crack: "#4a8bff",
+        crackCore: "#dff0ff",
+        brk: "#38d6ff",
+        brkGlow: "rgba(40,190,255,.85)",
+    };
+}
+
+// ── 2. Impact spark ─────────────────────────────────────────────────────────
+// A tight white/yellow star at the weak point.
+function impactSpark(layer, x, y) {
+    const W = window.innerWidth, H = window.innerHeight;
+    const glow = el("div", `position:fixed;inset:0;pointer-events:none;mix-blend-mode:screen;
+        background:radial-gradient(circle at ${x}px ${y}px, #fff 0, rgba(255,246,170,.95) 3%, rgba(255,200,60,.5) 9%, rgba(255,170,0,0) 20%);`, layer);
+    glow.animate([{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 0 }], { duration: 420, easing: "ease-out", fill: "forwards" });
+    const svg = fullSvg(layer, W, H, "position:fixed;filter:drop-shadow(0 0 6px #fff6a0) drop-shadow(0 0 14px #ffc400);");
+    const R = Math.min(W, H);
+    for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * Math.PI * 2 + rand(-0.15, 0.15);
+        const r0 = R * rand(0.01, 0.03), r1 = R * rand(i % 2 ? 0.08 : 0.16, i % 2 ? 0.14 : 0.3);
+        svgEl("line", {
+            x1: x + Math.cos(a) * r0, y1: y + Math.sin(a) * r0, x2: x + Math.cos(a) * r1, y2: y + Math.sin(a) * r1,
+            stroke: i % 3 ? "#fff6b0" : "#ffffff", "stroke-width": rand(2, 6), "stroke-linecap": "round",
+        }, svg);
+    }
+    svg.animate([{ opacity: 1, transform: "scale(.6)" }, { opacity: 1, transform: "scale(1)", offset: 0.25 }, { opacity: 0, transform: "scale(1.15)" }],
+        { duration: 380, easing: "ease-out", fill: "forwards" });
+    svg.style.transformOrigin = `${x}px ${y}px`;
+}
+
+// ── 3. Dim + drifting fragments ─────────────────────────────────────────────
+// The scene sinks to a dark navy (Mass Panic: dark red) while the statement's
+// pieces hang in the air, drifting and turning slowly.
+function dimScene(layer, pal, light = false) {
+    const dim = el("div", `position:fixed;inset:0;pointer-events:none;background:${pal.dim};
+        -webkit-backdrop-filter:saturate(.35) brightness(.75);backdrop-filter:saturate(.35) brightness(.75);`, layer);
+    dim.animate([{ opacity: 0 }, { opacity: light ? 0.6 : 1 }], { duration: 160, fill: "forwards" });
+    return dim;
+}
+
+function shatterStatement(statementEl, impactX, impactY, layer, pal) {
+    if (!statementEl || !document.body.contains(statementEl)) return;
+    const glyphs = [];
+    const walker = document.createTreeWalker(statementEl, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let node;
+    while ((node = walker.nextNode()) && glyphs.length < 180) {
+        const parent = node.parentElement;
+        if (!parent) continue;
+        const cs = getComputedStyle(parent);
+        const text = node.textContent || "";
+        for (let i = 0; i < text.length && glyphs.length < 180; i++) {
+            const ch = text[i];
+            if (!ch.trim()) continue;
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            const r = range.getBoundingClientRect();
+            if (!r.width || !r.height) continue;
+            glyphs.push({ ch, r, font: cs.font });
+        }
+    }
+    statementEl.style.visibility = "hidden";
+    for (const g of glyphs) {
+        const colour = pal.shard[Math.floor(Math.random() * pal.shard.length)];
+        // Letters break into pieces: clip each glyph to a random shard.
+        const clip = `polygon(${rand(0, 40)}% ${rand(0, 30)}%, ${rand(60, 100)}% ${rand(0, 40)}%, ${rand(50, 100)}% ${rand(60, 100)}%, ${rand(0, 40)}% ${rand(55, 100)}%)`;
+        const span = el("div", `position:fixed;left:${g.r.left}px;top:${g.r.top}px;width:${g.r.width}px;height:${g.r.height}px;
+            display:flex;align-items:center;justify-content:center;font:${g.font};line-height:1;white-space:pre;
+            color:${colour};-webkit-text-fill-color:${colour};clip-path:${clip};
+            text-shadow:0 0 10px rgba(255,150,0,.6);will-change:transform,opacity;`, layer);
+        span.textContent = g.ch;
+        const cx = g.r.left + g.r.width / 2;
+        const cy = g.r.top + g.r.height / 2;
+        let ang = Math.atan2(cy - impactY, cx - impactX);
+        if (!Number.isFinite(ang)) ang = rand(0, Math.PI * 2);
+        ang += rand(-0.6, 0.6);
+        const burst = rand(20, 70), drift = rand(70, 190);
+        span.animate([
+            { transform: "translate(0,0) rotate(0deg) scale(1)", opacity: 1 },
+            { transform: `translate(${Math.cos(ang) * burst}px,${Math.sin(ang) * burst}px) rotate(${rand(-60, 60)}deg) scale(${rand(1.8, 2.8)})`, opacity: 1, offset: 0.12 },
+            { transform: `translate(${Math.cos(ang) * drift}px,${Math.sin(ang) * drift + rand(10, 50)}px) rotate(${rand(-160, 160)}deg) scale(${rand(1.6, 2.4)})`, opacity: 0.9, offset: 0.85 },
+            { transform: `translate(${Math.cos(ang) * drift * 1.1}px,${Math.sin(ang) * drift * 1.1 + 60}px) rotate(${rand(-200, 200)}deg) scale(1)`, opacity: 0 },
+        ], { duration: rand(1100, 1400), easing: "cubic-bezier(.1,.8,.3,1)", fill: "forwards" });
+    }
+}
+
+// ── 4. Counter cut-in ───────────────────────────────────────────────────────
+// A wide band tilted down to the right, with ragged black ink edges, dense
+// speed hatching, a V-shaped flare and "Coun / ter" in black brush.
+// Edges in viewport fractions: top (0,-.25)→(1,.38), bottom (0,.77)→(1,1.04).
+const BAND = { tl: [0, -0.25], tr: [1, 0.38], br: [1, 1.04], bl: [0, 0.77] };
+
+function buildCutin(layer, { isMpd }) {
+    const W = window.innerWidth, H = window.innerHeight;
+    const pal = palette(isMpd);
+    const id = `nsdr${++uid}`;
+    const root = el("div", "position:fixed;inset:0;pointer-events:none;overflow:hidden;", layer);
+    const stage = el("div", "position:absolute;inset:0;will-change:transform;", root);
+
+    const pt = ([fx, fy]) => [fx * W, fy * H];
+    const poly = [BAND.tl, BAND.tr, BAND.br, BAND.bl].map(([x, y]) => `${(x * 100).toFixed(2)}% ${(y * 100).toFixed(2)}%`).join(",");
+    const band = el("div", `position:absolute;inset:0;clip-path:polygon(${poly});overflow:hidden;background:${pal.bandBase};`, stage);
+
+    // Speed hatching along the band, scrolling.
+    const angle = Math.atan2((BAND.tr[1] - BAND.tl[1]) * H, W) * 180 / Math.PI; // band slope
+    const hatch = el("div", `position:absolute;inset:-20%;transform:rotate(${angle.toFixed(2)}deg);
+        background:repeating-linear-gradient(180deg, transparent 0 3px, ${pal.hatch} 3px 4px, transparent 4px 7px, ${pal.hatchDark} 7px 8px);`, band);
+    // Long bright speed streaks running along the band, broken into dashes.
+    const streaks = el("div", `position:absolute;inset:-20%;transform:rotate(${angle.toFixed(2)}deg);mix-blend-mode:screen;
+        background:repeating-linear-gradient(180deg, transparent 0 17px, rgba(255,255,255,.55) 17px 19px, transparent 19px 41px, rgba(255,255,255,.3) 41px 42px, transparent 42px 64px);
+        -webkit-mask-image:repeating-linear-gradient(90deg,#000 0 230px,transparent 230px 330px,#000 330px 420px,transparent 420px 560px);
+        mask-image:repeating-linear-gradient(90deg,#000 0 230px,transparent 230px 330px,#000 330px 420px,transparent 420px 560px);`, band);
+    hatch.animate([{ backgroundPosition: "0 0" }, { backgroundPosition: "-400px 0" }], { duration: 600, iterations: Infinity });
+    streaks.animate([{ maskPosition: "0 0", webkitMaskPosition: "0 0" }, { maskPosition: "-560px 0", webkitMaskPosition: "-560px 0" }], { duration: 260, iterations: Infinity });
+
+    // V flare: two blurred light wedges meeting below the lettering.
+    const fx = 0.44 * W, fy = 0.8 * H;
+    const flare = fullSvg(band, W, H);
+    const defs = svgEl("defs", {}, flare);
+    const blur = svgEl("filter", { id: `${id}-fb`, x: "-50%", y: "-50%", width: "200%", height: "200%" }, defs);
+    svgEl("feGaussianBlur", { stdDeviation: Math.max(6, H * 0.02) }, blur);
+    // Each arm: a soft wide glow, a bright yellow body and a white core.
+    const arm = (topX, w) => `${fx - w * 0.4},${fy} ${topX - w},${0.12 * H} ${topX + w},${0.12 * H} ${fx + w * 0.4},${fy}`;
+    const fg = svgEl("g", { filter: `url(#${id}-fb)` }, flare);
+    for (const topX of [0.33 * W, 0.57 * W]) {
+        svgEl("polygon", { points: arm(topX, 0.06 * W), fill: pal.flare, opacity: 0.55 }, fg);
+        svgEl("polygon", { points: arm(topX, 0.026 * W), fill: pal.flare, opacity: 0.95 }, flare);
+        svgEl("polygon", { points: arm(topX, 0.005 * W), fill: "#fff", opacity: 0.95 }, flare);
+    }
+    svgEl("ellipse", { cx: 0.3 * W, cy: 0.4 * H, rx: 0.22 * W, ry: 0.26 * H, fill: "#fff", opacity: 0.18, filter: `url(#${id}-fb)` }, flare);
+
+    // Lightning crackling off the band's top-right edge.
+    const bolts = fullSvg(stage, W, H, `filter:drop-shadow(0 0 5px ${pal.flare}) drop-shadow(0 0 12px #ffb000);`);
+    for (let i = 0; i < 4; i++) {
+        const t = rand(0.55, 0.95);
+        const [ex, ey] = [W * t, H * (BAND.tl[1] + (BAND.tr[1] - BAND.tl[1]) * t)];
+        svgEl("polyline", {
+            points: boltPath(ex, ey, ex + rand(-0.12, 0.08) * W, ey - rand(0.08, 0.22) * H),
+            fill: "none", stroke: i % 2 ? "#fff" : pal.flare, "stroke-width": rand(2, 5), "stroke-linejoin": "bevel",
+        }, bolts);
+    }
+    bolts.animate([{ opacity: 0 }, { opacity: 1 }, { opacity: 0.2 }, { opacity: 1 }, { opacity: 0.4 }, { opacity: 1 }],
+        { duration: 600, iterations: Infinity, easing: "steps(1)" });
+
+    // Ragged black ink along both edges, with blots and drips.
+    const ink = fullSvg(stage, W, H);
+    const idefs = svgEl("defs", {}, ink);
+    const rough = svgEl("filter", { id: `${id}-ink`, x: "-10%", y: "-10%", width: "120%", height: "120%" }, idefs);
+    svgEl("feTurbulence", { type: "fractalNoise", baseFrequency: "0.035 0.09", numOctaves: 3, seed: Math.floor(rand(1, 99)), result: "n" }, rough);
+    svgEl("feDisplacementMap", { in: "SourceGraphic", in2: "n", scale: Math.max(18, H * 0.05), xChannelSelector: "R", yChannelSelector: "G" }, rough);
+    const ig = svgEl("g", { filter: `url(#${id}-ink)`, fill: "#05060c", stroke: "#05060c" }, ink);
+    const edge = (a, b, w) => {
+        const [x0, y0] = pt(a), [x1, y1] = pt(b);
+        svgEl("line", { x1: x0 - W * 0.05, y1: y0 - (y1 - y0) * 0.05, x2: x1 + W * 0.05, y2: y1 + (y1 - y0) * 0.05, "stroke-width": w, "stroke-linecap": "round" }, ig);
+    };
+    edge(BAND.tl, BAND.tr, H * 0.045);
+    edge(BAND.bl, BAND.br, H * 0.04);
+    const blot = (fx2, fy2, r) => svgEl("ellipse", { cx: fx2 * W, cy: fy2 * H, rx: r * H, ry: r * H * rand(0.6, 1), stroke: "none" }, ig);
+    // Heavy ink at the top-right and bottom-left, as in V3.
+    for (let i = 0; i < 7; i++) blot(rand(0.82, 1.02), rand(0.22, 0.48), rand(0.03, 0.09));
+    for (let i = 0; i < 6; i++) blot(rand(-0.02, 0.14), rand(0.7, 0.86), rand(0.03, 0.08));
+    for (let i = 0; i < 10; i++) {
+        const t = rand(0, 1);
+        const top = i % 2 === 0;
+        const [a, b] = top ? [BAND.tl, BAND.tr] : [BAND.bl, BAND.br];
+        blot(t, a[1] + (b[1] - a[1]) * t + (top ? rand(0, 0.03) : rand(-0.03, 0)), rand(0.006, 0.02));
+    }
+    for (let i = 0; i < 5; i++) {
+        const t = rand(0.1, 0.9);
+        const y = H * (BAND.tl[1] + (BAND.tr[1] - BAND.tl[1]) * t);
+        svgEl("rect", { x: W * t, y, width: rand(3, 7), height: H * rand(0.03, 0.09), rx: 3, stroke: "none" }, ig);
+    }
+
+    // "Coun / ter" in black brush with a glowing aura.
+    const letters = fullSvg(stage, 1600, 900, "will-change:transform;");
+    letters.setAttribute("viewBox", "0 0 1600 900");
+    letters.setAttribute("preserveAspectRatio", "xMinYMid slice");
+    const ldefs = svgEl("defs", {}, letters);
+    const aura = svgEl("filter", { id: `${id}-aura`, x: "-20%", y: "-20%", width: "140%", height: "140%" }, ldefs);
+    svgEl("feGaussianBlur", { stdDeviation: 14 }, aura);
+    const lg = svgEl("g", { transform: "rotate(-3 600 450)" }, letters);
+    const word = (parent, extra) => {
+        const t1 = svgEl("text", { x: 50, y: 500, "font-family": `${BRUSH_FAMILY}, 'Spell of Asia', cursive`, ...extra }, parent);
+        const big = svgEl("tspan", { "font-size": 690 }, t1); big.textContent = "C";
+        const rest = svgEl("tspan", { "font-size": 380, dx: -70 }, t1); rest.textContent = "oun";
+        const t2 = svgEl("text", { x: 440, y: 705, "font-size": 330, "font-family": `${BRUSH_FAMILY}, 'Spell of Asia', cursive`, ...extra }, parent);
+        t2.textContent = "ter";
+    };
+    const auraG = svgEl("g", { filter: `url(#${id}-aura)` }, lg);
+    word(auraG, { fill: pal.aura, stroke: pal.aura, "stroke-width": 44, "stroke-linejoin": "round", opacity: 0.95 });
+    word(auraG, { fill: "#fff", stroke: "#fff", "stroke-width": 20, "stroke-linejoin": "round", opacity: 0.75 });
+    // Heavier strokes than the font alone, like V3's thick brush.
+    word(lg, { fill: "#05060c", stroke: "#05060c", "stroke-width": 11, "stroke-linejoin": "round" });
+
+    const flash = el("div", "position:absolute;inset:0;background:#fff;opacity:0;", root);
+    return { root, stage, band, flare, letters, flash };
+}
+
+async function animateCutinIn(cutin, token, isMpd) {
+    const { root, stage, letters, flash, flare } = cutin;
+    if (reducedMotion()) {
+        root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, fill: "forwards" });
+        await token.delay(150);
+        return;
+    }
+    // Burst out of the bottom-right corner (Mass Panic: slam in from the right).
+    stage.style.transformOrigin = isMpd ? "100% 60%" : "100% 100%";
+    stage.animate(isMpd
+        ? [{ transform: "translateX(70%) scale(.55)" }, { transform: "translateX(-2%) scale(1.05)", offset: 0.75 }, { transform: "translateX(0) scale(1)" }]
+        : [{ transform: "scale(.15)" }, { transform: "scale(1.06)", offset: 0.75 }, { transform: "scale(1)" }],
+        { duration: 120, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
+    letters.style.transformOrigin = "30% 55%";
+    letters.animate([{ transform: "scale(1.22)" }, { transform: "scale(.98)", offset: 0.6 }, { transform: "scale(1)" }],
+        { duration: 220, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
+    await token.delay(110);
+    flash.animate([{ opacity: 0.9 }, { opacity: 0 }], { duration: 110, fill: "forwards" });
+    root.animate([
+        { translate: "0 0" }, { translate: "-14px 9px" }, { translate: "11px -8px" }, { translate: "-8px 6px" },
+        { translate: "6px -4px" }, { translate: "-3px 2px" }, { translate: "0 0" },
+    ], { duration: 220, easing: "linear" });
+    // The hold: slow push-in, the flare building up.
+    letters.animate([{ scale: "1" }, { scale: "1.045" }], { duration: 1400, delay: 220, easing: "ease-out", fill: "forwards" });
+    stage.animate([{ scale: "1" }, { scale: "1.025" }], { duration: 1400, delay: 120, easing: "ease-out", fill: "forwards" });
+    flare.animate([{ opacity: 0.55, filter: "brightness(1)" }, { opacity: 1, filter: "brightness(1.35)" }],
+        { duration: 1150, delay: 100, easing: "ease-in", fill: "forwards" });
+}
+
+// ── 5. Exit: ink, electric cracks, white tear, web cracks, triangles ────────
+function inkMask(layer, pal) {
+    const W = window.innerWidth, H = window.innerHeight;
+    const id = `nsdr${++uid}`;
+    const svg = fullSvg(layer, W, H, "position:fixed;");
+    const defs = svgEl("defs", {}, svg);
+    const rough = svgEl("filter", { id: `${id}-r`, x: "-20%", y: "-20%", width: "140%", height: "140%" }, defs);
+    svgEl("feTurbulence", { type: "fractalNoise", baseFrequency: 0.02, numOctaves: 3, seed: Math.floor(rand(1, 99)), result: "n" }, rough);
+    svgEl("feDisplacementMap", { in: "SourceGraphic", in2: "n", scale: Math.min(W, H) * 0.12, xChannelSelector: "R", yChannelSelector: "G" }, rough);
+    // A big irregular blot over the middle of the screen.
+    const cx = W * rand(0.42, 0.52), cy = H * rand(0.42, 0.55);
+    const n = 20;
+    const pts = Array.from({ length: n }, (_, i) => {
+        const a = (i / n) * Math.PI * 2;
+        const r = Math.min(W, H) * rand(0.24, 0.6) * (Math.abs(Math.cos(a)) * 0.5 + 0.8);
+        return [cx + Math.cos(a) * r * 1.35, cy + Math.sin(a) * r];
+    });
+    const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    let d = `M ${mid(pts[n - 1], pts[0]).join(" ")}`;
+    for (let i = 0; i < n; i++) d += ` Q ${pts[i].join(" ")} ${mid(pts[i], pts[(i + 1) % n]).join(" ")}`;
+    svgEl("path", { d: d + " Z", fill: "#000", filter: `url(#${id}-r)` }, svg);
+    // Electric cracks crawling around the blot and along the edges.
+    const ec = fullSvg(layer, W, H, `position:fixed;filter:drop-shadow(0 0 4px ${pal.crack}) drop-shadow(0 0 12px ${pal.crack});`);
+    for (let i = 0; i < 28; i++) {
+        const p = pts[i % n], q = pts[(i + 1) % n];
+        const out = i < n ? 1.06 : rand(1.2, 1.6);
+        const a = [cx + (p[0] - cx) * out, cy + (p[1] - cy) * out];
+        const b = [cx + (q[0] - cx) * out, cy + (q[1] - cy) * out];
+        const line = svgEl("polyline", {
+            points: boltPath(a[0], a[1], b[0], b[1]), fill: "none",
+            stroke: i % 3 ? pal.crack : pal.crackCore, "stroke-width": rand(1.5, 3.5), "stroke-linejoin": "bevel",
+        }, ec);
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]) * 1.4;
+        line.style.strokeDasharray = `${len}`;
+        line.style.strokeDashoffset = `${len}`;
+        line.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: rand(160, 320), delay: rand(0, 380), fill: "forwards" });
+    }
+    ec.animate([{ opacity: 1 }, { opacity: 0.5 }, { opacity: 1 }, { opacity: 0.7 }, { opacity: 1 }], { duration: 650, easing: "steps(1)" });
+    return [svg, ec];
+}
+
+function whiteTear(layer) {
+    const W = window.innerWidth, H = window.innerHeight;
+    const svg = fullSvg(layer, W, H, "position:fixed;");
+    // A rough quadrilateral with torn, jagged sides covering most of the screen.
+    const corners = [[0.02, 0.08], [0.9, 0.0], [0.98, 0.78], [0.08, 0.94]].map(([x, y]) => [x * W, y * H]);
+    const pts = [];
+    for (let i = 0; i < 4; i++) {
+        const a = corners[i], b = corners[(i + 1) % 4];
+        for (let k = 0; k < 9; k++) {
+            const t = k / 9;
+            const j = k ? rand(-1, 1) * Math.min(W, H) * 0.035 : 0;
+            pts.push([a[0] + (b[0] - a[0]) * t + j, a[1] + (b[1] - a[1]) * t + j]);
+        }
+    }
+    svgEl("polygon", { points: pts.map(p => p.join(",")).join(" "), fill: "#fff" }, svg);
+    return svg;
+}
+
+function webCracks(layer) {
+    const W = window.innerWidth, H = window.innerHeight;
+    const svg = fullSvg(layer, W, H, "position:fixed;");
+    const cx = W * 0.5, cy = H * 0.52;
+    const reach = Math.hypot(W, H) * 0.7;
+    const spokes = 16;
+    const angles = Array.from({ length: spokes }, (_, i) => (i / spokes) * Math.PI * 2 + rand(-0.12, 0.12));
+    const draw = (node, len, delay) => {
+        node.style.strokeDasharray = `${len}`;
+        node.style.strokeDashoffset = `${len}`;
+        node.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: 140, delay, easing: "ease-out", fill: "forwards" });
+    };
+    for (const a of angles) {
+        const line = svgEl("polyline", { points: boltPath(cx, cy, cx + Math.cos(a) * reach, cy + Math.sin(a) * reach), fill: "none", stroke: "#000", "stroke-width": rand(5, 11), "stroke-linejoin": "bevel" }, svg);
+        draw(line, reach * 1.3, 0);
+    }
+    for (const rr of [0.12, 0.26, 0.45]) {
+        const ring = angles.map(a => [cx + Math.cos(a) * reach * rr * rand(0.85, 1.15), cy + Math.sin(a) * reach * rr * rand(0.85, 1.15)]);
+        const p = svgEl("polygon", { points: ring.map(q => q.join(",")).join(" "), fill: "none", stroke: "#000", "stroke-width": rand(4, 8), "stroke-linejoin": "bevel" }, svg);
+        draw(p, reach * rr * 7, 60);
+    }
+    return svg;
+}
+
+function triangleShatter(layer, reduce) {
+    const W = window.innerWidth, H = window.innerHeight;
+    const svg = fullSvg(layer, W, H, "position:fixed;");
+    // Jitter ≤ 0.25 keeps every cell convex, so the shards tile without overlaps.
+    const tris = shardTriangles(14, 8, W, H, 0.25);
+    const cx = W * 0.5, cy = H * 0.52;
+    const shades = ["#000", "#000", "#05060c", "#fff", "#e9ecff", "#c9cdf0"];
+    let longest = 0;
+    for (const t of tris) {
+        const poly = svgEl("polygon", { points: t.map(p => p.map(v => v.toFixed(1)).join(",")).join(" "), fill: shades[Math.floor(Math.random() * shades.length)] }, svg);
+        poly.style.transformBox = "fill-box";
+        poly.style.transformOrigin = "center";
+        const mx = (t[0][0] + t[1][0] + t[2][0]) / 3, my = (t[0][1] + t[1][1] + t[2][1]) / 3;
+        const ang = Math.atan2(my - cy, mx - cx);
+        const dist = rand(40, 240);
+        // Most fall away fast; some linger and drift down over the Break card.
+        const lingering = Math.random() < 0.12;
+        const duration = lingering ? rand(1500, 2100) : rand(560, 820);
+        const delay = Math.hypot(mx - cx, my - cy) / 7;
+        longest = Math.max(longest, duration + delay);
+        poly.animate(reduce
+            ? [{ opacity: 1 }, { opacity: 0 }]
+            : [
+                { transform: "translate(0,0) rotate(0deg) scale(1)", opacity: 1 },
+                { transform: `translate(${Math.cos(ang) * dist * 0.3}px,${Math.sin(ang) * dist * 0.3}px) rotate(${rand(-40, 40)}deg) scale(1.05)`, opacity: 1, offset: 0.2 },
+                { transform: `translate(${Math.cos(ang) * dist}px,${Math.sin(ang) * dist + H * rand(0.35, 0.8)}px) rotate(${rand(-260, 260)}deg) scale(${rand(0.4, 0.9)})`, opacity: lingering ? 0.8 : 0 },
+            ], { duration, delay, easing: "cubic-bezier(.4,.05,.7,1)", fill: "forwards" });
+    }
+    return { svg, longest };
+}
+
 // ── 6. Break card ───────────────────────────────────────────────────────────
-function buildBreakCard(layer, isMpd) {
-    const color = isMpd ? "#ff3348" : "#38c4ff";
-    const glow = isMpd ? "rgba(255,40,60,.75)" : "rgba(40,170,255,.75)";
-    const card = el("div", `position:fixed;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;
-        background:radial-gradient(ellipse at 50% 55%, ${isMpd ? "#1a0206" : "#020a1c"} 0%, #000 70%);`, layer);
-    const word = el("div", `position:relative;font-family:"${BRUSH_FAMILY}","Spell of Asia",cursive;font-size:min(24vw,34vh);
-        line-height:1;color:${color};transform:rotate(-6deg) skewX(-8deg);letter-spacing:-.02em;
-        text-shadow:0 0 18px ${glow},0 0 46px ${glow},3px 3px 0 rgba(0,0,0,.6);clip-path:inset(-20% 100% -20% -5%);`, card);
+function buildBreakCard(layer, pal) {
+    const card = el("div", "position:fixed;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;", layer);
+    const wrap = el("div", "position:relative;transform:rotate(-4deg);", card);
+    // Motion trail: a copy smeared sideways only (directional blur), dragging left.
+    const fid = `nsdr${++uid}-smear`;
+    const defs = svgEl("svg", { width: 0, height: 0 }, card);
+    defs.style.cssText = "position:absolute;width:0;height:0;";
+    const f = svgEl("filter", { id: fid, x: "-60%", y: "-20%", width: "220%", height: "140%" }, svgEl("defs", {}, defs));
+    svgEl("feGaussianBlur", { stdDeviation: "38 1.5" }, f);
+    const trail = el("div", `position:absolute;inset:0;font-family:"${BRUSH_FAMILY}","Spell of Asia",cursive;font-size:min(28vw,40vh);
+        line-height:1;color:${pal.brk};opacity:0;filter:url(#${fid});transform-origin:100% 50%;`, wrap);
+    trail.textContent = "Break";
+    const word = el("div", `position:relative;font-family:"${BRUSH_FAMILY}","Spell of Asia",cursive;font-size:min(28vw,40vh);
+        line-height:1;color:${pal.brk};letter-spacing:-.01em;
+        text-shadow:0 0 14px ${pal.brkGlow},0 0 40px ${pal.brkGlow};clip-path:inset(-30% 100% -30% -10%);`, wrap);
     word.textContent = "Break";
-    // Dry-brush streak behind the word.
-    const streak = el("div", `position:absolute;left:8%;right:8%;top:52%;height:7vh;transform:rotate(-6deg) scaleX(0);transform-origin:left center;
-        background:linear-gradient(90deg, transparent, ${color} 12%, ${color} 70%, transparent);opacity:.28;filter:blur(2px);`, card);
-    card.insertBefore(streak, word);
-    return { card, word, streak };
+    // The light streak that paints it on.
+    const streak = el("div", `position:absolute;top:30%;height:40%;left:-30%;width:24%;border-radius:50%;
+        background:radial-gradient(ellipse at center, #fff 0%, ${pal.brk} 40%, transparent 72%);filter:blur(6px);opacity:0;mix-blend-mode:screen;`, wrap);
+    return { card, word, trail, streak };
+}
+
+async function playBreak(b, token, shards = null) {
+    if (reducedMotion()) {
+        b.word.style.clipPath = "none";
+        await token.delay(900);
+        return;
+    }
+    b.word.animate([{ clipPath: "inset(-30% 100% -30% -10%)" }, { clipPath: "inset(-30% -10% -30% -10%)" }],
+        { duration: 380, easing: "cubic-bezier(.4,.1,.2,1)", fill: "forwards" });
+    b.streak.animate([{ left: "-30%", opacity: 0 }, { left: "-5%", opacity: 1, offset: 0.15 }, { left: "105%", opacity: 0.9, offset: 0.85 }, { left: "120%", opacity: 0 }],
+        { duration: 440, easing: "cubic-bezier(.4,.1,.2,1)", fill: "forwards" });
+    b.trail.animate([{ opacity: 0, transform: "scaleX(1)" }, { opacity: 1, transform: "scaleX(1.35) translateX(-6%)", offset: 0.35 }, { opacity: 0.55, transform: "scaleX(1.2) translateX(-3%)" }],
+        { duration: 900, delay: 120, easing: "ease-out", fill: "forwards" });
+    b.word.animate([{ filter: "brightness(.85)" }, { filter: "brightness(1.35)" }], { duration: 700, delay: 380, easing: "ease-in", fill: "forwards" });
+    await token.delay(1150);
+    if (token.skipped) return;
+    // Out: a horizontal smear; the last shards fade to black with it.
+    shards?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "forwards" });
+    for (const node of [b.word, b.trail]) {
+        node.animate([{ transform: "scaleX(1)", opacity: 1, filter: "blur(0)" }, { transform: "scaleX(1.25)", opacity: 0, filter: "blur(10px)" }],
+            { duration: 360, easing: "ease-in", fill: "forwards" });
+    }
+    await token.delay(320);
 }
 
 // ── Orchestration ───────────────────────────────────────────────────────────
 export async function playRefuteSequence({
     weakPointEl = null,
     statementEl = null,
-    sceneEl = null,
     impactX = null,
     impactY = null,
-    counterImgUrl,
-    playerSpriteUrl = null,
     isMpd = false,
     playSfx = null,
     playVoice = null,
@@ -501,6 +654,8 @@ export async function playRefuteSequence({
     loadBrushFont();
     const token = createSkipToken();
     const release = pushSkippable({ kind: "sequence", skip: () => token.skip() });
+    const pal = palette(isMpd);
+    const reduce = reducedMotion();
 
     const W = window.innerWidth, H = window.innerHeight;
     let x = impactX, y = impactY;
@@ -528,7 +683,7 @@ export async function playRefuteSequence({
     layer.addEventListener("pointerdown", onSkipInput);
 
     try {
-        // 1. Hit-stop
+        // 1. Impact + hit-stop
         const flash = el("div", "position:fixed;inset:0;background:#fff;pointer-events:none;", layer);
         flash.animate([{ opacity: 0.95 }, { opacity: 0 }], { duration: 160, easing: "ease-out", fill: "forwards" });
         weakPointEl?.animate?.([
@@ -536,55 +691,72 @@ export async function playRefuteSequence({
         ], { duration: 160 });
         await token.delay(170);
 
-        // 2 + 3. Shatter + lightning
+        // 2 + 3. Spark, dim, drifting fragments (Mass Panic: the panel cracks too)
+        let dim = null;
         if (!token.skipped) {
+            dim = dimScene(layer, pal, typeof shatter === "function");
             if (typeof shatter === "function") shatter(x, y);
-            else if (!reducedMotion()) shatterStatement(statementEl, x, y, layer);
+            else if (!reduce) shatterStatement(statementEl, x, y, layer, pal);
             else if (statementEl) statementEl.style.visibility = "hidden";
-            lightning(layer, x, y, sceneEl, isMpd);
-            if (isMpd && panelClip && !reducedMotion()) {
-                panelBreak(layer, panelClip, x, y);
-                await token.delay(820);
-            } else {
-                await token.delay(620);
-            }
+            impactSpark(layer, x, y);
+            if (isMpd && panelClip && !reduce) panelBreak(layer, panelClip, x, y);
+            await token.delay(isMpd ? (panelClip ? 820 : 650) : 950);
         }
 
         // 4. Counter cut-in
         let cutin = null;
         if (!token.skipped) {
+            await Promise.race([brushFontPromise, new Promise(r => setTimeout(r, 200))]);
             playSfx?.("countersfx");
-            cutin = buildCutin(layer, { counterImgUrl, playerSpriteUrl, isMpd });
-            await animateCutinIn(cutin, token);
+            cutin = buildCutin(layer, { isMpd });
+            await animateCutinIn(cutin, token, isMpd);
             if (vStamp) slamV(layer);
             playVoice?.();
             skipArmed = true;
-            await token.delay(1050);
+            await token.delay(1150);
         }
 
-        // 6 (beneath) + 5. Break card sits under the shards.
-        let breakCard = null;
+        // 5. Exit: hard cut to ink and electric cracks, a white tear, web
+        //    cracks, then the screen breaks into triangles.
         if (!token.skipped) {
-            breakCard = buildBreakCard(layer, isMpd);
-            if (cutin) layer.appendChild(cutin.root); // keep the cut-in above the card
-            if (cutin) await shatterGlass(layer, cutin, x, y, playSfx, token);
-        }
-        if (!token.skipped && breakCard) {
-            await brushFontPromise;
-            breakCard.streak.animate([{ transform: "rotate(-6deg) scaleX(0)" }, { transform: "rotate(-6deg) scaleX(1)" }],
-                { duration: 380, delay: 80, easing: "cubic-bezier(.3,.8,.3,1)", fill: "forwards" });
-            breakCard.word.animate([
-                { clipPath: "inset(-20% 100% -20% -5%)", transform: "rotate(-6deg) skewX(-8deg) scale(1.08)" },
-                { clipPath: "inset(-20% -5% -20% -5%)", transform: "rotate(-6deg) skewX(-8deg) scale(1)" },
-            ], { duration: 460, delay: 120, easing: "cubic-bezier(.4,.1,.2,1)", fill: "forwards" });
-            await token.delay(1300);
+            cutin?.root.remove();
+            if (dim) dim.style.opacity = "1";
+            const inked = inkMask(layer, pal);
+            await token.delay(650);
+            if (!token.skipped) {
+                const tear = whiteTear(layer);
+                await token.delay(100);
+                tear.remove();
+            }
+            let web = null;
+            if (!token.skipped) {
+                web = webCracks(layer);
+                await token.delay(170);
+            }
+            if (!token.skipped) {
+                // The screen breaks: behind the triangles there's only black.
+                el("div", "position:fixed;inset:0;background:#000;pointer-events:none;", layer);
+                inked.forEach(n => n.remove());
+                web?.remove();
+                playSfx?.("screenbreak");
+                const shat = triangleShatter(layer, reduce);
+                await token.delay(420);
+
+                // 6. Break, while the last shards fall
+                if (!token.skipped) {
+                    await brushFontPromise;
+                    const b = buildBreakCard(layer, pal);
+                    layer.appendChild(shat.svg); // lingering shards stay in front
+                    await playBreak(b, token, shat.svg);
+                }
+            }
         }
     } finally {
         window.removeEventListener("keydown", onSkipInput, true);
         release();
         layer.style.pointerEvents = "none";
         try {
-            await layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: token.skipped ? 160 : 380, fill: "forwards" }).finished;
+            await layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: token.skipped ? 160 : 260, fill: "forwards" }).finished;
         } catch { /* element removed */ }
         layer.remove();
     }

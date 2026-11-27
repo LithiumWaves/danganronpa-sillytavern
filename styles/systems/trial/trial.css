@@ -956,12 +956,6 @@ body.dangan-nsd-lie-armed .dangan-tb-bar-bg {
     to   { filter: drop-shadow(0 0 1.5px #3a1500) drop-shadow(0 0 16px rgba(255, 170, 20, 0.95)); }
 }
 
-/* Refute cut-in speedlines (vfx/nsdRefute.js) */
-@keyframes nsdrSpeed {
-    from { transform: translateX(0); }
-    to   { transform: translateX(-260px); }
-}
-
 @media (prefers-reduced-motion: reduce) {
     .nsd-v3 .dangan-weak-point { animation: none; }
 }
