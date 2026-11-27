@@ -20,7 +20,7 @@
 // with its top at y~1.29, 16 podium centres at 22.5deg steps, throne at
 // 180deg, r~5.6.
 
-import { buildShot, createShotPicker, SHOT_WEIGHTS, INTRO_SEQUENCES } from './cameraShots.js';
+import { INTRO_SEQUENCES } from './cameraShots.js';
 
 const ROOM_RADIUS = 10;
 const PODIUMS = 16;
@@ -277,7 +277,6 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             rig: { pos: new THREE.Vector3(), look: new THREE.Vector3(0, 1.6, 1), roll: 0, fov: cfg.fov },
             shot: null,   // { rigAt(t), t, duration, loop }
             drift: null,  // { from, to, t, duration }
-            settled: new Map(), // actor name -> rig the latest shot of them settles on
         };
         return ch;
     }
@@ -531,26 +530,6 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         return { pos: new THREE.Vector3(...p.pos), look: new THREE.Vector3(...p.look), roll: p.roll || 0, fov: p.fov };
     }
 
-    function refChestY() {
-        return cfg.spriteBase + UNITS_PER_170CM * cfg.charScale * REF_LOOK_FRAC;
-    }
-
-    // Everything the shot library needs to frame one actor.
-    function shotCtx(a) {
-        const hasMesh = !!a.mesh;
-        return {
-            ang: actorAngle(a),
-            r: hasMesh ? actorRadius(a) : cfg.charDistance,
-            chestY: refChestY(),
-            headY: hasMesh ? actorBase(a) + actorHeight(a) * 0.9 : cfg.spriteBase + UNITS_PER_170CM * cfg.charScale * 0.9,
-            ringR: cfg.charDistance,
-            fov: cfg.fov,
-            visible: REF_VISIBLE * cfg.charScale,
-            distMul: cfg.shotDistance,
-            lift: cfg.shotHeight,
-        };
-    }
-
     // Fast move along the ring from `from` to `endRig`, pulling wider
     // mid-way. Interpolates around the ring centre, then blends out the
     // difference so off-axis framings (yaw, lateral) start and end exactly.
@@ -683,7 +662,6 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         cut(target, { drift: withDrift = true } = {}) {
             const r = resolveTarget(target);
             if (!r) return false;
-            main.lastSettled = null;
             setShot(() => r);
             main.drift = null;
             if (withDrift) idleDrift();
@@ -721,75 +699,29 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         swoop(target, { duration = 520 } = {}) {
             const endRig = resolveTarget(target);
             if (!endRig) return false;
-            main.lastSettled = null;
             setShot(makeSwoop(currentRig(), endRig, duration), reducedMotion ? 0 : duration);
             if (reducedMotion) main.shot.t = duration;
             main.drift = null;
             return true;
         },
-        // Varied framing of `target` from the shot library (trial/cameraShots.js).
-        //   kind        a SHOT_KINDS name; omitted = pick with the channel's picker
-        //   transition  'cut' (default) or 'swoop' (punchy kinds always cut)
-        //   panel       index of a split-screen panel instead of the main view
-        // Returns the kind used, or false.
-        shotKind(target, kind, { transition = 'cut', swoopMs = 520, panel = -1, weights = 'nsd' } = {}) {
-            const ch = panel >= 0 ? panelChannels[panel] : main;
-            if (!ch) return false;
-            const a = actors.get(String(target || ''));
-            if (!a) return false;
-            if (a.seat === 'throne') {
-                const r = throneRig();
-                chSetShot(ch, () => r);
-                ch.drift = null;
-                chStartDrift(ch, { dolly: 0.06 }, 9000);
-                ch.lastSettled = null;
-                return 'throne';
-            }
-            if (!kind) {
-                if (!ch.pickers) ch.pickers = {};
-                const w = SHOT_WEIGHTS[weights] || SHOT_WEIGHTS.nsd;
-                ch.pickers[weights] ||= createShotPicker({ weights: w });
-                kind = ch.pickers[weights].next();
-            }
-            const built = buildShot(kind, shotCtx(a));
-            const rigAt = (t) => toRig(built.rigAt(t));
-            ch.lastSettled = { name: a.name, rig: rigAt(built.duration || 0) };
-            const swoopIt = transition === 'swoop' && !built.punch && !reducedMotion;
-            if (swoopIt) {
-                const lead = makeSwoop(chCurrent(ch), rigAt(0), swoopMs);
-                chSetShot(ch, (t) => (t < swoopMs ? lead(t) : rigAt(t - swoopMs)), swoopMs + (built.duration || 0));
-            } else {
-                chSetShot(ch, rigAt, reducedMotion ? 0 : (built.duration || 0));
-                if (reducedMotion) ch.shot.t = built.duration || 0;
-            }
-            ch.drift = null;
-            if (built.drift) chStartDrift(ch, built.drift, built.driftMs || 8000);
-            return built.kind;
-        },
-        // Opening move for a debate (trial/cameraShots.js INTRO_SEQUENCES).
-        // Loops until another shot replaces it. Returns { name, settle }.
+        // Opening move for a debate (trial/cameraShots.js INTRO_SEQUENCES):
+        // each opens differently, then turns smoothly across the cast. Loops
+        // until another shot replaces it. Returns the intro's name.
         playIntro(name, { startTarget } = {}) {
-            main.lastSettled = null;
             main.drift = null;
-            const seated = [...actors.values()].filter(a => a.seat !== 'throne').sort((x, y) => x.seat - y.seat);
-            const seats = seated.length
-                ? seated.map(shotCtx)
-                : Array.from({ length: Math.max(1, seatCount) }, (_, i) => shotCtx({ seat: i, name: '' }));
-            let start = Math.max(0, seated.findIndex(a => a.name === String(startTarget || '')));
-            if (typeof startTarget === 'number') start = Math.max(0, Math.min(seats.length - 1, startTarget));
             const intro = INTRO_SEQUENCES[name] ? name : 'orbit';
-            if (reducedMotion) { api.wide(seated[start]?.name ?? start); return { name: 'wide', settle: 0 }; }
+            const startAng = angleOfTarget(startTarget ?? 0);
+            if (reducedMotion) { api.wide(startTarget ?? 0); return 'wide'; }
             const seq = INTRO_SEQUENCES[intro]({
-                seats,
-                start,
+                startAng,
                 ringR: cfg.charDistance,
-                chestY: refChestY(),
+                chestY: cfg.spriteBase + UNITS_PER_170CM * cfg.charScale * REF_LOOK_FRAC,
                 dir: cfg.direction,
                 throneAng: podiumAngle(PODIUMS / 2),
                 throneY: THRONE_SEAT_Y + cfg.throneLift + 0.45,
             }, Math.random);
             setShot((t) => toRig(seq.rigAt(t)), 0, true);
-            return { name: intro, settle: seq.settle || 0 };
+            return intro;
         },
         // Layered move on top of the current shot. Takes the 2D debate camera's
         // preset shape { s, x, y, r } (scale, px pan, px tilt, degrees roll).
@@ -837,7 +769,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         getActorShot(name) {
             const a = actors.get(String(name || ''));
             if (!a) return null;
-            const r = main.lastSettled?.name === a.name ? main.lastSettled.rig : rigForActor(a);
+            const r = rigForActor(a);
             return { pos: r.pos.clone(), look: r.look.clone(), fov: r.fov, aspect: camera.aspect };
         },
         // World-space head point and height of an actor.

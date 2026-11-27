@@ -1613,3 +1613,12 @@ body.dangan-trial-active .dgn-fx-focus-row {
 body.dangan-trial-active .dgn-fx-focus-row .dgn-fx-seating-btn {
     min-width: 28px;
 }
+
+/* Side panels can be dragged by their header (trialManager makeSidePanelDraggable). */
+body.dangan-trial-active .dgn-side-panel .dgn-side-panel-header.dgn-side-panel-draggable {
+    cursor: grab !important;
+    user-select: none;
+}
+body.dangan-trial-active .dgn-side-panel .dgn-side-panel-header.dgn-side-panel-draggable:active {
+    cursor: grabbing !important;
+}

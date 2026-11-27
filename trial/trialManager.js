@@ -9,7 +9,11 @@ import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdR
 import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
-import { pickIntro } from "./cameraShots.js";
+import { pickIntro, INTRO_NAMES, INTRO_LABELS } from "./cameraShots.js";
+
+// Where the user dragged the trial's side panels (localStorage keys).
+const CONTROLS_PANEL_POS_KEY = 'dangan-controls-panel-pos';
+const TRIAL_PANEL_POS_KEY = 'dangan-trial-panel-pos';
 
 export const TrialPhases = {
     IDLE: 'idle',
@@ -313,7 +317,6 @@ export function createTrialManager(deps) {
     let gcp3dToken      = 0;         // bumps on teardown so a slow model load can't attach to a dead stage
     let gcp3dObservers  = [];        // MutationObservers mirroring slot sprites onto 3D billboards
     let gcp3dSwoopPending = false;   // NSD: the intro orbit is running; the first statement must land on its speaker
-    let gcp3dShotKindActive = false; // NSD: the current speaker shot came from the shot library (it has its own drift)
     let nsdShiftParadeStop = null;   // stop fn for in-progress speaker-shift parade (NSD only)
     let lastCamShot = null;
     const CAM_SHOTS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
@@ -1503,10 +1506,10 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         header.setAttribute('aria-expanded', 'false');
         header.setAttribute('aria-controls', 'dangan-bgm-display');
         header.innerHTML = `<span>CONTROLS PANEL</span><span class="dgn-side-panel-chev" aria-hidden="true">▾</span>`;
-        header.addEventListener('click', () => {
+        const toggleControlsPanel = () => {
             const collapsed = wrapper.classList.toggle('collapsed');
             header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-        });
+        };
 
         // Theme selector — sits below the music controls.
         const fxSection = document.createElement('div');
@@ -1577,6 +1580,13 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                         <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-3d-reverse"><span class="dgn-fx-podium-label">Reverse seat order</span></label>
                         <button type="button" id="dgn-fx-3d-reset" class="dgn-fx-seating-btn dgn-fx-seating-btn-danger">Reset</button>
                     </div>
+                    <div class="dgn-fx-3d-actions" title="Debug: play a Nonstop Debate intro camera move without starting a debate. The camera returns to the speaker afterwards.">
+                        <select id="dgn-fx-3d-intro" class="dgn-fx-3d-url">
+                            <option value="">Random intro</option>
+                            ${INTRO_NAMES.map(n => `<option value="${n}">${INTRO_LABELS[n] || n}</option>`).join('')}
+                        </select>
+                        <button type="button" id="dgn-fx-3d-intro-play" class="dgn-fx-seating-btn">Preview</button>
+                    </div>
                 </div>
             </div>
             <div class="dgn-fx-divider" aria-hidden="true"></div>
@@ -1591,6 +1601,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         wrapper.appendChild(header);
         wrapper.appendChild(bgm);
         wrapper.appendChild(fxSection);
+        makeSidePanelDraggable(wrapper, CONTROLS_PANEL_POS_KEY, toggleControlsPanel);
 
         const select = fxSection.querySelector('select');
         select.value = currentTheme;
@@ -2353,6 +2364,50 @@ ${historyText}
         return hadContext;
     }
 
+    // ── Draggable side panels (CONTROLS PANEL, TRIAL PANEL) ─────────────
+    // Drag by the header; the spot is remembered, and a double-click on the
+    // header puts the panel back in its corner. A plain click toggles it.
+    //
+    // The drag helper captures the pointer, so the click that follows lands
+    // on the panel, not the header: toggling is handled at the panel, for
+    // clicks whose press started on the header and that didn't end a drag.
+    // Keyboard clicks (detail 0) still arrive on the header itself.
+    function makeSidePanelDraggable(panel, storageKey, onToggle) {
+        if (!panel) return;
+        const header = panel.querySelector('.dgn-side-panel-header');
+        if (!header) return;
+        let pressedHeader = false;
+        panel.addEventListener('pointerdown', (e) => {
+            pressedHeader = !!e.target.closest?.('.dgn-side-panel-header');
+        }, true);
+        const toggle = () => {
+            onToggle?.();
+            if (panel.dataset.customPosition === 'true') requestAnimationFrame(() => applyCustomUiPosition?.(panel, storageKey));
+        };
+        panel.addEventListener('click', (e) => {
+            if (e.detail === 0 || !pressedHeader) return;
+            if (Number(panel.dataset.dragClickBlockUntil || 0) > Date.now()) return;
+            toggle();
+        });
+        header.addEventListener('click', (e) => { if (e.detail === 0) toggle(); });
+
+        if (typeof attachDraggablePositioning !== 'function') return;
+        applyCustomUiPosition?.(panel, storageKey);
+        attachDraggablePositioning(panel, {
+            storageKey,
+            handleSelector: '.dgn-side-panel-header',
+            suppressClickDataKey: 'dragClickBlockUntil',
+        });
+        header.classList.add('dgn-side-panel-draggable');
+        header.title = 'Drag to move. Double-click to put back.';
+        panel.addEventListener('dblclick', () => {
+            if (!pressedHeader) return;
+            try { localStorage.removeItem(storageKey); } catch { /* ignore */ }
+            for (const prop of ['left', 'top', 'right', 'bottom']) panel.style.removeProperty(prop);
+            delete panel.dataset.customPosition;
+        });
+    }
+
     function showPreDebateNotification() {
         if (document.getElementById('dangan-trial-pre-debate-notif')) return;
 
@@ -2428,20 +2483,9 @@ ${historyText}
         `;
         document.body.appendChild(notification);
 
-        // Trial panel is non-draggable — it locks to the top-right corner via CSS.
-        // Clear any stale inline position that a previous draggable session may
-        // have written so the CSS top:0/right:0 takes effect cleanly.
-        notification.style.left = '';
-        notification.style.top = '';
-        notification.style.right = '';
-        notification.style.bottom = '';
-
-        // Collapse / expand toggle — click anywhere on the header, but
-        // suppress when the user is mid-drag (drag.js fires no click).
-        const headerEl = notification.querySelector('.dgn-side-panel-header');
-        headerEl.addEventListener('click', () => {
-            notification.classList.toggle('collapsed');
-        });
+        // Sits in the top-right corner (CSS) until the user drags its header;
+        // a click on the header collapses / expands it.
+        makeSidePanelDraggable(notification, TRIAL_PANEL_POS_KEY, () => notification.classList.toggle('collapsed'));
 
         function renderSeatingList(plan) {
             const listEl = notification.querySelector('#dangan-seating-plan-list');
@@ -4316,8 +4360,8 @@ ${historyText}
             // 3D: a real orbit around the courtroom instead of the DOM parade.
             if (gcp3d) {
                 if (currentState === TrialPhases.NON_STOP_DEBATE) {
-                    // A different opening move each debate (bird's-eye dive,
-                    // orbit, podium montage, throne sweep, low ring pan).
+                    // A different opening move each debate, each ending in a
+                    // smooth turn across the cast (trial/cameraShots.js).
                     const first = gcp3dActorName(String(preparedDebateSections?.[0]?.speakerName || debateSectionsActive?.[0]?.speakerName || ''));
                     if (typeof gcp3d.playIntro === 'function') gcp3d.playIntro(pickIntro(), { startTarget: first || 0 });
                     else gcp3d.orbit();
@@ -5242,16 +5286,7 @@ ${historyText}
             const actor = gcp3dActorName(speakerName);
             // The setup preload already sets portraitSpeaker to the first
             // speaker, so line 1 needs the pending flag to stop the orbit.
-            gcp3dShotKindActive = false;
-            if (actor && (gcp3dSwoopPending || prevSpeaker === null || prevSpeaker !== speakerName)) {
-                // Varied framing per speaker (trial/cameraShots.js); mostly
-                // swoops along the ring, sometimes a hard cut for punch.
-                const kind = typeof gcp3d.shotKind === 'function'
-                    ? gcp3d.shotKind(actor, null, { transition: Math.random() < 0.7 ? 'swoop' : 'cut', weights: 'nsd' })
-                    : false;
-                if (kind) gcp3dShotKindActive = true;
-                else gcp3d.swoop(actor);
-            }
+            if (actor && (gcp3dSwoopPending || prevSpeaker === null || prevSpeaker !== speakerName)) gcp3d.swoop(actor);
             gcp3dSwoopPending = false;
         } else if (prevSpeaker !== null && prevSpeaker !== speakerName) {
             startSpeakerShiftParade(prevSpeaker, speakerName, emotion);
@@ -5785,7 +5820,7 @@ ${historyText}
             // Later phrases of a statement pull back to take in the neighbours,
             // as the camera does in V3 when a statement grows.
             if (debatePartIndex > 0) gcp3d.drift({ s: 0.86, x: (Math.random() < 0.5 ? -1 : 1) * 30, y: -6, r: 0 }, 2600);
-            else if (!gcp3dShotKindActive) gcp3d.drift(target, 6500); // a fresh shot kind brings its own drift
+            else gcp3d.drift(target, 6500);
             return;
         }
         const from = { s: chunkCam.s, x: chunkCam.x, y: chunkCam.y, r: chunkCam.r };
@@ -8328,6 +8363,39 @@ JUDGMENT RULES:
             gcpDetach3d();
             if (getCourtroom3dSettings().enabled) gcpAttach3d();
         }
+
+        // ── Debug: preview a debate intro ──
+        const introSel = root.querySelector('#dgn-fx-3d-intro');
+        const introBtn = root.querySelector('#dgn-fx-3d-intro-play');
+        let introTimer = 0;
+        const INTRO_PREVIEW_MS = 7000; // about as long as the debate's intro video
+        function endIntroPreview() {
+            clearTimeout(introTimer);
+            introTimer = 0;
+            if (introBtn) introBtn.textContent = 'Preview';
+            if (!gcp3d) return;
+            // A debate that started meanwhile owns the camera now.
+            if (currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) return;
+            if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
+            else gcp3d.swoop(gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? Math.round(gcpCurrentFloat), { duration: 700 });
+        }
+        introBtn?.addEventListener('click', () => {
+            if (introTimer) { endIntroPreview(); return; }
+            if (!gcp3d) {
+                window.toastr?.info?.('Turn on the 3D courtroom and enter a trial to preview intros.', 'Danganronpa');
+                return;
+            }
+            if (currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) {
+                window.toastr?.info?.('Finish the debate first.', 'Danganronpa');
+                return;
+            }
+            const name = introSel?.value || pickIntro();
+            const startName = gcpSlots[Math.round(gcpCurrentFloat)]?.name;
+            const played = gcp3d.playIntro(name, { startTarget: startName ?? 0 });
+            if (introSel && !introSel.value) window.toastr?.info?.(INTRO_LABELS[played] || played, 'Intro preview', { timeOut: 1800 });
+            introBtn.textContent = 'Stop';
+            introTimer = setTimeout(endIntroPreview, INTRO_PREVIEW_MS);
+        });
 
         enabledEl.addEventListener('change', () => {
             saveCourtroom3dSettings({ ...getCourtroom3dSettings(), enabled: enabledEl.checked });

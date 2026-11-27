@@ -1,7 +1,4 @@
-import {
-    SHOT_KIND_NAMES, SHOT_WEIGHTS, buildShot, createShotPicker, frame,
-    INTRO_SEQUENCES, INTRO_NAMES, pickIntro,
-} from "./cameraShots.js";
+import { INTRO_SEQUENCES, INTRO_NAMES, INTRO_LABELS, pickIntro, sweepAngle } from "./cameraShots.js";
 
 function assert(cond, msg) {
     if (!cond) throw new Error(msg);
@@ -13,80 +10,55 @@ function seeded(seed = 1) {
 }
 
 const finite = (rig) => [...rig.pos, ...rig.look, rig.roll, rig.fov].every(Number.isFinite);
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const ctxFor = (startAng, dir) => ({ startAng, ringR: 2.2, chestY: 1.72, dir, throneAng: Math.PI, throneY: 1.9 });
 
-function actorCtx(ang) {
-    return { ang, r: 2.2, chestY: 1.72, headY: 2.1, ringR: 2.2, fov: 32, visible: 1.8, distMul: 1, lift: 0 };
-}
-
-// frame() with defaults reproduces the old dialogue framing: camera across
-// the ring centre, aimed at the chest.
+// sweepAngle eases in and is continuous with a constant-speed tail.
 {
-    const ctx = actorCtx(0.7);
-    const r = frame(ctx);
-    const d = 1.8 / (2 * Math.tan((32 * Math.PI / 180) / 2));
-    assert(Math.abs(r.look[0] - Math.sin(0.7) * 2.2) < 1e-9, "look x on the actor");
-    assert(Math.abs(r.pos[0] - Math.sin(0.7) * (2.2 - d)) < 1e-9, "camera across the centre");
-    assert(Math.abs(r.pos[1] - (1.72 - 0.05)) < 1e-9, "camera at chest height");
+    const speed = 0.001;
+    assert(sweepAngle(0, speed, 700) === 0, "starts at 0");
+    const a = sweepAngle(699.999, speed, 700), b = sweepAngle(700.001, speed, 700);
+    assert(Math.abs(a - b) < 1e-5, "continuous at the end of the ease");
+    const v1 = sweepAngle(2001, speed) - sweepAngle(2000, speed);
+    assert(Math.abs(v1 - speed) < 1e-9, "constant speed after the ease");
 }
 
-// Every kind builds a finite rig at the start and end of its motion, from
-// every angle, and stays in front of the sprite (the cast face the centre).
-{
-    const rand = seeded(7);
-    for (const kind of SHOT_KIND_NAMES) {
-        for (let i = 0; i < 16; i++) {
-            const ang = (i / 16) * Math.PI * 2;
-            const ctx = actorCtx(ang);
-            const shot = buildShot(kind, ctx, rand);
-            assert(shot.kind === kind, `kind name kept: ${kind}`);
-            for (const t of [0, (shot.duration || 0) / 2, shot.duration || 0, 99999]) {
-                const r = shot.rigAt(t);
-                assert(finite(r), `${kind} finite at t=${t}`);
-                // Facing check: the camera must sit on the inward side of the actor.
-                const inward = [-Math.sin(ang), -Math.cos(ang)];
-                const toCam = [r.pos[0] - Math.sin(ang) * 2.2, r.pos[2] - Math.cos(ang) * 2.2];
-                const len = Math.hypot(...toCam) || 1;
-                const cos = (toCam[0] * inward[0] + toCam[1] * inward[1]) / len;
-                assert(cos > Math.cos((40 * Math.PI) / 180), `${kind} stays frontal (cos ${cos.toFixed(2)})`);
-                assert(r.fov > 5 && r.fov < 90, `${kind} sane fov`);
-                // Below head height the camera must stay inside the podium
-                // ring, or it backs into the cast across from the subject.
-                if (r.pos[1] < 2.6) assert(Math.hypot(r.pos[0], r.pos[2]) < 2.2 - 0.2, `${kind} inside the ring at t=${t}`);
-            }
-        }
-    }
-}
-
-// Picker never repeats one of the last two picks.
-{
-    const picker = createShotPicker({ weights: SHOT_WEIGHTS.nsd, avoidRecent: 2, rand: seeded(3) });
-    const picks = Array.from({ length: 400 }, () => picker.next());
-    for (let i = 2; i < picks.length; i++) {
-        assert(picks[i] !== picks[i - 1] && picks[i] !== picks[i - 2], `no repeat at ${i}`);
-    }
-    const used = new Set(picks);
-    assert(used.size >= SHOT_KIND_NAMES.length - 1, `picker covers the library (${used.size})`);
-}
-
-// Picker with a two-kind table still alternates instead of locking up.
-{
-    const picker = createShotPicker({ weights: { cu: 1, ecu: 1 }, avoidRecent: 2, rand: seeded(5) });
-    const picks = Array.from({ length: 10 }, () => picker.next());
-    for (let i = 1; i < picks.length; i++) assert(picks[i] !== picks[i - 1], "alternates");
-}
-
-// Intros: finite everywhere, for 1 and many seats, every start seat.
+// Every intro: finite everywhere and smooth, with no cuts. A cut would show up
+// as a jump in camera position or aim between two frames 16 ms apart.
 {
     const rand = seeded(11);
     for (const name of INTRO_NAMES) {
-        for (const n of [1, 3, 8, 16]) {
-            const seats = Array.from({ length: n }, (_, i) => actorCtx((i / n) * Math.PI * 2));
-            for (const start of [0, n - 1]) {
-                const seq = INTRO_SEQUENCES[name]({ seats, start, ringR: 2.2, chestY: 1.72, dir: 1, throneAng: Math.PI, throneY: 1.9 }, rand);
-                for (let t = 0; t < 12000; t += 97) assert(finite(seq.rigAt(t)), `${name} n=${n} finite at ${t}`);
-                assert(Number.isFinite(seq.settle), `${name} settle`);
+        assert(INTRO_LABELS[name], `${name} has a label`);
+        for (const [startAng, dir] of [[0, 1], [2.5, -1], [5.9, 1]]) {
+            const seq = INTRO_SEQUENCES[name](ctxFor(startAng, dir), rand);
+            let prev = seq.rigAt(0);
+            for (let t = 16; t < 12000; t += 16) {
+                const r = seq.rigAt(t);
+                assert(finite(r), `${name} finite at ${t}`);
+                assert(dist(r.pos, prev.pos) < 0.35, `${name} camera jumps at ${t}`);
+                assert(dist(r.look, prev.look) < 0.35, `${name} aim jumps at ${t}`);
+                assert(Math.abs(r.fov - prev.fov) < 2, `${name} lens jumps at ${t}`);
+                prev = r;
             }
         }
+    }
+}
+
+// Every intro keeps turning across the participants after its opening: the
+// aim point's angle around the ring keeps moving in its tail.
+{
+    const rand = seeded(5);
+    for (const name of INTRO_NAMES) {
+        const seq = INTRO_SEQUENCES[name](ctxFor(0, 1), rand);
+        const ang = (t) => { const l = seq.rigAt(t).look; return Math.atan2(l[0], l[2]); };
+        let moved = 0;
+        for (let t = 4000; t < 6000; t += 50) {
+            let d = ang(t + 50) - ang(t);
+            while (d > Math.PI) d -= Math.PI * 2;
+            while (d < -Math.PI) d += Math.PI * 2;
+            moved += Math.abs(d);
+        }
+        assert(moved > 0.5, `${name} rotates across the ring (${moved.toFixed(2)} rad in 2 s)`);
     }
 }
 
