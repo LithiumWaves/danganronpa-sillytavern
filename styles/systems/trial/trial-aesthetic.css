@@ -1901,3 +1901,21 @@ body.dangan-trial-active.dangan-mpd-active     #dangan-3d-window,
 body.dangan-trial-active.dangan-rs-active      #dangan-3d-window {
     display: none !important;
 }
+
+/* Counter Voice (Controls Panel): the chosen clip's name under the row. */
+body.dangan-trial-active .dgn-fx-counter-voice-name {
+    color: var(--dgn-neon-soft);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-align: right;
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+body.dangan-trial-active .dgn-fx-seating-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+    box-shadow: none;
+}

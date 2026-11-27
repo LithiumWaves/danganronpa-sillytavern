@@ -1558,6 +1558,16 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             <div class="dgn-fx-focus-row" title="After each full loop of a Nonstop Debate, your character thinks out loud before the loop restarts (V3).">
                 <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-nsd-aside" class="dgn-fx-check"><span class="dgn-fx-seating-label">Debate Loop Aside</span></label>
             </div>
+            <div class="dgn-fx-focus-row" id="dgn-fx-counter-voice" title="Your own &quot;No, that's wrong!&quot; line, played when the Counter banner appears. Without one, the default plays.">
+                <span class="dgn-fx-seating-label">Counter Voice</span>
+                <div class="dgn-fx-seating-actions">
+                    <button type="button" class="dgn-fx-seating-btn" data-cv="pick" title="Upload an audio file">Upload</button>
+                    <button type="button" class="dgn-fx-seating-btn" data-cv="play" title="Listen">▶</button>
+                    <button type="button" class="dgn-fx-seating-btn dgn-fx-seating-btn-danger" data-cv="clear" title="Remove (back to the default)">✕</button>
+                </div>
+                <input type="file" accept="audio/*" id="dgn-fx-counter-voice-file" hidden>
+            </div>
+            <div class="dgn-fx-counter-voice-name" id="dgn-fx-counter-voice-name"></div>
             <div class="dgn-fx-focus-row" id="dgn-fx-camera-focus" title="Point the camera at someone without moving the chat. Also Shift+←/→, or click a seat above.">
                 <span class="dgn-fx-seating-label">Camera Focus</span>
                 <div class="dgn-fx-seating-actions">
@@ -1605,9 +1615,12 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                         <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-3d-reverse" class="dgn-fx-check"><span class="dgn-fx-podium-label">Reverse seat order</span></label>
                         <button type="button" id="dgn-fx-3d-reset" class="dgn-fx-seating-btn dgn-fx-seating-btn-danger">Reset</button>
                     </div>
-                    <div class="dgn-fx-3d-actions" title="Debug: play a Nonstop Debate intro camera move without starting a debate. The camera returns to the speaker afterwards.">
+                    <div class="dgn-fx-3d-actions" title="The camera move that opens every Nonstop Debate (Random picks a different one each time). Preview plays it now, without starting a debate; the camera returns to the speaker afterwards.">
+                        <span class="dgn-fx-podium-label">Debate Intro</span>
+                    </div>
+                    <div class="dgn-fx-3d-actions" title="The camera move that opens every Nonstop Debate (Random picks a different one each time). Preview plays it now, without starting a debate; the camera returns to the speaker afterwards.">
                         <select id="dgn-fx-3d-intro" class="dgn-fx-theme-select dgn-fx-3d-select">
-                            <option value="">Random intro</option>
+                            <option value="">Random</option>
                             ${INTRO_NAMES.map(n => `<option value="${n}">${INTRO_LABELS[n] || n}</option>`).join('')}
                         </select>
                         <button type="button" id="dgn-fx-3d-intro-play" class="dgn-fx-seating-btn">Preview</button>
@@ -1666,6 +1679,45 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 saveSettingsDebounced?.();
             });
         }
+
+        // ── Counter voice upload ─────────────────────────────────────────
+        const cvRow   = fxSection.querySelector('#dgn-fx-counter-voice');
+        const cvFile  = fxSection.querySelector('#dgn-fx-counter-voice-file');
+        const cvName  = fxSection.querySelector('#dgn-fx-counter-voice-name');
+        const cvSync = () => {
+            const v = getCounterVoice();
+            if (cvName) cvName.textContent = v ? `♪ ${v.name || 'Custom voice'}` : 'Default voice';
+            cvRow?.querySelector('[data-cv="clear"]')?.toggleAttribute('disabled', !v);
+        };
+        cvSync();
+        cvRow?.addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-cv]');
+            if (!btn) return;
+            if (btn.dataset.cv === 'pick') cvFile?.click();
+            else if (btn.dataset.cv === 'play') playCounterVoice();
+            else if (btn.dataset.cv === 'clear') { setCounterVoice(null); cvSync(); }
+        });
+        cvFile?.addEventListener('change', () => {
+            const file = cvFile.files?.[0];
+            cvFile.value = '';
+            if (!file) return;
+            // Some systems give audio files no type; go by the extension too.
+            if (!/^audio\//.test(file.type) && !/\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|webm)$/i.test(file.name)) {
+                window.toastr?.warning?.('That file isn\'t audio.', 'Counter Voice');
+                return;
+            }
+            if (file.size > COUNTER_VOICE_MAX_BYTES) {
+                window.toastr?.warning?.('Keep the clip under 4 MB (a short line is plenty).', 'Counter Voice');
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                setCounterVoice({ name: file.name, data: String(reader.result || '') });
+                cvSync();
+                playCounterVoice();
+            };
+            reader.readAsDataURL(file);
+        });
 
         // ── Camera focus (independent of the dialogue) ───────────────────
         fxSection.querySelector('#dgn-fx-camera-focus')?.addEventListener('click', (e) => {
@@ -4529,7 +4581,7 @@ ${historyText}
                     // A different opening move each debate, each ending in a
                     // smooth turn across the cast (trial/cameraShots.js).
                     const first = gcp3dActorName(String(preparedDebateSections?.[0]?.speakerName || debateSectionsActive?.[0]?.speakerName || ''));
-                    if (typeof gcp3d.playIntro === 'function') gcp3d.playIntro(pickIntro(), { startTarget: first || 0 });
+                    if (typeof gcp3d.playIntro === 'function') gcp3d.playIntro(getChosenIntro() || pickIntro(), { startTarget: first || 0 });
                     else gcp3d.orbit();
                     gcp3dSwoopPending = true;
                 }
@@ -6822,6 +6874,27 @@ ${historyText}
         });
     }
 
+    // ── Counter voice ("No, that's wrong!") ──────────────────────────────
+    // An optional clip the player uploads, played as the Counter banner
+    // appears. Stored as a data URL in the extension settings, like the
+    // other uploaded voices. Without one, the default clip plays.
+    const COUNTER_VOICE_MAX_BYTES = 4 * 1024 * 1024;
+    function getCounterVoice() {
+        const v = extensionSettings?.[extensionName]?.counterVoice;
+        return v && typeof v.data === 'string' && v.data.startsWith('data:') ? v : null;
+    }
+    function setCounterVoice(voice) {
+        const root = extensionSettings?.[extensionName];
+        if (!root) return;
+        if (voice) root.counterVoice = voice; else delete root.counterVoice;
+        saveSettingsDebounced?.();
+    }
+    function playCounterVoice() {
+        const custom = getCounterVoice();
+        if (custom) { playSfx?.(new Audio(custom.data)); return; }
+        playSfx?.(getSfx?.().vic_Monok_01_022 || 'vic_Monok_01_022');
+    }
+
     // The 3D text of the MPD panel whose statement holds `wp`, if any.
     function mpdRefuteText3d(wp) {
         if (currentState !== TrialPhases.MASS_PANIC_DEBATE || !mpdUse3d || !wp) return null;
@@ -6842,7 +6915,7 @@ ${historyText}
                 impactY: y,
                 isMpd: currentState === TrialPhases.MASS_PANIC_DEBATE,
                 playSfx: (key) => playSfx?.(key),
-                playVoice: () => playSfx?.(getSfx?.().vic_Monok_01_022 || 'vic_Monok_01_022'),
+                playVoice: playCounterVoice,
                 // 3D courtroom: the statement's glyphs shatter in the scene
                 // (MPD: in the panel that was hit).
                 shatter: mpdRefuteText3d(wp) ? (ix, iy) => mpdRefuteText3d(wp).shatter(ix, iy)
@@ -8685,6 +8758,19 @@ JUDGMENT RULES:
             });
     }
 
+    // The intro every Nonstop Debate opens with: a name from INTRO_NAMES, or
+    // '' for a random one each time (the default).
+    function getChosenIntro() {
+        const v = String(extensionSettings?.[extensionName]?.nsdIntro || '');
+        return INTRO_NAMES.includes(v) ? v : '';
+    }
+    function setChosenIntro(name) {
+        const root = extensionSettings?.[extensionName];
+        if (!root) return;
+        root.nsdIntro = INTRO_NAMES.includes(name) ? name : '';
+        saveSettingsDebounced?.();
+    }
+
     // Custom range sliders draw the filled part of the track from --fill.
     function paintRangeFill(input) {
         const min = Number(input.min) || 0, max = Number(input.max) || 100;
@@ -8775,9 +8861,13 @@ JUDGMENT RULES:
             if (getCourtroom3dSettings().enabled) gcpAttach3d();
         }
 
-        // ── Debug: preview a debate intro ──
+        // ── Debate intro: which one debates open with, and a preview ──
         const introSel = root.querySelector('#dgn-fx-3d-intro');
         const introBtn = root.querySelector('#dgn-fx-3d-intro-play');
+        if (introSel) {
+            introSel.value = getChosenIntro();
+            introSel.addEventListener('change', () => setChosenIntro(introSel.value));
+        }
         let introTimer = 0;
         const INTRO_PREVIEW_MS = 7000; // about as long as the debate's intro video
         function endIntroPreview() {

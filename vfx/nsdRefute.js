@@ -316,7 +316,7 @@ function shatterStatement(statementEl, impactX, impactY, layer, pal) {
 // Edges in viewport fractions: top (0,-.25)→(1,.38), bottom (0,.77)→(1,1.04).
 const BAND = { tl: [0, -0.25], tr: [1, 0.38], br: [1, 1.04], bl: [0, 0.77] };
 
-function buildCutin(layer, { isMpd }) {
+function buildCutin(layer, { isMpd, vPoint = false }) {
     const W = window.innerWidth, H = window.innerHeight;
     const pal = palette(isMpd);
     const id = `nsdr${++uid}`;
@@ -339,7 +339,8 @@ function buildCutin(layer, { isMpd }) {
     hatch.animate([{ backgroundPosition: "0 0" }, { backgroundPosition: "-400px 0" }], { duration: 600, iterations: Infinity });
     streaks.animate([{ maskPosition: "0 0", webkitMaskPosition: "0 0" }, { maskPosition: "-560px 0", webkitMaskPosition: "-560px 0" }], { duration: 260, iterations: Infinity });
 
-    // V flare: two blurred light wedges meeting below the lettering.
+    // Light behind the lettering. On a V-Point hit (V-Refute) it forms the
+    // yellow V: two blurred light wedges meeting below the lettering.
     const fx = 0.44 * W, fy = 0.8 * H;
     const flare = fullSvg(band, W, H);
     const defs = svgEl("defs", {}, flare);
@@ -348,7 +349,7 @@ function buildCutin(layer, { isMpd }) {
     // Each arm: a soft wide glow, a bright yellow body and a white core.
     const arm = (topX, w) => `${fx - w * 0.4},${fy} ${topX - w},${0.12 * H} ${topX + w},${0.12 * H} ${fx + w * 0.4},${fy}`;
     const fg = svgEl("g", { filter: `url(#${id}-fb)` }, flare);
-    for (const topX of [0.33 * W, 0.57 * W]) {
+    for (const topX of vPoint ? [0.33 * W, 0.57 * W] : []) {
         svgEl("polygon", { points: arm(topX, 0.06 * W), fill: pal.flare, opacity: 0.55 }, fg);
         svgEl("polygon", { points: arm(topX, 0.026 * W), fill: pal.flare, opacity: 0.95 }, flare);
         svgEl("polygon", { points: arm(topX, 0.005 * W), fill: "#fff", opacity: 0.95 }, flare);
@@ -768,7 +769,8 @@ export async function playRefuteSequence({
     // Optional replacement for the DOM glyph shatter (the 3D debate text
     // shatters itself in the scene).
     shatter = null,
-    // V-Refute: the shot struck the V-Point, so a red "V" slams onto the cut-in.
+    // V-Refute: the shot struck the V-Point, so the yellow V lights up behind
+    // the lettering and a red "V" slams onto the cut-in. Without it, no V.
     vStamp = false,
     // Mass Panic: CSS clip-path of the panel that was hit; it cracks into
     // lasers and glass before the Counter cut-in.
@@ -834,10 +836,10 @@ export async function playRefuteSequence({
         if (!token.skipped) {
             await Promise.race([brushFontPromise, new Promise(r => setTimeout(r, 200))]);
             playSfx?.("countersfx");
-            cutin = buildCutin(layer, { isMpd });
+            playVoice?.(); // "No, that's wrong!" (when the player set one) as the banner appears
+            cutin = buildCutin(layer, { isMpd, vPoint: vStamp });
             await animateCutinIn(cutin, token, isMpd);
             if (vStamp) slamV(layer);
-            playVoice?.();
             skipArmed = true;
             await token.delay(1150);
         }
