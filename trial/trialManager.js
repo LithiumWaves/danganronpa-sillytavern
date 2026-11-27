@@ -14,6 +14,10 @@ import { pickIntro, INTRO_NAMES, INTRO_LABELS } from "./cameraShots.js";
 // Where the user dragged the trial's side panels (localStorage keys).
 const CONTROLS_PANEL_POS_KEY = 'dangan-controls-panel-pos';
 const TRIAL_PANEL_POS_KEY = 'dangan-trial-panel-pos';
+const CONTROLS_PANEL_SIZE_KEY = 'dangan-controls-panel-size';
+const COURT3D_WINDOW_POS_KEY = 'dangan-3d-window-pos';
+const COURT3D_WINDOW_SIZE_KEY = 'dangan-3d-window-size';
+const COURT3D_DETACHED_KEY = 'dangan-3d-detached';
 
 export const TrialPhases = {
     IDLE: 'idle',
@@ -1565,15 +1569,25 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 </div>
             </div>
             <div class="dgn-fx-divider" aria-hidden="true"></div>
+            <div class="dgn-fx-3d-docked-note" id="dgn-fx-3d-dock-slot" hidden>
+                <span class="dgn-fx-podium-label">3D Courtroom</span>
+                <span class="dgn-fx-3d-docked-hint">in its own window</span>
+                <button type="button" id="dgn-fx-3d-dock-here" class="dgn-fx-seating-btn" title="Put the 3D settings back in the Controls Panel">Dock</button>
+            </div>
             <div class="dgn-fx-3d-row" id="dgn-fx-3d-row">
                 <div class="dgn-fx-3d-head">
                     <label class="dgn-fx-3d-toggle" title="Use the 3D courtroom">
                         <input type="checkbox" id="dgn-fx-3d-enabled" class="dgn-fx-check">
                         <span class="dgn-fx-podium-label">3D Courtroom</span>
                     </label>
-                    <button type="button" id="dgn-fx-3d-collapse" class="dgn-fx-3d-collapse" aria-expanded="true" aria-controls="dgn-fx-3d-body" title="Show / hide the 3D settings">
-                        <span class="dgn-fx-3d-chev" aria-hidden="true">▾</span>
-                    </button>
+                    <div class="dgn-fx-3d-head-btns">
+                        <button type="button" id="dgn-fx-3d-detach" class="dgn-fx-3d-collapse" title="Pop out into its own window">
+                            <span class="dgn-fx-3d-detach-icon" aria-hidden="true">⧉</span>
+                        </button>
+                        <button type="button" id="dgn-fx-3d-collapse" class="dgn-fx-3d-collapse" aria-expanded="true" aria-controls="dgn-fx-3d-body" title="Show / hide the 3D settings">
+                            <span class="dgn-fx-3d-chev" aria-hidden="true">▾</span>
+                        </button>
+                    </div>
                 </div>
                 <div class="dgn-fx-3d-body" id="dgn-fx-3d-body">
                     <div class="dgn-fx-3d-model">
@@ -1607,6 +1621,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         wrapper.appendChild(bgm);
         wrapper.appendChild(fxSection);
         makeSidePanelDraggable(wrapper, CONTROLS_PANEL_POS_KEY, toggleControlsPanel);
+        makePanelResizable(wrapper, fxSection, CONTROLS_PANEL_SIZE_KEY);
 
         const select = fxSection.querySelector('select');
         select.value = currentTheme;
@@ -1632,6 +1647,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
 
         // ── 3D Courtroom section ─────────────────────────────────────────
         wireCourtroom3dControls(fxSection);
+        wireCourtroom3dDetach(fxSection);
 
         // ── Nonstop Debate loop aside toggle ─────────────────────────────
         const asideEl = fxSection.querySelector('#dgn-fx-nsd-aside');
@@ -2112,6 +2128,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
     }
 
     function uninstallBgmAccordion() {
+        document.getElementById('dangan-3d-window')?.remove();
         const wrapper = document.getElementById('dangan-bgm-panel');
         const bgm = document.getElementById('dangan-bgm-display');
         if (wrapper && bgm) {
@@ -2413,6 +2430,123 @@ ${historyText}
             for (const prop of ['left', 'top', 'right', 'bottom']) panel.style.removeProperty(prop);
             delete panel.dataset.customPosition;
         });
+    }
+
+    // Resize a side panel by hand: a grip in its bottom-right corner sets the
+    // panel's width and the height of its scrolling `body`. Remembered;
+    // double-click the grip to go back to the default size.
+    function makePanelResizable(panel, body, storageKey, { minW = 230, minH = 120 } = {}) {
+        if (!panel || !body || panel.querySelector(':scope > .dgn-resize-grip')) return;
+        const grip = document.createElement('div');
+        grip.className = 'dgn-resize-grip';
+        grip.title = 'Drag to resize. Double-click for the default size.';
+        panel.appendChild(grip);
+        const apply = (w, h) => {
+            if (w) panel.style.width = `${w}px`;
+            if (h) { body.style.height = `${h}px`; body.style.maxHeight = 'none'; }
+        };
+        try {
+            const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+            if (saved) apply(Number(saved.w) || 0, Number(saved.h) || 0);
+        } catch { /* ignore */ }
+        let drag = null;
+        grip.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation(); // not a panel drag
+            // Start from the current CSS width/height (content box) so the
+            // first move doesn't jump by the border and padding.
+            const cs = getComputedStyle(panel), bs = getComputedStyle(body);
+            drag = { id: e.pointerId, x: e.clientX, y: e.clientY, w: parseFloat(cs.width) || panel.offsetWidth, h: parseFloat(bs.height) || body.offsetHeight };
+            try { grip.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        });
+        grip.addEventListener('pointermove', (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            const pr = panel.getBoundingClientRect(), br = body.getBoundingClientRect();
+            const w = Math.max(minW, Math.min(window.innerWidth - pr.left - 6, drag.w + e.clientX - drag.x));
+            const h = Math.max(minH, Math.min(window.innerHeight - br.top - 10, drag.h + e.clientY - drag.y));
+            apply(Math.round(w), Math.round(h));
+        });
+        const end = (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            drag = null;
+            try {
+                // The values just applied (not the measured boxes, which add
+                // borders and padding and would grow on every reload).
+                localStorage.setItem(storageKey, JSON.stringify({
+                    w: Math.round(parseFloat(panel.style.width) || 0),
+                    h: Math.round(parseFloat(body.style.height) || 0),
+                }));
+            } catch { /* ignore */ }
+        };
+        grip.addEventListener('pointerup', end);
+        grip.addEventListener('pointercancel', end);
+        grip.addEventListener('click', (e) => e.stopPropagation());
+        grip.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            panel.style.width = '';
+            body.style.height = '';
+            body.style.maxHeight = '';
+            try { localStorage.removeItem(storageKey); } catch { /* ignore */ }
+        });
+    }
+
+    // The 3D Courtroom settings can leave the Controls Panel for a window of
+    // their own (draggable, resizable, foldable) and dock back. The section's
+    // elements move, so everything wired to them keeps working.
+    function wireCourtroom3dDetach(fxSection) {
+        const row = fxSection.querySelector('#dgn-fx-3d-row');
+        const slot = fxSection.querySelector('#dgn-fx-3d-dock-slot');
+        const detachBtn = row?.querySelector('#dgn-fx-3d-detach');
+        if (!row || !slot || !detachBtn) return;
+        const icon = detachBtn.querySelector('.dgn-fx-3d-detach-icon');
+
+        const isDetached = () => !!document.getElementById('dangan-3d-window')?.contains(row);
+        const remember = (on) => { try { localStorage.setItem(COURT3D_DETACHED_KEY, on ? '1' : '0'); } catch { /* ignore */ } };
+        const label = (on) => {
+            if (icon) icon.textContent = on ? '⇲' : '⧉';
+            detachBtn.title = on ? 'Put back in the Controls Panel' : 'Pop out into its own window';
+        };
+
+        function detach() {
+            if (isDetached()) return;
+            document.getElementById('dangan-3d-window')?.remove();
+            const win = document.createElement('div');
+            win.id = 'dangan-3d-window';
+            win.className = 'dgn-side-panel dgn-float-panel';
+            win.innerHTML = `
+                <button type="button" class="dgn-side-panel-header" aria-expanded="true">
+                    <span>3D COURTROOM</span><span class="dgn-side-panel-chev" aria-hidden="true">▾</span>
+                </button>
+                <div class="dgn-fx-section dgn-float-body"></div>`;
+            const body = win.querySelector('.dgn-float-body');
+            body.appendChild(row);
+            document.body.appendChild(win);
+            makeSidePanelDraggable(win, COURT3D_WINDOW_POS_KEY, () => {
+                const collapsed = win.classList.toggle('collapsed');
+                win.querySelector('.dgn-side-panel-header')?.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            });
+            makePanelResizable(win, body, COURT3D_WINDOW_SIZE_KEY, { minW: 240, minH: 140 });
+            slot.hidden = false;
+            label(true);
+            remember(true);
+        }
+
+        function dock() {
+            const win = document.getElementById('dangan-3d-window');
+            slot.parentNode.insertBefore(row, slot.nextSibling);
+            win?.remove();
+            slot.hidden = true;
+            label(false);
+            remember(false);
+        }
+
+        detachBtn.addEventListener('click', () => (isDetached() ? dock() : detach()));
+        slot.querySelector('#dgn-fx-3d-dock-here')?.addEventListener('click', dock);
+
+        let startDetached = false;
+        try { startDetached = localStorage.getItem(COURT3D_DETACHED_KEY) === '1'; } catch { /* ignore */ }
+        if (startDetached) detach();
     }
 
     function showPreDebateNotification() {

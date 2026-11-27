@@ -1798,7 +1798,7 @@ body.dangan-trial-active .dgn-fx-3d-sliders {
 }
 body.dangan-trial-active .dgn-fx-3d-sliders .dgn-fx-podium-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 104px;
+    grid-template-columns: minmax(106px, 42%) minmax(0, 1fr);
     gap: 6px;
 }
 body.dangan-trial-active .dgn-fx-3d-body .dgn-fx-podium-label {
@@ -1824,4 +1824,80 @@ body.dangan-trial-active .dgn-fx-3d-actions {
 }
 body.dangan-trial-active .dgn-fx-3d-actions .dgn-fx-3d-toggle {
     min-width: 0;
+}
+
+/* ── Resize grip (Controls Panel, 3D window) ───────────────────────────── */
+body.dangan-trial-active .dgn-resize-grip {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 14px;
+    height: 14px;
+    cursor: nwse-resize;
+    touch-action: none;
+    z-index: 2;
+    background:
+        linear-gradient(135deg, transparent 0 45%, var(--dgn-neon) 45% 55%, transparent 55% 70%, var(--dgn-neon) 70% 80%, transparent 80%);
+    opacity: 0.7;
+    filter: drop-shadow(0 0 3px var(--dgn-neon));
+}
+body.dangan-trial-active .dgn-resize-grip:hover {
+    opacity: 1;
+}
+body.dangan-trial-active .dgn-side-panel.collapsed > .dgn-resize-grip {
+    display: none;
+}
+
+/* ── 3D Courtroom in its own window ────────────────────────────────────── */
+body.dangan-trial-active #dangan-3d-window {
+    top: 60px;
+    left: 280px;
+    width: 280px;
+    z-index: 9996;
+}
+body.dangan-trial-active #dangan-3d-window .dgn-float-body {
+    max-height: calc(100vh - 90px);
+    padding-bottom: 14px; /* room for the grip */
+}
+body.dangan-trial-active #dangan-3d-window.collapsed .dgn-float-body {
+    display: none;
+}
+/* The window scrolls as a whole; the section inside doesn't need its own scroll. */
+body.dangan-trial-active #dangan-3d-window .dgn-fx-3d-body {
+    max-height: none;
+    overflow: visible;
+}
+body.dangan-trial-active .dgn-fx-3d-head-btns {
+    display: flex;
+    gap: 4px;
+}
+body.dangan-trial-active .dgn-fx-3d-detach-icon {
+    font-size: 11px;
+    line-height: 1;
+}
+body.dangan-trial-active .dgn-fx-3d-docked-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+body.dangan-trial-active .dgn-fx-3d-docked-note[hidden] {
+    display: none !important;
+}
+body.dangan-trial-active .dgn-fx-3d-docked-hint {
+    flex: 1;
+    color: var(--dgn-neon-soft);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 9px;
+    letter-spacing: 0.06em;
+}
+body.dangan-trial-active #dangan-bgm-panel .dgn-fx-section {
+    padding-bottom: 14px; /* room for the grip */
+}
+
+/* Hidden with the Controls Panel while a minigame runs. */
+body.dangan-trial-active.dangan-minigame-active #dangan-3d-window,
+body.dangan-trial-active.dangan-nsd-running    #dangan-3d-window,
+body.dangan-trial-active.dangan-mpd-active     #dangan-3d-window,
+body.dangan-trial-active.dangan-rs-active      #dangan-3d-window {
+    display: none !important;
 }
