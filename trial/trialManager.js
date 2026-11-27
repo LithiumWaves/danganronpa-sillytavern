@@ -6849,6 +6849,8 @@ ${historyText}
                     : (gcp3d && nsdText3d) ? (ix, iy) => nsdText3d.shatter(ix, iy) : null,
                 vStamp: isVPoint,
                 panelClip: currentState === TrialPhases.MASS_PANIC_DEBATE ? panelClipPath(mpdPanelAt(x, y)) : null,
+                // 3D courtroom: the scene is printed on the glass shards.
+                snapshot: gcp3d ? () => gcp3d.snapshot?.() ?? null : null,
             });
         } catch (err) {
             console.warn('[Dangan][Trial] refute sequence failed, falling back to banner:', err);

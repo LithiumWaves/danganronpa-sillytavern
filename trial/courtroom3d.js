@@ -871,6 +871,19 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         // ── Split screen (Mass Panic Debate) ──
         setPanels(spec) { return setSplit(spec); },
         panelsActive() { return !!split; },
+        // A copy of what's on screen right now (split screen included), as a
+        // 2D canvas. Rendered and copied in the same task, so the drawing
+        // buffer is still intact without preserveDrawingBuffer.
+        snapshot() {
+            if (disposed || !canvas.width || !canvas.height) return null;
+            applyRig();
+            if (split) renderSplit(); else renderer.render(scene, camera);
+            const copy = document.createElement('canvas');
+            copy.width = canvas.width;
+            copy.height = canvas.height;
+            copy.getContext('2d').drawImage(canvas, 0, 0);
+            return copy;
+        },
         // Panel i's camera (for text placed in that panel; its glyphs go on
         // render layer i + 1, which only that camera draws).
         panelCamera(i) { return split?.chans[i]?.cam || null; },

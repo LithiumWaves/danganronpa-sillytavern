@@ -108,31 +108,6 @@ export function playVStamp(label) {
     setTimeout(() => layer.remove(), 1600);
 }
 
-// ── 5. Glass shatter ────────────────────────────────────────────────────────
-// Jittered grid → two triangles per cell. Shared vertices keep cracks tidy.
-export function shardTriangles(cols, rows, W, H, jitter = 0.35, rng = Math.random) {
-    const pts = [];
-    for (let r = 0; r <= rows; r++) {
-        const row = [];
-        for (let c = 0; c <= cols; c++) {
-            const edgeX = c === 0 || c === cols, edgeY = r === 0 || r === rows;
-            const jx = edgeX ? 0 : (rng() * 2 - 1) * jitter * (W / cols);
-            const jy = edgeY ? 0 : (rng() * 2 - 1) * jitter * (H / rows);
-            row.push([(c * W) / cols + jx, (r * H) / rows + jy]);
-        }
-        pts.push(row);
-    }
-    const tris = [];
-    for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-            const a = pts[r][c], b = pts[r][c + 1], d = pts[r + 1][c], e = pts[r + 1][c + 1];
-            if ((r + c) % 2 === 0) { tris.push([a, b, e], [a, e, d]); }
-            else { tris.push([a, b, d], [b, e, d]); }
-        }
-    }
-    return tris;
-}
-
 // ── Mass Panic: the hit panel cracks ────────────────────────────────────────
 // Red laser cracks race out from the impact and the panel (only that panel,
 // through `clip`) fills with white glass shards edged in black, as in DRV3.
@@ -237,6 +212,8 @@ function palette(isMpd) {
         crack: "#ff2436",
         crackCore: "#ffd0d0",
         brk: "#ff3348",
+        glass: ["#2a0408", "#a83848", "#ffe2e6"],
+        shardTint: "rgba(60,0,8,.35)",
         brkGlow: "rgba(255,40,60,.8)",
     } : {
         dim: "rgba(5,10,58,.74)",
@@ -249,6 +226,8 @@ function palette(isMpd) {
         crack: "#4a8bff",
         crackCore: "#dff0ff",
         brk: "#38d6ff",
+        glass: ["#0c1450", "#5a64b8", "#e4e7ff"],
+        shardTint: "rgba(6,12,60,.35)",
         brkGlow: "rgba(40,190,255,.85)",
     };
 }
@@ -472,118 +451,262 @@ async function animateCutinIn(cutin, token, isMpd) {
         { duration: 1150, delay: 100, easing: "ease-in", fill: "forwards" });
 }
 
-// ── 5. Exit: ink, electric cracks, white tear, web cracks, triangles ────────
-function inkMask(layer, pal) {
-    const W = window.innerWidth, H = window.innerHeight;
-    const id = `nsdr${++uid}`;
-    const svg = fullSvg(layer, W, H, "position:fixed;");
-    const defs = svgEl("defs", {}, svg);
-    const rough = svgEl("filter", { id: `${id}-r`, x: "-20%", y: "-20%", width: "140%", height: "140%" }, defs);
-    svgEl("feTurbulence", { type: "fractalNoise", baseFrequency: 0.02, numOctaves: 3, seed: Math.floor(rand(1, 99)), result: "n" }, rough);
-    svgEl("feDisplacementMap", { in: "SourceGraphic", in2: "n", scale: Math.min(W, H) * 0.12, xChannelSelector: "R", yChannelSelector: "G" }, rough);
-    // A big irregular blot over the middle of the screen.
-    const cx = W * rand(0.42, 0.52), cy = H * rand(0.42, 0.55);
-    const n = 20;
-    const pts = Array.from({ length: n }, (_, i) => {
-        const a = (i / n) * Math.PI * 2;
-        const r = Math.min(W, H) * rand(0.24, 0.6) * (Math.abs(Math.cos(a)) * 0.5 + 0.8);
-        return [cx + Math.cos(a) * r * 1.35, cy + Math.sin(a) * r];
-    });
-    const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    let d = `M ${mid(pts[n - 1], pts[0]).join(" ")}`;
-    for (let i = 0; i < n; i++) d += ` Q ${pts[i].join(" ")} ${mid(pts[i], pts[(i + 1) % n]).join(" ")}`;
-    svgEl("path", { d: d + " Z", fill: "#000", filter: `url(#${id}-r)` }, svg);
-    // Electric cracks crawling around the blot and along the edges.
-    const ec = fullSvg(layer, W, H, `position:fixed;filter:drop-shadow(0 0 4px ${pal.crack}) drop-shadow(0 0 12px ${pal.crack});`);
-    for (let i = 0; i < 28; i++) {
-        const p = pts[i % n], q = pts[(i + 1) % n];
-        const out = i < n ? 1.06 : rand(1.2, 1.6);
-        const a = [cx + (p[0] - cx) * out, cy + (p[1] - cy) * out];
-        const b = [cx + (q[0] - cx) * out, cy + (q[1] - cy) * out];
-        const line = svgEl("polyline", {
-            points: boltPath(a[0], a[1], b[0], b[1]), fill: "none",
-            stroke: i % 3 ? pal.crack : pal.crackCore, "stroke-width": rand(1.5, 3.5), "stroke-linejoin": "bevel",
-        }, ec);
-        const len = Math.hypot(b[0] - a[0], b[1] - a[1]) * 1.4;
-        line.style.strokeDasharray = `${len}`;
-        line.style.strokeDashoffset = `${len}`;
-        line.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: rand(160, 320), delay: rand(0, 380), fill: "forwards" });
-    }
-    ec.animate([{ opacity: 1 }, { opacity: 0.5 }, { opacity: 1 }, { opacity: 0.7 }, { opacity: 1 }], { duration: 650, easing: "steps(1)" });
-    return [svg, ec];
-}
+// ── 5. Exit: the screen cracks and shatters ─────────────────────────────────
 
-function whiteTear(layer) {
-    const W = window.innerWidth, H = window.innerHeight;
-    const svg = fullSvg(layer, W, H, "position:fixed;");
-    // A rough quadrilateral with torn, jagged sides covering most of the screen.
-    const corners = [[0.02, 0.08], [0.9, 0.0], [0.98, 0.78], [0.08, 0.94]].map(([x, y]) => [x * W, y * H]);
-    const pts = [];
-    for (let i = 0; i < 4; i++) {
-        const a = corners[i], b = corners[(i + 1) % 4];
-        for (let k = 0; k < 9; k++) {
-            const t = k / 9;
-            const j = k ? rand(-1, 1) * Math.min(W, H) * 0.035 : 0;
-            pts.push([a[0] + (b[0] - a[0]) * t + j, a[1] + (b[1] - a[1]) * t + j]);
+// The crack web radiating from (cx, cy), and the shards cut along it, so the
+// pieces always break exactly on the cracks. Pure (rng injectable) and tested.
+//   cracks  [{ pts: [[x,y]...] }]   spokes and broken ring segments
+//   shards  [{ pts, cx, cy, ring, dir }]  triangles tiling the web's outline,
+//           which covers the whole W×H screen
+//   outline [[x,y]...]              the outermost ring
+export function crackWeb(W, H, cx, cy, rng = Math.random) {
+    const reach = Math.max(Math.hypot(cx, cy), Math.hypot(W - cx, cy), Math.hypot(cx, H - cy), Math.hypot(W - cx, H - cy));
+    const n = 18 + Math.floor(rng() * 5);
+    const step = (Math.PI * 2) / n;
+    const angles = Array.from({ length: n }, (_, i) => i * step + (rng() * 2 - 1) * step * 0.3);
+    // Ring radii (fractions of the reach). The last is far enough out that the
+    // polygon contains every corner even after jitter.
+    const fr = [0.05, 0.12, 0.22, 0.36, 0.55, 0.8, 1.2];
+    const P = fr.map((f, k) => angles.map((a) => {
+        const gap = k ? f - fr[k - 1] : f;
+        const r = reach * (f + (k === fr.length - 1 ? 0 : (rng() * 2 - 1) * gap * 0.28));
+        return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+    }));
+    const C = [cx, cy];
+    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const shards = [];
+    const push = (pts, ring) => {
+        const x = (pts[0][0] + pts[1][0] + pts[2][0]) / 3, y = (pts[0][1] + pts[1][1] + pts[2][1]) / 3;
+        shards.push({ pts, cx: x, cy: y, ring, dir: Math.atan2(y - cy, x - cx) });
+    };
+    // Split triangle t along its longest edge into two slivers.
+    const split = (t, ring) => {
+        let best = 0, len = -1;
+        for (let e = 0; e < 3; e++) {
+            const a = t[e], b = t[(e + 1) % 3];
+            const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (l > len) { len = l; best = e; }
+        }
+        const a = t[best], b = t[(best + 1) % 3], c = t[(best + 2) % 3];
+        const s = 0.35 + rng() * 0.3;
+        const m = [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s];
+        push([a, m, c], ring);
+        push([m, b, c], ring);
+    };
+    for (let i = 0; i < n; i++) push([C, P[0][i], P[0][(i + 1) % n]], 0);
+    for (let k = 0; k < fr.length - 1; k++) {
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n;
+            const A = P[k][i], B = P[k][j], Cc = P[k + 1][j], D = P[k + 1][i];
+            // Cut along whichever diagonal keeps both halves inside the quad.
+            const s1 = cross(A, B, Cc), s2 = cross(A, Cc, D);
+            const [t1, t2] = (s1 > 0) === (s2 > 0) ? [[A, B, Cc], [A, Cc, D]] : [[A, B, D], [B, Cc, D]];
+            const ring = k + 1;
+            if (ring >= 3 && rng() < 0.6) split(t1, ring); else push(t1, ring);
+            if (ring >= 3 && rng() < 0.6) split(t2, ring); else push(t2, ring);
         }
     }
-    svgEl("polygon", { points: pts.map(p => p.join(",")).join(" "), fill: "#fff" }, svg);
-    return svg;
+    const cracks = [];
+    for (let i = 0; i < n; i++) cracks.push({ pts: [C, ...P.map((ring) => ring[i])] });
+    for (let k = 0; k < fr.length - 1; k++) {
+        for (let i = 0; i < n; i++) {
+            if (rng() < 0.3) continue; // broken rings
+            cracks.push({ pts: [P[k][i], P[k][(i + 1) % n]] });
+        }
+    }
+    return { cracks, shards, outline: P[fr.length - 1], reach };
 }
 
-function webCracks(layer) {
+// The glass under stress: electric cracks creeping along the screen edges
+// and white glare strobing across it for a frame at a time.
+function glassStress(layer, pal) {
     const W = window.innerWidth, H = window.innerHeight;
-    const svg = fullSvg(layer, W, H, "position:fixed;");
-    const cx = W * 0.5, cy = H * 0.52;
-    const reach = Math.hypot(W, H) * 0.7;
-    const spokes = 16;
-    const angles = Array.from({ length: spokes }, (_, i) => (i / spokes) * Math.PI * 2 + rand(-0.12, 0.12));
-    const draw = (node, len, delay) => {
+    const wrap = el("div", "position:fixed;inset:0;pointer-events:none;", layer);
+    const svg = fullSvg(wrap, W, H, `filter:drop-shadow(0 0 3px ${pal.crack}) drop-shadow(0 0 10px ${pal.crack});`);
+    // A point on the screen border, a little inside it.
+    const border = (t) => {
+        const p = ((t % 1) + 1) % 1 * 2 * (W + H);
+        const inset = Math.min(W, H) * rand(0.005, 0.05);
+        if (p < W) return [p, inset];
+        if (p < W + H) return [W - inset, p - W];
+        if (p < 2 * W + H) return [W - (p - W - H), H - inset];
+        return [inset, H - (p - 2 * W - H)];
+    };
+    const draw = (node, len, delay, dur) => {
         node.style.strokeDasharray = `${len}`;
         node.style.strokeDashoffset = `${len}`;
-        node.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: 140, delay, easing: "ease-out", fill: "forwards" });
+        node.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: dur, delay, easing: "ease-out", fill: "forwards" });
     };
-    for (const a of angles) {
-        const line = svgEl("polyline", { points: boltPath(cx, cy, cx + Math.cos(a) * reach, cy + Math.sin(a) * reach), fill: "none", stroke: "#000", "stroke-width": rand(5, 11), "stroke-linejoin": "bevel" }, svg);
-        draw(line, reach * 1.3, 0);
+    for (let i = 0; i < 11; i++) {
+        const t0 = rand(0, 1), span = rand(0.06, 0.14);
+        const a = border(t0), b = border(t0 + span);
+        const main = svgEl("polyline", { points: boltPath(a[0], a[1], b[0], b[1]), fill: "none", stroke: i % 3 ? pal.crack : pal.crackCore, "stroke-width": rand(2.5, 4.5), "stroke-linejoin": "bevel" }, svg);
+        const delay = rand(0, 420);
+        draw(main, Math.hypot(b[0] - a[0], b[1] - a[1]) * 1.4, delay, rand(140, 260));
+        // Fine web branches reaching in from it.
+        for (let k = 0; k < 3; k++) {
+            const s = rand(0.2, 0.8);
+            const p = [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s];
+            const ang = Math.atan2(H / 2 - p[1], W / 2 - p[0]) + rand(-0.9, 0.9);
+            const l = Math.min(W, H) * rand(0.03, 0.12);
+            const q = [p[0] + Math.cos(ang) * l, p[1] + Math.sin(ang) * l];
+            const br = svgEl("polyline", { points: boltPath(p[0], p[1], q[0], q[1]), fill: "none", stroke: pal.crackCore, "stroke-width": rand(0.8, 1.6) }, svg);
+            draw(br, l * 1.4, delay + rand(80, 200), 120);
+        }
     }
-    for (const rr of [0.12, 0.26, 0.45]) {
-        const ring = angles.map(a => [cx + Math.cos(a) * reach * rr * rand(0.85, 1.15), cy + Math.sin(a) * reach * rr * rand(0.85, 1.15)]);
-        const p = svgEl("polygon", { points: ring.map(q => q.join(",")).join(" "), fill: "none", stroke: "#000", "stroke-width": rand(4, 8), "stroke-linejoin": "bevel" }, svg);
-        draw(p, reach * rr * 7, 60);
-    }
-    return svg;
+    svg.animate([{ opacity: 1 }, { opacity: 0.55 }, { opacity: 1 }, { opacity: 0.75 }, { opacity: 1 }], { duration: 650, easing: "steps(1)", iterations: Infinity });
+
+    // Glare: big straight-edged white panes anchored to the edges, each on
+    // screen for a single frame.
+    const panes = [
+        [[0, 0.04], [0.72, 0], [0.64, 0.58], [0, 0.86]],
+        [[0.35, 0], [1, 0], [1, 0.6], [0.5, 0.42]],
+        [[0, 0.2], [0.9, 0.1], [1, 0.75], [0.05, 0.92]],
+        [[0.55, 0.18], [1, 0.05], [1, 0.4], [0.62, 0.36]],
+    ];
+    const at = [330, 450, 500, 570];
+    panes.forEach((pane, i) => {
+        const g = fullSvg(wrap, W, H);
+        svgEl("polygon", { points: pane.map(([x, y]) => `${x * W},${y * H}`).join(" "), fill: "#fff" }, g);
+        g.style.opacity = "0";
+        const on = at[i] / 650, off = (at[i] + 34) / 650;
+        g.animate([
+            { opacity: 0, offset: 0 }, { opacity: 0, offset: on }, { opacity: 1, offset: on },
+            { opacity: 1, offset: off }, { opacity: 0, offset: off }, { opacity: 0, offset: 1 },
+        ], { duration: 650, fill: "forwards" });
+    });
+    return wrap;
 }
 
-function triangleShatter(layer, reduce) {
+// The break, on one canvas: the web of cracks races out from the centre,
+// then the screen falls apart along it — centre first, pieces flying out
+// at the camera, growing and tumbling, catching the light. Where a piece
+// has gone there's black. `texture` (a canvas of the scene, when the 3D
+// courtroom can provide one) is printed on the pieces; otherwise they're
+// glass.
+const CRACK_MS = 250;
+function shatterScreen(layer, web, texture, pal, reduce) {
     const W = window.innerWidth, H = window.innerHeight;
-    const svg = fullSvg(layer, W, H, "position:fixed;");
-    // Jitter ≤ 0.25 keeps every cell convex, so the shards tile without overlaps.
-    const tris = shardTriangles(14, 8, W, H, 0.25);
-    const cx = W * 0.5, cy = H * 0.52;
-    const shades = ["#000", "#000", "#05060c", "#fff", "#e9ecff", "#c9cdf0"];
-    let longest = 0;
-    for (const t of tris) {
-        const poly = svgEl("polygon", { points: t.map(p => p.map(v => v.toFixed(1)).join(",")).join(" "), fill: shades[Math.floor(Math.random() * shades.length)] }, svg);
-        poly.style.transformBox = "fill-box";
-        poly.style.transformOrigin = "center";
-        const mx = (t[0][0] + t[1][0] + t[2][0]) / 3, my = (t[0][1] + t[1][1] + t[2][1]) / 3;
-        const ang = Math.atan2(my - cy, mx - cx);
-        const dist = rand(40, 240);
-        // Most fall away fast; some linger and drift down over the Break card.
-        const lingering = Math.random() < 0.12;
-        const duration = lingering ? rand(1500, 2100) : rand(560, 820);
-        const delay = Math.hypot(mx - cx, my - cy) / 7;
-        longest = Math.max(longest, duration + delay);
-        poly.animate(reduce
-            ? [{ opacity: 1 }, { opacity: 0 }]
-            : [
-                { transform: "translate(0,0) rotate(0deg) scale(1)", opacity: 1 },
-                { transform: `translate(${Math.cos(ang) * dist * 0.3}px,${Math.sin(ang) * dist * 0.3}px) rotate(${rand(-40, 40)}deg) scale(1.05)`, opacity: 1, offset: 0.2 },
-                { transform: `translate(${Math.cos(ang) * dist}px,${Math.sin(ang) * dist + H * rand(0.35, 0.8)}px) rotate(${rand(-260, 260)}deg) scale(${rand(0.4, 0.9)})`, opacity: lingering ? 0.8 : 0 },
-            ], { duration, delay, easing: "cubic-bezier(.4,.05,.7,1)", fill: "forwards" });
-    }
-    return { svg, longest };
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const canvas = el("canvas", "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;", layer);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    const ctx = canvas.getContext("2d");
+    const reach = web.reach;
+    const cx = web.cracks[0].pts[0][0], cy = web.cracks[0].pts[0][1];
+    const pieces = web.shards.map((s) => {
+        const size = Math.max(...s.pts.map(([x, y]) => Math.hypot(x - s.cx, y - s.cy)));
+        const ga = rand(0, Math.PI * 2);
+        return {
+            ...s,
+            delay: CRACK_MS + s.ring * 42 + rand(0, 35),
+            life: rand(520, 760),
+            speed: reach * rand(0.45, 1.1) * (1 + s.ring * 0.12),
+            spin: rand(-3.5, 3.5),
+            tumble: rand(5, 11),
+            phase: rand(0, Math.PI * 2),
+            grow: rand(0.5, 1.8),
+            g0: [s.cx - Math.cos(ga) * size, s.cy - Math.sin(ga) * size],
+            g1: [s.cx + Math.cos(ga) * size, s.cy + Math.sin(ga) * size],
+        };
+    });
+    const longest = Math.max(...pieces.map((p) => p.delay + p.life));
+    const path = (pts) => { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); };
+    const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+    const drawCracks = (radius, width) => {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = width;
+        ctx.lineJoin = "bevel";
+        for (const c of web.cracks) {
+            ctx.beginPath();
+            ctx.moveTo(c.pts[0][0], c.pts[0][1]);
+            for (let i = 1; i < c.pts.length; i++) ctx.lineTo(c.pts[i][0], c.pts[i][1]);
+            ctx.stroke();
+        }
+        // A thin bright edge along every crack: light in the broken glass.
+        ctx.strokeStyle = "rgba(220,230,255,.55)";
+        ctx.lineWidth = Math.max(0.6, width * 0.15);
+        for (const c of web.cracks) {
+            ctx.beginPath();
+            ctx.moveTo(c.pts[0][0] + 1, c.pts[0][1] + 1);
+            for (let i = 1; i < c.pts.length; i++) ctx.lineTo(c.pts[i][0] + 1, c.pts[i][1] + 1);
+            ctx.stroke();
+        }
+        ctx.restore();
+    };
+
+    const drawPiece = (p, k, now) => {
+        const tt = (now - p.delay) / 1000;
+        const out = p.speed * tt * (0.6 + 0.4 * k);
+        const dx = Math.cos(p.dir) * out, dy = Math.sin(p.dir) * out + 220 * tt * tt;
+        const s = 1 + p.grow * Math.pow(k, 1.4);
+        const flipA = p.phase + p.tumble * tt;
+        const flip = reduce ? 1 : Math.cos(flipA);
+        ctx.save();
+        ctx.globalAlpha = 1 - smooth(0.7, 1, k);
+        ctx.translate(p.cx + dx, p.cy + dy);
+        ctx.rotate(p.spin * tt);
+        ctx.scale(s * (Math.abs(flip) < 0.08 ? 0.08 * Math.sign(flip || 1) : flip), s);
+        ctx.translate(-p.cx, -p.cy);
+        path(p.pts);
+        ctx.save();
+        ctx.clip();
+        if (texture) {
+            ctx.drawImage(texture, 0, 0, W, H);
+            ctx.fillStyle = pal.shardTint;
+            ctx.fill();
+        } else {
+            const g = ctx.createLinearGradient(p.g0[0], p.g0[1], p.g1[0], p.g1[1]);
+            g.addColorStop(0, pal.glass[0]);
+            g.addColorStop(0.55, pal.glass[1]);
+            g.addColorStop(1, pal.glass[2]);
+            ctx.fillStyle = g;
+            ctx.fill();
+        }
+        // Sheen: brightest as the piece turns flat to the light.
+        ctx.fillStyle = `rgba(255,255,255,${(0.08 + 0.62 * Math.pow(Math.abs(Math.sin(flipA)), 3)).toFixed(3)})`;
+        ctx.fill();
+        ctx.restore();
+        ctx.lineWidth = 2 / s;
+        ctx.strokeStyle = "rgba(255,255,255,.9)";
+        ctx.stroke();
+        ctx.restore();
+    };
+
+    let raf = 0;
+    let stopped = false;
+    const t0 = performance.now();
+    const frame = (now) => {
+        if (stopped) return;
+        const t = now - t0;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, W, H);
+        if (t < CRACK_MS) {
+            const k = t / CRACK_MS;
+            drawCracks(reach * (0.08 + 1.1 * (1 - Math.pow(1 - k, 2))), 1.5 + 8.5 * k);
+        } else {
+            // Cracks over what's still in place, black where pieces have gone.
+            drawCracks(reach * 1.3, 10);
+            ctx.fillStyle = "#000";
+            for (const p of pieces) if (t >= p.delay) { path(p.pts); ctx.fill(); }
+            const flying = pieces.filter((p) => t >= p.delay && t < p.delay + p.life)
+                .map((p) => ({ p, k: (t - p.delay) / p.life }))
+                .sort((a, b) => a.k - b.k);
+            for (const { p, k } of flying) drawPiece(p, k, t);
+        }
+        if (t < longest) raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return {
+        canvas,
+        stop() { stopped = true; cancelAnimationFrame(raf); },
+        crackMs: CRACK_MS,
+    };
 }
 
 // ── 6. Break card ───────────────────────────────────────────────────────────
@@ -650,6 +773,9 @@ export async function playRefuteSequence({
     // Mass Panic: CSS clip-path of the panel that was hit; it cracks into
     // lasers and glass before the Counter cut-in.
     panelClip = null,
+    // () => canvas of the scene (the 3D courtroom), printed on the glass
+    // shards when the screen breaks. Without it they're plain glass.
+    snapshot = null,
 } = {}) {
     loadBrushFont();
     const token = createSkipToken();
@@ -716,39 +842,36 @@ export async function playRefuteSequence({
             await token.delay(1150);
         }
 
-        // 5. Exit: hard cut to ink and electric cracks, a white tear, web
-        //    cracks, then the screen breaks into triangles.
+        // 5. Exit: the banner falls away to the dimmed scene, the glass
+        //    strains (edge cracks, glare), cracks race out from the centre
+        //    and the screen shatters.
         if (!token.skipped) {
-            cutin?.root.remove();
             if (dim) dim.style.opacity = "1";
-            const inked = inkMask(layer, pal);
+            let texture = null;
+            try { texture = typeof snapshot === "function" ? snapshot() : null; } catch { texture = null; }
+            cutin?.root.animate([{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(1.06)" }], { duration: 80, fill: "forwards" });
+            await token.delay(80);
+            cutin?.root.remove();
+            const stress = glassStress(layer, pal);
             await token.delay(650);
             if (!token.skipped) {
-                const tear = whiteTear(layer);
-                await token.delay(100);
-                tear.remove();
-            }
-            let web = null;
-            if (!token.skipped) {
-                web = webCracks(layer);
-                await token.delay(170);
-            }
-            if (!token.skipped) {
-                // The screen breaks: behind the triangles there's only black.
-                el("div", "position:fixed;inset:0;background:#000;pointer-events:none;", layer);
-                inked.forEach(n => n.remove());
-                web?.remove();
+                const web = crackWeb(W, H, W * 0.5, H * 0.52);
+                const shat = shatterScreen(layer, web, texture, pal, reduce);
                 playSfx?.("screenbreak");
-                const shat = triangleShatter(layer, reduce);
-                await token.delay(420);
+                await token.delay(shat.crackMs);
+                stress.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" });
+                if (!reduce) layer.animate([{ translate: "0 0" }, { translate: "-9px 6px" }, { translate: "7px -5px" }, { translate: "-3px 2px" }, { translate: "0 0" }], { duration: 160 });
+                await token.delay(360);
 
-                // 6. Break, while the last shards fall
+                // 6. Break, while the last pieces fly
                 if (!token.skipped) {
                     await brushFontPromise;
+                    // Over the canvas (black where the screen has gone, the
+                    // last pieces still flying behind the word).
                     const b = buildBreakCard(layer, pal);
-                    layer.appendChild(shat.svg); // lingering shards stay in front
-                    await playBreak(b, token, shat.svg);
+                    await playBreak(b, token, null);
                 }
+                shat.stop();
             }
         }
     } finally {
