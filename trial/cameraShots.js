@@ -112,16 +112,13 @@ export const INTRO_SEQUENCES = {
             },
         };
     },
-    // Low dolly circling just inside the podiums, looking at the faces ahead.
-    lowRingPan(ctx, rand) {
-        const s = ctx.dir * (rand() < 0.5 ? 1 : -1);
-        const speed = 55 * DEG / 1000;
-        const r = Math.max(0.4, ctx.ringR - 1.0);
+    // The original Nonstop Debate intro, from before intros varied: the
+    // elevated wide shot from behind the centre, orbiting at 150°/s from the
+    // first moment (courtroom3d wideRig + orbit()).
+    classic(ctx) {
+        const speed = 150 * DEG / 1000;
         return {
-            rigAt(t) {
-                const a = ctx.startAng - s * 1.2 + s * sweepAngle(t, speed, 600);
-                return { pos: ringPoint(a, r, 1.35), look: ringPoint(a + s * 0.75, ctx.ringR, ctx.chestY - 0.1), roll: -s * 3 * DEG, fov: 46 };
-            },
+            rigAt: (t) => sweepRig(ctx, ctx.startAng + ctx.dir * t * speed, { back: 1.6, y: 3.3, lookY: 1.15, fov: 52 }),
         };
     },
     // Starts tight on the faces from the centre and rises and widens as it
@@ -150,7 +147,7 @@ export const INTRO_LABELS = Object.freeze({
     birdsEyeDive: "Bird's-eye dive",
     orbit: 'Orbit',
     throneSweep: 'Throne sweep',
-    lowRingPan: 'Low ring pan',
+    classic: 'Classic (original)',
     risingSweep: 'Rising sweep',
 });
 
