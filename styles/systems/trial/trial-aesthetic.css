@@ -773,8 +773,11 @@ body.dangan-trial-active #dangan-bgm-panel .dbgm-ctrl-btn:hover {
 body.dangan-trial-active .dgn-fx-section {
     padding: 8px 12px;
     transition: max-height 0.3s ease, opacity 0.25s ease, padding 0.3s ease;
-    overflow: hidden;
-    max-height: 600px;
+    /* Scrolls when its sections don't fit under the music controls. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    max-height: calc(100vh - 150px);
     opacity: 1;
 }
 
@@ -1621,4 +1624,204 @@ body.dangan-trial-active .dgn-side-panel .dgn-side-panel-header.dgn-side-panel-d
 }
 body.dangan-trial-active .dgn-side-panel .dgn-side-panel-header.dgn-side-panel-draggable:active {
     cursor: grabbing !important;
+}
+
+/* ── Controls Panel: scrollbars, sliders, checkboxes (no browser chrome) ─── */
+body.dangan-trial-active .dgn-fx-section,
+body.dangan-trial-active .dgn-fx-3d-body {
+    scrollbar-width: thin;
+    scrollbar-color: var(--dgn-neon) rgba(8, 2, 14, 0.6);
+}
+body.dangan-trial-active .dgn-fx-section::-webkit-scrollbar,
+body.dangan-trial-active .dgn-fx-3d-body::-webkit-scrollbar {
+    width: 6px;
+}
+body.dangan-trial-active .dgn-fx-section::-webkit-scrollbar-track,
+body.dangan-trial-active .dgn-fx-3d-body::-webkit-scrollbar-track {
+    background: rgba(8, 2, 14, 0.6);
+}
+body.dangan-trial-active .dgn-fx-section::-webkit-scrollbar-thumb,
+body.dangan-trial-active .dgn-fx-3d-body::-webkit-scrollbar-thumb {
+    background: var(--dgn-neon);
+    box-shadow: 0 0 6px var(--dgn-neon);
+}
+
+/* Range sliders: thin neon track, filled up to the thumb (--fill is set by
+   trialManager paintRangeFill), square glowing thumb. */
+body.dangan-trial-active .dgn-fx-section input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 16px;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    accent-color: unset;
+    cursor: pointer;
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]:focus {
+    outline: none;
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border: 1px solid rgba(var(--dgn-neon-rgb), 0.55);
+    background: linear-gradient(to right,
+        var(--dgn-neon) 0, var(--dgn-neon) var(--fill, 50%),
+        rgba(8, 2, 14, 0.85) var(--fill, 50%), rgba(8, 2, 14, 0.85) 100%);
+    box-shadow: 0 0 4px var(--dgn-neon-faint);
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 10px;
+    height: 14px;
+    margin-top: -6px;
+    border: 1px solid var(--dgn-neon);
+    border-radius: 0;
+    background: #fff;
+    box-shadow: 0 0 6px var(--dgn-neon);
+    transition: transform 0.1s ease;
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]:hover::-webkit-slider-thumb,
+body.dangan-trial-active .dgn-fx-section input[type="range"]:focus-visible::-webkit-slider-thumb {
+    transform: scaleY(1.2);
+    box-shadow: 0 0 10px var(--dgn-neon);
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-moz-range-track {
+    height: 4px;
+    border: 1px solid rgba(var(--dgn-neon-rgb), 0.55);
+    background: rgba(8, 2, 14, 0.85);
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-moz-range-progress {
+    height: 4px;
+    background: var(--dgn-neon);
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-moz-range-thumb {
+    width: 10px;
+    height: 14px;
+    border: 1px solid var(--dgn-neon);
+    border-radius: 0;
+    background: #fff;
+    box-shadow: 0 0 6px var(--dgn-neon);
+}
+
+/* Checkboxes: neon square with a filled centre when on. */
+body.dangan-trial-active .dgn-fx-section input[type="checkbox"].dgn-fx-check {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: none;
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    border: 1px solid var(--dgn-neon);
+    border-radius: 0;
+    background: rgba(8, 2, 14, 0.8);
+    box-shadow: 0 0 4px var(--dgn-neon-faint);
+    cursor: pointer;
+    display: grid;
+    place-content: center;
+}
+body.dangan-trial-active .dgn-fx-section input[type="checkbox"].dgn-fx-check::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    background: var(--dgn-neon);
+    box-shadow: 0 0 6px var(--dgn-neon);
+    transform: scale(0);
+    transition: transform 0.12s ease;
+}
+body.dangan-trial-active .dgn-fx-section input[type="checkbox"].dgn-fx-check:checked::before {
+    transform: scale(1);
+}
+body.dangan-trial-active .dgn-fx-section input[type="checkbox"].dgn-fx-check:focus-visible {
+    outline: 1px solid #fff;
+    outline-offset: 1px;
+}
+
+/* Text field focus. */
+body.dangan-trial-active .dgn-fx-3d-url:focus {
+    outline: none;
+    box-shadow: 0 0 8px var(--dgn-neon);
+}
+
+/* ── 3D Courtroom: own header, folds away, scrolls on its own ─────────── */
+body.dangan-trial-active .dgn-fx-3d-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-fx-3d-collapse {
+    background: rgba(8, 2, 14, 0.7);
+    border: 1px solid var(--dgn-neon);
+    border-radius: 0;
+    color: var(--dgn-neon);
+    width: 22px;
+    height: 18px;
+    padding: 0;
+    display: grid;
+    place-content: center;
+    cursor: pointer;
+    box-shadow: 0 0 4px var(--dgn-neon-faint);
+    transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+body.dangan-trial-active .dgn-fx-3d-collapse:hover {
+    background: rgba(var(--dgn-neon-rgb), 0.18);
+    box-shadow: 0 0 8px var(--dgn-neon);
+}
+body.dangan-trial-active .dgn-fx-3d-chev {
+    font-size: 11px;
+    line-height: 1;
+    transition: transform 0.2s ease;
+}
+body.dangan-trial-active .dgn-fx-3d-collapsed .dgn-fx-3d-chev {
+    transform: rotate(-90deg);
+}
+body.dangan-trial-active .dgn-fx-3d-body {
+    max-height: 42vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+}
+body.dangan-trial-active .dgn-fx-3d-collapsed .dgn-fx-3d-body {
+    display: none !important;
+}
+body.dangan-trial-active .dgn-fx-3d-select {
+    flex: 1;
+    min-width: 0;
+}
+/* 3D slider rows: fixed label column so long labels never run under the track. */
+body.dangan-trial-active .dgn-fx-3d-sliders {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+body.dangan-trial-active .dgn-fx-3d-sliders .dgn-fx-podium-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 104px;
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-fx-3d-body .dgn-fx-podium-label {
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+body.dangan-trial-active .dgn-fx-3d-sliders .dgn-fx-podium-slider-wrap {
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-fx-3d-sliders .dgn-fx-podium-slider {
+    min-width: 0;
+    max-width: none;
+}
+body.dangan-trial-active .dgn-fx-3d-sliders .dgn-fx-podium-value {
+    min-width: 34px;
+    font-size: 9px;
+}
+body.dangan-trial-active .dgn-fx-3d-actions {
+    flex-wrap: wrap;
+}
+body.dangan-trial-active .dgn-fx-3d-actions .dgn-fx-3d-toggle {
+    min-width: 0;
 }

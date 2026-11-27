@@ -1546,7 +1546,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 <div class="dgn-fx-seating-hint" id="dgn-fx-seating-hint" style="display:none">Click two seats to swap, then Save.</div>
             </div>
             <div class="dgn-fx-focus-row" title="After each full loop of a Nonstop Debate, your character thinks out loud before the loop restarts (V3).">
-                <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-nsd-aside"><span class="dgn-fx-seating-label">Debate Loop Aside</span></label>
+                <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-nsd-aside" class="dgn-fx-check"><span class="dgn-fx-seating-label">Debate Loop Aside</span></label>
             </div>
             <div class="dgn-fx-focus-row" id="dgn-fx-camera-focus" title="Point the camera at someone without moving the chat. Also Shift+←/→, or click a seat above.">
                 <span class="dgn-fx-seating-label">Camera Focus</span>
@@ -1565,11 +1565,16 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 </div>
             </div>
             <div class="dgn-fx-divider" aria-hidden="true"></div>
-            <div class="dgn-fx-3d-row">
-                <label class="dgn-fx-3d-toggle">
-                    <input type="checkbox" id="dgn-fx-3d-enabled">
-                    <span class="dgn-fx-podium-label">3D Courtroom</span>
-                </label>
+            <div class="dgn-fx-3d-row" id="dgn-fx-3d-row">
+                <div class="dgn-fx-3d-head">
+                    <label class="dgn-fx-3d-toggle" title="Use the 3D courtroom">
+                        <input type="checkbox" id="dgn-fx-3d-enabled" class="dgn-fx-check">
+                        <span class="dgn-fx-podium-label">3D Courtroom</span>
+                    </label>
+                    <button type="button" id="dgn-fx-3d-collapse" class="dgn-fx-3d-collapse" aria-expanded="true" aria-controls="dgn-fx-3d-body" title="Show / hide the 3D settings">
+                        <span class="dgn-fx-3d-chev" aria-hidden="true">▾</span>
+                    </button>
+                </div>
                 <div class="dgn-fx-3d-body" id="dgn-fx-3d-body">
                     <div class="dgn-fx-3d-model">
                         <input type="text" id="dgn-fx-3d-url" class="dgn-fx-3d-url" spellcheck="false" placeholder="${COURTROOM_3D_DEFAULTS.modelUrl}" title="A .glb or .gltf file: a URL, or a path inside the extension folder">
@@ -1577,11 +1582,11 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                     </div>
                     <div class="dgn-fx-3d-sliders" id="dgn-fx-3d-sliders"></div>
                     <div class="dgn-fx-3d-actions">
-                        <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-3d-reverse"><span class="dgn-fx-podium-label">Reverse seat order</span></label>
+                        <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-3d-reverse" class="dgn-fx-check"><span class="dgn-fx-podium-label">Reverse seat order</span></label>
                         <button type="button" id="dgn-fx-3d-reset" class="dgn-fx-seating-btn dgn-fx-seating-btn-danger">Reset</button>
                     </div>
                     <div class="dgn-fx-3d-actions" title="Debug: play a Nonstop Debate intro camera move without starting a debate. The camera returns to the speaker afterwards.">
-                        <select id="dgn-fx-3d-intro" class="dgn-fx-3d-url">
+                        <select id="dgn-fx-3d-intro" class="dgn-fx-theme-select dgn-fx-3d-select">
                             <option value="">Random intro</option>
                             ${INTRO_NAMES.map(n => `<option value="${n}">${INTRO_LABELS[n] || n}</option>`).join('')}
                         </select>
@@ -1616,9 +1621,11 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             const initial = (typeof getTrialPodiumOffset === 'function') ? getTrialPodiumOffset() : 0;
             podiumSlider.value = String(initial);
             if (podiumValue) podiumValue.textContent = `${initial}px`;
+            paintRangeFill(podiumSlider);
             podiumSlider.addEventListener('input', (e) => {
                 const v = Number(e.target.value) || 0;
                 if (podiumValue) podiumValue.textContent = `${v}px`;
+                paintRangeFill(podiumSlider);
                 setTrialPodiumOffset?.(v);
             });
         }
@@ -8299,6 +8306,13 @@ JUDGMENT RULES:
             });
     }
 
+    // Custom range sliders draw the filled part of the track from --fill.
+    function paintRangeFill(input) {
+        const min = Number(input.min) || 0, max = Number(input.max) || 100;
+        const pct = max > min ? ((Number(input.value) - min) / (max - min)) * 100 : 0;
+        input.style.setProperty('--fill', `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`);
+    }
+
     const COURTROOM_3D_SLIDERS = [
         { key: 'rotationDeg',  label: 'Rotation',      min: -180, max: 180, step: 1,    unit: '°' },
         { key: 'charScale',    label: 'Character Size', min: 0.5, max: 1.6, step: 0.01, unit: '×' },
@@ -8320,6 +8334,21 @@ JUDGMENT RULES:
         const resetBtn  = root.querySelector('#dgn-fx-3d-reset');
         if (!enabledEl || !slidersEl) return;
 
+        // The settings list folds away inside the Controls Panel; the choice
+        // is remembered.
+        const rowEl = root.querySelector('#dgn-fx-3d-row');
+        const collapseBtn = root.querySelector('#dgn-fx-3d-collapse');
+        const COLLAPSE_KEY = 'dangan-controls-3d-collapsed';
+        const setCollapsed = (on) => {
+            rowEl?.classList.toggle('dgn-fx-3d-collapsed', on);
+            collapseBtn?.setAttribute('aria-expanded', on ? 'false' : 'true');
+            try { localStorage.setItem(COLLAPSE_KEY, on ? '1' : '0'); } catch { /* ignore */ }
+        };
+        let startCollapsed = false;
+        try { startCollapsed = localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { /* ignore */ }
+        setCollapsed(startCollapsed);
+        collapseBtn?.addEventListener('click', () => setCollapsed(!rowEl.classList.contains('dgn-fx-3d-collapsed')));
+
         const inputs = new Map();
         for (const def of COURTROOM_3D_SLIDERS) {
             const row = document.createElement('div');
@@ -8335,6 +8364,7 @@ JUDGMENT RULES:
             input.addEventListener('input', () => {
                 const v = Number(input.value);
                 value.textContent = `${v}${def.unit}`;
+                paintRangeFill(input);
                 commit({ [def.key]: v });
             });
             inputs.set(def.key, { input, value, def });
@@ -8350,7 +8380,9 @@ JUDGMENT RULES:
             for (const [key, { input, value, def }] of inputs) {
                 input.value = String(cfg[key]);
                 value.textContent = `${cfg[key]}${def.unit}`;
+                paintRangeFill(input);
             }
+            if (collapseBtn) collapseBtn.style.visibility = cfg.enabled ? '' : 'hidden';
         }
 
         function commit(patch) {
