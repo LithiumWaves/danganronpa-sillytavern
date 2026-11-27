@@ -400,7 +400,12 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         projectActors();
     }
 
+    // Extra per-frame work (e.g. the 3D debate text) and keep-alive holds.
+    const frameHooks = new Set();
+    const holds = new Set();
+
     function animating() {
+        if (holds.size) return true;
         return !!(shot && (shot.loop || shot.t < shot.duration)) || !!(drift && drift.t < drift.duration);
     }
 
@@ -413,6 +418,10 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         if (!Number.isFinite(dt) || dt < 0) dt = 0;
         if (shot) shot.t = shot.loop ? shot.t + dt : Math.min(shot.duration, shot.t + dt);
         if (drift) drift.t = Math.min(drift.duration, drift.t + dt);
+        applyRig();
+        for (const hook of frameHooks) {
+            try { hook(dt, raw, now); } catch (err) { console.warn('[Dangan][3D] frame hook failed', err); }
+        }
         render();
         if (animating()) rafId = requestAnimationFrame(tick);
     }
@@ -431,7 +440,9 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
 
     function startDrift(to, duration) {
         if (reducedMotion) { drift = null; return; }
-        drift = { from: { ...ZERO_DRIFT }, to: { ...ZERO_DRIFT, ...to }, t: 0, duration };
+        // Continue from wherever the current drift has got to, so chained
+        // drifts within one shot never snap back to the base framing.
+        drift = { from: { ...driftOffset() }, to: { ...ZERO_DRIFT, ...to }, t: 0, duration };
         wake();
     }
 
@@ -701,6 +712,31 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             render();
         },
         render,
+
+        // ── Extension points (used by trial/nsdText3d.js) ──
+        three: THREE,
+        camera,
+        scene,
+        canvas,
+        addFrameHook(fn) { frameHooks.add(fn); wake(); return () => frameHooks.delete(fn); },
+        hold(key, on) {
+            if (on) { holds.add(key); wake(); } else holds.delete(key);
+        },
+        // The settled dialogue framing for an actor, whatever the camera is
+        // doing right now (text is placed against the shot it will end in).
+        getActorShot(name) {
+            const a = actors.get(String(name || ''));
+            if (!a) return null;
+            const r = rigForActor(a);
+            return { pos: r.pos.clone(), look: r.look.clone(), fov: r.fov, aspect: camera.aspect };
+        },
+        // World-space head point and height of an actor.
+        getActorHead(name) {
+            const a = actors.get(String(name || ''));
+            if (!a) return null;
+            const ang = actorAngle(a), r = actorRadius(a), h = actorHeight(a);
+            return { pos: new THREE.Vector3(Math.sin(ang) * r, actorBase(a) + h * 0.85, Math.cos(ang) * r), height: h };
+        },
         dispose() {
             if (disposed) return;
             disposed = true;

@@ -1,5 +1,6 @@
 import {
     tokenizeStatement, assignTiers, breakLines, layoutStatement, renderStatementHtml, VERTICAL_MAX_TOKENS,
+    splitStatementIntoPhrases,
 } from "./nsdStatementLayout.js";
 
 function assert(cond, msg) {
@@ -14,6 +15,20 @@ function seq(...values) {
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function run() {
+    // Phrases: short lines stay whole; long ones split at clause punctuation,
+    // never inside markup, and nothing is lost.
+    assert(splitStatementIntoPhrases("He was killed.").length === 1, "short line is one phrase");
+    const phraseLine = "Rantaro's body was found... just before the time limit, right!?";
+    const ph = splitStatementIntoPhrases(phraseLine);
+    assert(ph.length >= 2 && ph.length <= 3, `long line splits into 2-3 phrases (${ph.length})`);
+    assert(ph.join(" ") === phraseLine, "phrases rejoin to the original");
+    assert(ph[0].endsWith("found..."), `splits after the ellipsis (${JSON.stringify(ph)})`);
+    const marked = "That means [[Rantaro was masterminding]] this whole thing, and he knew it all along!";
+    const mp = splitStatementIntoPhrases(marked);
+    assert(mp.join(" ") === marked, "markup line rejoins");
+    assert(mp.filter(p => p.includes("[[")).length === 1 && mp.some(p => /\[\[Rantaro was masterminding\]\]/.test(p)), "weak span kept whole in one phrase");
+    for (const p of mp) assert(!/\[\[[^\]]*$/.test(p), "no phrase ends inside markup");
+
     // A weak span stays one token, with its spaces, and punctuation after it hugs it.
     const t = tokenizeStatement("He was killed in [[the library]].");
     const weak = t.filter(x => x.kind === "weak");

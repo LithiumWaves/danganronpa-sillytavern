@@ -2517,3 +2517,28 @@ body.dangan-nsd-aside #dangan-trial-reticle {
 }
 @keyframes nsdAsideIn { from { opacity: 0; transform: translateX(-50%) translateY(12px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
 @keyframes nsdAsideOut { to { opacity: 0; transform: translateX(-50%) translateY(8px); } }
+
+/* 3D debate text: the statement lives in the courtroom canvas; this holder
+   only carries invisible stand-ins over each weak / agree span (moved every
+   frame by trial/nsdText3d.js) so hit-testing keeps working. */
+.dangan-floating-statement.nsd3d-holder {
+    position: fixed;
+    inset: 0;
+    width: auto !important;
+    transform: none !important;
+    pointer-events: none;
+    background: none;
+}
+.nsd3d-holder .nsd3d-proxy {
+    position: fixed;
+    display: block;
+    pointer-events: auto;
+    overflow: hidden;
+    font-size: 1px;
+    color: transparent !important;
+    -webkit-text-fill-color: transparent !important;
+    background: none !important;
+    text-shadow: none !important;
+    filter: none !important;
+    animation: none !important;
+}

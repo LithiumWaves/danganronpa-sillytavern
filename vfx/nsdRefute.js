@@ -420,6 +420,9 @@ export async function playRefuteSequence({
     isMpd = false,
     playSfx = null,
     playVoice = null,
+    // Optional replacement for the DOM glyph shatter (the 3D debate text
+    // shatters itself in the scene).
+    shatter = null,
 } = {}) {
     loadBrushFont();
     const token = createSkipToken();
@@ -461,7 +464,8 @@ export async function playRefuteSequence({
 
         // 2 + 3. Shatter + lightning
         if (!token.skipped) {
-            if (!reducedMotion()) shatterStatement(statementEl, x, y, layer);
+            if (typeof shatter === "function") shatter(x, y);
+            else if (!reducedMotion()) shatterStatement(statementEl, x, y, layer);
             else if (statementEl) statementEl.style.visibility = "hidden";
             lightning(layer, x, y, sceneEl, isMpd);
             await token.delay(620);

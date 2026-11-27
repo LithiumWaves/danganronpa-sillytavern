@@ -180,3 +180,76 @@ export function renderStatementHtml(layout, escapeHtml) {
     }).join("");
     return `<div class="nsd-stmt-inner nsd-layout-${layout.layout}" style="transform:rotate(${layout.tilt.toFixed(1)}deg)">${lines}</div>`;
 }
+
+// ── Phrases (3D debates) ────────────────────────────────────────────────────
+// V3 delivers a statement as 1–3 phrases that pile up on screen one after
+// another ("Rantaro's body" / "was found..." / "just before the time limit,
+// right!?"). Splits at clause punctuation first, then before conjunctions,
+// then at the word nearest a balanced length. A [[weak]] / ((agree)) span is
+// never split. Markup is kept in the returned strings.
+
+const PHRASE_CONJUNCTIONS = new Set([
+    "and", "but", "so", "because", "cuz", "'cause", "since", "which", "while", "when", "then", "or", "that", "if", "just",
+]);
+
+const PHRASE_DANGLERS = new Set([
+    "the", "a", "an", "of", "to", "in", "on", "at", "for", "with", "about", "from", "by", "into", "my", "his", "her", "their", "our", "your",
+]);
+
+function wordsWithMarkup(raw) {
+    const words = [];
+    const re = /\[\[[^\]]*\]\]\S*|\(\([^)]*\)\)\S*|\S+/g;
+    let m;
+    while ((m = re.exec(String(raw ?? ""))) !== null) words.push(m[0]);
+    return words;
+}
+
+const plainLen = (w) => w.replace(/\[\[|\]\]|\(\(|\)\)/g, "").length;
+
+export function splitStatementIntoPhrases(raw, { maxPhrases = 3 } = {}) {
+    const words = wordsWithMarkup(raw);
+    if (!words.length) return [];
+    const total = words.reduce((s, w) => s + plainLen(w) + 1, -1);
+    const count = Math.min(maxPhrases, total < 26 ? 1 : total < 72 ? 2 : 3, words.length);
+    if (count <= 1) return [words.join(" ")];
+
+    // Score every gap between words i-1 | i as a break point.
+    const prefix = [];
+    let acc = 0;
+    for (let i = 0; i < words.length; i++) { acc += plainLen(words[i]) + (i ? 1 : 0); prefix.push(acc); }
+    const gapScore = (i) => {
+        const prev = words[i - 1];
+        const next = words[i];
+        let s = 0;
+        if (/(\.\.\.|…|[,;:—–])$/.test(prev.replace(/\]\]|\)\)/g, ""))) s += 3;
+        if (/[.!?]$/.test(prev) && !/\.\.\.$/.test(prev)) s += 4;
+        if (PHRASE_CONJUNCTIONS.has(next.toLowerCase().replace(/[^a-z']/g, ""))) s += 2;
+        // Never strand an article or preposition at a phrase's end ("before the").
+        if (PHRASE_DANGLERS.has(prev.toLowerCase().replace(/[^a-z']/g, ""))) s -= 4;
+        return s;
+    };
+
+    const breaks = [];
+    let start = 0;
+    for (let k = 1; k < count; k++) {
+        const remaining = count - k + 1;
+        const doneChars = start ? prefix[start - 1] + 1 : 0;
+        const target = doneChars + (total - doneChars) / remaining;
+        let best = -1, bestCost = Infinity;
+        for (let i = start + 1; i < words.length - (count - k - 0); i++) {
+            const left = prefix[i - 1] - doneChars;
+            if (left < 8) continue;                       // phrases need some substance
+            if (total - prefix[i - 1] < 8) break;
+            const cost = Math.abs(prefix[i - 1] - target) - gapScore(i) * 6;
+            if (cost < bestCost) { bestCost = cost; best = i; }
+        }
+        if (best < 0) break;
+        breaks.push(best);
+        start = best;
+    }
+    const phrases = [];
+    let from = 0;
+    for (const b of breaks) { phrases.push(words.slice(from, b).join(" ")); from = b; }
+    phrases.push(words.slice(from).join(" "));
+    return phrases.filter(Boolean);
+}

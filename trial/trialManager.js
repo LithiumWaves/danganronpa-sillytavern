@@ -4,8 +4,9 @@ import { DEFAULT_TRIAL_PROMPT_TEMPLATES } from "../core/constants.js";
 import { attachCursorSway } from "../vfx/cursorSway.js";
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
-import { layoutStatement, renderStatementHtml } from "../vfx/nsdStatementLayout.js";
-import { playRefuteSequence, preloadRefuteAssets, playStartBanner } from "../vfx/nsdRefute.js";
+import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
+import { playRefuteSequence, preloadRefuteAssets, playStartBanner, playLightningBurst } from "../vfx/nsdRefute.js";
+import { createNsdText3d } from "./nsdText3d.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 
 export const TrialPhases = {
@@ -5193,7 +5194,8 @@ ${historyText}
 
         const section = debateSectionsActive[debateSectionIndex % debateSectionsActive.length];
         const speakerName = section?.speakerName || '???';
-        const parts = Array.isArray(section?.parts) ? section.parts : [];
+        // 3D courtroom: a statement arrives as 1–3 phrases that pile up (V3).
+        const parts = gcp3d ? getSectionPhrases3d(section) : (Array.isArray(section?.parts) ? section.parts : []);
         if (!parts.length) return;
 
         const part = parts[debatePartIndex % parts.length];
@@ -5224,6 +5226,7 @@ ${historyText}
         showStatementChunk({
             text: part.text,
             isWeakPoint: Boolean(part.isWeakPoint),
+            phraseIndex: debatePartIndex,
             laneY: getLaneY(debatePartIndex),
             weakMarkup: part.weakMarkup,
             whiteNoise: part.isWeakPoint ? (section.whiteNoise || null) : null,
@@ -5247,7 +5250,10 @@ ${historyText}
                     });
                 return;
             }
-            playbackTimerId = window.setTimeout(playNextChunk, 1200);
+            // Phrases of one 3D statement follow each other directly; the
+            // pause is between statements.
+            const gap = (gcp3d && debatePartIndex !== 0) ? 0 : 1200;
+            playbackTimerId = window.setTimeout(playNextChunk, gap);
         });
     }
 
@@ -5373,8 +5379,135 @@ ${historyText}
         await Promise.all(updates);
     }
 
-    function showStatementChunk({ text, isWeakPoint, laneY, weakMarkup, whiteNoise, speakerName, emotion }) {
+    // ── 3D debate text (trial/nsdText3d.js) ──────────────────────────────
+    let nsdText3d = null;
+    function getNsdText3d() {
+        if (!gcp3d) return null;
+        if (!nsdText3d || nsdText3d.court !== gcp3d) {
+            nsdText3d?.dispose();
+            nsdText3d = createNsdText3d(gcp3d);
+        }
+        return nsdText3d;
+    }
+    function clearNsdText3d(animate = false) {
+        nsdText3d?.clearAll({ animate });
+    }
+
+    // A section's statement as phrases (cached on the section). The weak or
+    // agree span lands in exactly one phrase; a weak part with no markup
+    // (the whole line is the target) stays one bracketed phrase.
+    function getSectionPhrases3d(section) {
+        if (section._phrases3d) return section._phrases3d;
+        const out = [];
+        for (const part of (Array.isArray(section?.parts) ? section.parts : [])) {
+            const raw = stripSurroundingQuotes(String(part.text || ''));
+            const hasWeakMarkup = /\[\[[^\]]+\]\]/.test(raw);
+            if (part.isWeakPoint && !hasWeakMarkup) {
+                out.push({ ...part, text: `[[${raw.replace(/\[\[|\]\]/g, '')}]]`, isWeakPoint: true });
+                continue;
+            }
+            for (const phrase of splitStatementIntoPhrases(raw)) {
+                out.push({ ...part, text: phrase, isWeakPoint: Boolean(part.isWeakPoint) && /\[\[[^\]]+\]\]/.test(phrase) });
+            }
+        }
+        section._phrases3d = out;
+        return out;
+    }
+
+    function spawnWhiteNoiseAround(whiteNoise, x, y) {
+        if (!Array.isArray(whiteNoise) || !whiteNoise.length) return;
+        const roll = Math.random();
+        if (roll < 0.34) {
+            for (let i = 0; i < 3; i++) {
+                const a = (i * 120 - 90) * Math.PI / 180;
+                spawnWhiteNoise(whiteNoise[i % whiteNoise.length], x, y, { x: Math.round(Math.cos(a) * 110), y: Math.round(Math.sin(a) * 110) });
+            }
+        } else if (roll < 0.67) {
+            for (let i = 0; i < 4; i++) {
+                spawnWhiteNoise(whiteNoise[i % whiteNoise.length], x, y, { x: (i % 2 === 0 ? -1 : 1) * 130, y: (i < 2 ? -1 : 1) * 55 });
+            }
+        } else {
+            const n = Math.floor(Math.random() * 9) + 1;
+            for (let i = 0; i < n; i++) spawnWhiteNoise(whiteNoise[i % whiteNoise.length], x, y, null);
+        }
+    }
+
+    function showStatementPhrase3d({ text, isWeakPoint, phraseIndex, whiteNoise, speakerName, emotion }) {
+        const t3 = getNsdText3d();
+        if (!t3) return Promise.resolve();
+        if (playbackTimerId) window.clearTimeout(playbackTimerId);
+        playbackTimerId = null;
+        if (statementAnimation) {
+            try { statementAnimation.cancel(); } catch {}
+            statementAnimation = null;
+        }
+
+        // A new statement (first phrase) clears the previous speaker's text.
+        if (phraseIndex === 0 || !statementEl) {
+            t3.clearAll({ animate: true });
+            statementEl?.remove();
+            const holder = document.createElement('div');
+            holder.className = 'dangan-floating-statement nsd3d-holder';
+            if (speakerName) holder.dataset.speakerName = String(speakerName);
+            debateOverlay.appendChild(holder);
+            statementEl = holder;
+            currentWeakPointInfo = null;
+            clearAllWhiteNoise();
+        }
+        const holder = statementEl;
+        const raw = String(text || '');
+        const plainLen = raw.replace(/\[\[|\]\]|\(\(|\)\)/g, '').length;
+
+        return new Promise((resolve) => {
+            let cancelled = false;
+            let rafId = 0;
+            const finish = () => { if (rafId) cancelAnimationFrame(rafId); rafId = 0; resolve(); };
+            statementAnimation = { cancel: () => { cancelled = true; finish(); } };
+
+            t3.showPhrase({
+                raw,
+                isWeakPoint,
+                font: getEmotionFont?.(emotion, speakerName),
+                speaker: gcp3dActorName(speakerName),
+                first: phraseIndex === 0,
+                proxyContainer: holder,
+                scream: isAllCapsLine(raw.replace(/\[\[|\]\]/g, '')),
+            }).then((handle) => {
+                if (cancelled || !handle) { finish(); return; }
+                if (isWeakPoint) {
+                    const wp = handle.markup.find(m => m.kind === 'weak');
+                    if (wp) currentWeakPointInfo = { text: wp.text, element: wp.el };
+                }
+                handle.landed.then(() => {
+                    if (cancelled || !isDebateActive()) return;
+                    const c = handle.screenCenter();
+                    if (!c) return;
+                    // The weak-point line lands with a lightning burst (V3).
+                    if (isWeakPoint) playLightningBurst(c.x, c.y);
+                    if (isWeakPoint && whiteNoise) spawnWhiteNoiseAround(whiteNoise, c.x, c.y);
+                });
+                // Reading time on the debate clock (slow-mo / hit-stop aware).
+                const hold = (handle.entrance === 'flip' ? 1200 : 950) + (isWeakPoint ? 2700 : 1500) + plainLen * 38;
+                let elapsed = 0;
+                let last = performance.now();
+                const tick = (now) => {
+                    if (cancelled || !isDebateActive() || statementEl !== holder) { finish(); return; }
+                    elapsed += debateDelta(Math.min(now - last, 100));
+                    last = now;
+                    if (elapsed >= hold) { finish(); return; }
+                    rafId = requestAnimationFrame(tick);
+                };
+                rafId = requestAnimationFrame(tick);
+            }).catch((err) => {
+                console.warn('[Dangan][Trial] 3D statement failed:', err);
+                finish();
+            });
+        });
+    }
+
+    function showStatementChunk({ text, isWeakPoint, phraseIndex = 0, laneY, weakMarkup, whiteNoise, speakerName, emotion }) {
         if (!debateOverlay) return Promise.resolve();
+        if (gcp3d) return showStatementPhrase3d({ text, isWeakPoint, phraseIndex, whiteNoise, speakerName, emotion });
 
         if (playbackTimerId) window.clearTimeout(playbackTimerId);
         playbackTimerId = null;
@@ -5611,7 +5744,13 @@ ${historyText}
         do { idx = Math.floor(Math.random() * CHUNK_CAM_PRESETS.length); } while (idx === chunkCam.lastPreset);
         chunkCam.lastPreset = idx;
         const target = CHUNK_CAM_PRESETS[idx];
-        if (gcp3d) { gcp3d.drift(target, 6500); return; }
+        if (gcp3d) {
+            // Later phrases of a statement pull back to take in the neighbours,
+            // as the camera does in V3 when a statement grows.
+            if (debatePartIndex > 0) gcp3d.drift({ s: 0.86, x: (Math.random() < 0.5 ? -1 : 1) * 30, y: -6, r: 0 }, 2600);
+            else gcp3d.drift(target, 6500);
+            return;
+        }
         const from = { s: chunkCam.s, x: chunkCam.x, y: chunkCam.y, r: chunkCam.r };
         const DURATION = 6500;
         let elapsed = 0;
@@ -6013,6 +6152,7 @@ ${historyText}
     // Returns true only when (cx, cy) overlaps actual rendered text in an
     // active statement or white-noise element — not the empty parts of their divs.
     function isPointOnDebateText(cx, cy) {
+        if (gcp3d && nsdText3d?.pick(cx, cy)) return true;
         const checkEl = (el) => {
             if (!el || !document.body.contains(el)) return false;
             const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -6113,10 +6253,12 @@ ${historyText}
         playSfx?.(getSfx?.().hit || 'hit');
 
         const parentStatement = wp.closest('.dangan-floating-statement');
+        const text3d = gcp3d ? nsdText3d : null;
         const bannerType = (isPerjury || currentBullet?.isLie) ? 'perjury' : 'counter';
 
         // 2. Counter hits get the V3 refute sequence (it shatters the statement
         //    itself); perjury/lie hits keep the old burst + banner.
+        if (bannerType !== 'counter' && text3d) text3d.shatter(targetX, targetY);
         if (bannerType !== 'counter' && parentStatement) {
             createBurstEffect(targetX, targetY);
             parentStatement.style.transition = 'all 0.2s ease-out';
@@ -6160,6 +6302,8 @@ ${historyText}
                 isMpd: currentState === TrialPhases.MASS_PANIC_DEBATE,
                 playSfx: (key) => playSfx?.(key),
                 playVoice: () => playSfx?.(getSfx?.().vic_Monok_01_022 || 'vic_Monok_01_022'),
+                // 3D courtroom: the statement's glyphs shatter in the scene.
+                shatter: (gcp3d && nsdText3d) ? (ix, iy) => nsdText3d.shatter(ix, iy) : null,
             });
         } catch (err) {
             console.warn('[Dangan][Trial] refute sequence failed, falling back to banner:', err);
@@ -6200,6 +6344,7 @@ ${historyText}
         playSfx?.(getSfx?.().hit || 'hit');
 
         const parentStatement = agreeEl.closest('.dangan-floating-statement');
+        if (gcp3d && nsdText3d) nsdText3d.shatter(targetX, targetY);
         if (parentStatement) {
             createBurstEffect(targetX, targetY);
             parentStatement.style.transition = 'all 0.2s ease-out';
@@ -6585,6 +6730,7 @@ JUDGMENT RULES:
             statementEl.remove();
             statementEl = null;
         }
+        clearNsdText3d(false);
         if (detachReticleSway) {
             try { detachReticleSway(); } catch {}
             detachReticleSway = null;
@@ -8078,6 +8224,8 @@ JUDGMENT RULES:
         for (const o of gcp3dObservers) o.disconnect();
         gcp3dObservers = [];
         gcp3dUnwatchDebatePortrait();
+        nsdText3d?.dispose();
+        nsdText3d = null;
         gcp3d?.dispose();
         gcp3d = null;
         gcpBgLoopEl?.classList.remove('dangan-courtroom3d-on');
