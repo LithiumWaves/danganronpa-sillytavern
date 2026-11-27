@@ -5,6 +5,9 @@ The user approved a roadmap (A–L) to close the gap with DR1, DR2 and V3. The p
 done below are built and pushed to `title-screen`, one commit per phase. This file keeps the full detail of each phase, so it
 survives a `/clear`.
 
+Phases M–U were added later from a gap analysis against the games' wiki pages (see below).
+They are **proposed**: confirm a phase with the user before building it.
+
 ## Status
 | Phase | What | Status |
 |---|---|---|
@@ -20,6 +23,17 @@ survives a `/clear`.
 | J | Rules with real punishment | ✅ Done |
 | K | A scripted prologue | ⬜ To do |
 | L | Evidence readout | ✅ Done |
+| M | Closing Argument (all three games) | ⬜ To do |
+| N | Trial results: score, rank, Monocoins | ⬜ To do |
+| O | Nonstop Debate rule gaps (silencer time, V-Points everywhere, Back Routes) | ⬜ To do |
+| P | Logic Dive (DR2) | ⬜ To do |
+| Q | Psyche Taxi (V3) | ⬜ To do |
+| R | Rhythm duels: Bullet Time Battle (DR1) and Panic Talk Action (DR2) | ⬜ To do |
+| S | Hangman's Gambit, DR1 and DR2 versions; DR2 Rebuttal Showdown | ⬜ To do |
+| T | Report Card and Hope Fragments (Free Time → skills) | ⬜ To do |
+| U | Optional: Pets (DR2), Monopad themes (V3) | ⬜ To do |
+
+Suggested order: M, N, I, O, T, P, R, S, Q, K, U. Each phase is independent.
 
 ### Decisions from the user
 - Planned murders can be foiled. If the deadline passes, the motive's penalty happens.
@@ -33,6 +47,37 @@ survives a `/clear`.
   persona or a classmate. (This replaces Phase J's "the game never kills the player".)
 - Flashback Lights (Phase G) are optional: a setting, so the world's secrets can come only
   from exploration and Monokuma.
+
+### Gap analysis (M–U)
+Phases M–U come from comparing the extension with the three games' Danganronpa Wiki pages
+(the Class Trial pages for DR1, DR2 and V3, plus Daily Life, Free Time Events, Monocoins,
+MonoMono Machine, Pets, Hidden Monokumas, Monokuma Theater, Executions, Truth Bullets and
+Monopad Themes).
+- **Already covered:**
+  - **Trial structure:** investigation, body discovery, the Monokuma File, Truth Bullets,
+    voting, executions, the final HOPE/DESPAIR choice.
+  - **Nonstop Debate:** weak points, Agree, absorbed bullets, White Noise plus silencer,
+    Concentration, Lie Bullets and Perjury, V-Points, Mass Panic Debate.
+  - **V3 minigames:** Rebuttal Showdown (V3's aimed blade), Hangman's Gambit 3.0 (orbs and
+    spotlight), Argument Armament, Debate Scrum, Mind Mine.
+  - **Daily life:** Free Time banners, social links, presents, the MonoMono Machine,
+    Monocoins, skills, Hidden Monokumas, motives, school rules, day/night announcements.
+- **Left out on purpose:** the Casino, the bonus modes (School Mode, Island Mode, Love Across
+  the Universe), Death Road of Despair, the Ultimate Talent Development Plan and Hotel
+  Kumasutra. Side modes are out of scope (see the decisions above).
+
+### Minigame "game" picker (used by M, P, Q, R, S)
+- Where a minigame exists in several games' versions, a Gameplay setting **Trial minigame
+  style**: *Follow text box style* (the default; `vnSkin` `thh` → DR1, `sdr2` → DR2,
+  `v3`/`current` → V3), or a fixed DR1 / DR2 / V3.
+- The slash command for each minigame also takes `style=dr1|dr2|v3`.
+
+### Reading the Danganronpa Wiki from a cloud session
+- `danganronpa.fandom.com` is on the environment's allowed hosts.
+- Normal page fetches are refused (the web-fetch tool can't resolve the host, and Fandom
+  sends a 403 to plain scripted page requests). The MediaWiki API works with `curl`:
+  `curl "https://danganronpa.fandom.com/api.php?action=parse&page=Class_Trials/Danganronpa_V3&prop=wikitext&format=json&formatversion=2"`.
+  Python's `urllib` gets a 403, so fetch with `curl` and parse the saved JSON.
 
 ### Standing rules
 - Nothing immersion-breaking goes into the chat.
@@ -261,6 +306,161 @@ the phase readout.
 
 ---
 
+## Phase M: Closing Argument (all three games)
+- **What the games do:** every trial ends with the crime rebuilt as a manga. Each panel has
+  a blank; you pick the right picture from a pool that includes wrong ones. Wrong picks cost
+  Influence. When the comic is done it plays back, narrated, ending on the culprit.
+- **Build:**
+  - `vfx/closingArgument.js`: a comic grid of 6–9 panels (pages of 3), a pool of panel
+    cards under it, drag or click to place, Influence hearts, a timer.
+  - **Panels from the case:** a hidden call turns the case file (`core/case/caseFile.js`:
+    victim, culprit, method, timeline, key clues) into an ordered list of beats. Each beat
+    is `{ caption, art: { kind: 'sprite'|'location'|'item'|'silhouette', ref } }`, plus 4–6
+    decoys. The prompt is editable in EDIT AI INSTRUCTIONS.
+  - **Panel art without image generation:** compose each panel from what exists: a
+    location background, character sprites (a silhouette for the culprit until the
+    reveal), and item sprites (`items/bundledItemSprites.js`). Caption boxes in manga style.
+  - **Playback:** each panel zooms in turn with its caption typed out. The last panel
+    unmasks the culprit, then the protagonist's "This is the truth!" line goes to the chat
+    as narration.
+- **Style:** DR1 / DR2 / V3 frames and colours follow the minigame picker.
+- **When:** after the final debate, before voting (`/votingtime` stays separate).
+- **Debug:** `/closingargument [style=…]`, `/closingargument test`, which uses a fixed sample case.
+- **Tests:** beat ordering and decoy validation as pure helpers.
+
+## Phase N: Trial results — score, rank and Monocoins
+- **What the games do:** after the trial, a results screen totals the performance: a
+  rank, and Monocoins scaled by difficulty.
+- **Build:**
+  - A per-trial tally in the trial state:
+    - minigames cleared and Influence lost;
+    - wrong bullets and timeouts;
+    - V-Points struck (`vPointHits`, already counted);
+    - lies landed;
+    - time.
+  - `vfx/trialResults.js`: a results card in the active trial UI's style (THH / SDR2 / V3,
+    `trial/trialSkin.js`), with each line counting up, then a rank letter (S–D), then the
+    Monocoin payout.
+  - **Payout:** moves V-Point Monocoins from the instant award (`awardVPoint` in
+    `trial/trialManager.js`) into this total. Keep the XP awarded instantly.
+  - **Reward profiles:** a `trialResult` block in `REWARD_PROFILES`
+    (`core/constants.js`), per difficulty.
+- **When:** after the execution, or after `/endtrial`.
+- **Debug:** `/trialresults [rank]`.
+
+## Phase O: Nonstop Debate rule gaps
+- **Silencer time (DR1):** a White Noise piece broken with the silencer adds ~1.5 s to the
+  debate timer, and a Truth Bullet fired into White Noise takes ~1.5 s off (on top of the
+  heart). `hitWhiteNoise` / `handleShoot` in `trial/trialManager.js`.
+- **V-Points in Rebuttal Showdown and Mass Panic Debate (V3):** reuse the reveal and strike
+  helpers (`vPointTarget`, `showVPoint`, `isVPointStrike`) against the Truth Blade target
+  in `vfx/rebuttalShowdown.js` and the weak point in the MPD columns.
+- **Back Routes (V3):** when a debate allows an optional lie, a Perjury on a weak point
+  that isn't the intended one starts a "Back Route". The next debate is generated from the
+  lie's logic (a hidden note), and the BGM switches to the Perjury track. A setting, off
+  by default.
+- **Stale comment:** the header comment in `vfx/nsdRefute.js` still lists the green grade
+  and red tracers that were removed.
+- **Debug:** `/nonstopdebatetest whitenoise=1`, `/rebuttalshowdown vpoint=1`.
+
+## Phase P: Logic Dive (DR2)
+- **What the game does:** Hajime snowboards down a course in his mind. Each fork is a
+  multiple-choice question; the wrong lane throws him off and costs time. There are jumps
+  and gaps along the way.
+- **Build:** `vfx/logicDive.js` on the vendored Three.js (as `trial/courtroom3d.js` does).
+  - A procedural ribbon track with lanes, neon edges and a starfield.
+  - The player's sprite as a billboard on a board.
+  - Left/right to change lane, Space to jump.
+  - 3–5 forks, each with question text floating ahead and answers on the lanes.
+- **Questions:** a hidden call from the current debate's context (or `/logicdive
+  q1=… a1=…|…|…` by hand), like Mind Mine's input.
+- **Debug:** `/logicdive`, `/logicdive test`.
+
+## Phase Q: Psyche Taxi (V3)
+- **What the game does:** Shuichi drives a taxi down a neon road collecting letters that
+  spell a question. Then he picks up the passenger (a girl, in the game) who answers it,
+  choosing from options. Crashes cost time.
+- **Build:** `vfx/psycheTaxi.js` on Three.js. A looping road, the car steered left/right,
+  letters on the road filling in the question.
+  - **Passenger stops:** the answer options stand at the roadside, and you drive into the
+    right one.
+  - 2–4 questions per run.
+- **Questions:** the same input as Logic Dive (a shared question-set helper).
+- **Debug:** `/psychetaxi`, `/psychetaxi test`.
+
+## Phase R: Rhythm duels — Bullet Time Battle (DR1) and Panic Talk Action (DR2)
+- **What the games do:** a one-on-one argument to a beat.
+  - **DR1:** the opponent's statements float up in bubbles; lock on and fire in time to
+    break them. At the end, pick the right Truth Bullet for the final weak point.
+  - **DR2:** hold to lock on, release on the beat. Shields orbit the opponent, and the
+    finisher is a button sequence that spells the evidence.
+- **Build:** variants of `vfx/argumentArmament.js`. It already has the beat clock,
+  phases, HP and the final strike, so add a `style` option:
+  - **dr1:** bubble targets plus a lock-on reticle; the final weak point takes a
+    Truth Bullet pick from the cylinder;
+  - **dr2:** a hold-and-release volley, orbiting shields and a sequence finisher;
+  - **v3:** today's Argument Armament.
+- **Debug:** `/argumentarmament style=dr1|dr2|v3`.
+
+## Phase S: Hangman's Gambit (DR1, DR2) and DR2's Rebuttal Showdown
+- **Hangman's Gambit:** `vfx/hangmansGambit.js` today is V3's (hidden orbs, a spotlight).
+  - **DR1:** letters fall or drift across the screen; shoot the right letters in order.
+    A wrong letter costs Influence.
+  - **DR2:** letters drift and collide. Different letters explode and hurt; matching
+    letters merge into a big one that can be placed. Unwanted big letters can be
+    destroyed.
+- **Rebuttal Showdown:** `vfx/rebuttalShowdown.js` is V3's (an aimed blade with
+  "advantage" range).
+  - **DR2:** directional slashes with a limited number of cuts, a Blade Lock button-mash
+    on a near-perfect phase, and a Retreat that costs Influence.
+- Both follow the minigame picker and take `style=`.
+
+## Phase T: Report Card and Hope Fragments (Free Time → skills)
+- **What the games do:** the Report Card lists each classmate with their Free Time Event
+  progress. Each Free Time Event earns Hope Fragments (DR2) or skill points, spent on
+  skills.
+- **Build:**
+  - A REPORT CARD view in the Monopad's social panel (`social/socialPanel.js`): portrait,
+    talent, the social link rank (`trust/`), a few profile lines unlocked rank by rank, and
+    the skill earned at max rank.
+  - **Hope Fragments:** +1 per social rank-up (`items/rewardSystem.js`, where rank-up
+    rewards are already paid), and a bonus at max rank.
+  - **Skills:** the skills list (`items/itemsPanel.js`, `SKILL_PARAM_MAP`) gets a cost in
+    fragments. Buy to unlock, then equip as now.
+  - Old saves get fragments for ranks they already have.
+- **Debug:** `/fragments add N`, `/reportcard`.
+
+## Phase U (optional): Pets (DR2) and Monopad themes (V3)
+- **Pets:** a small Tamagotchi-style pet in the Monopad.
+  - It hatches, grows on the player's actions (steps walked, presents given, rules kept or
+    broken), and leans Hope or Despair.
+  - Each fully raised pet unlocks a skill.
+  - It lives in the save.
+- **Monopad themes:** collectable Monopad skins (colour plus wallpaper).
+  - Unlocked by Monocoins, trial ranks (Phase N) or Hidden Monokuma milestones.
+  - A THEMES picker in the Monopad settings.
+- **Debug:** `/pet feed|age`, `/monopadtheme unlock all`.
+
+---
+
+## Already built in the 3D courtroom and trial UI work (for context)
+- **3D courtroom** (`trial/courtroom3d.js`, a 3D Courtroom toggle in the Controls Panel):
+  - a user-supplied GLB, characters as sprites on the podium ring, Monokuma on the
+    throne;
+  - camera cuts, swoops and orbits; Camera Focus (Controls Panel, Shift+←/→,
+    `/trialfocus`).
+- **Nonstop Debate in 3D:**
+  - statements as 3D text that arrives in phrases (`trial/nsdText3d.js`);
+  - the loop-end aside (a Controls Panel toggle);
+  - V-Points, and a green tint during Concentration.
+- **Trial UI per text box style** (`trial/trialSkin.js`,
+  `styles/systems/trial/trial-skins.css`):
+  - THH: arcs, a cut-in panel, a grey name bar;
+  - SDR2: a case tab, a scrolling banner, a red name bar;
+  - V3: the default trial chrome with its own text box.
+  - The trial uses the daily-life typing bar. The SillyTavern top bar peeks from the top
+    edge.
+
 ## Files (main ones)
 - **New:**
   - `core/world/worldTruth.js` (+ test), `truth/worldTruthEditor.js`,
@@ -284,4 +484,11 @@ the phase readout.
   - `/world draft`, then a Flashback Light reveals a secret;
   - `/theater`;
   - `/rules break X 5` → a confirm, then the blood splash and X marked dead;
-  - `/prologue`.
+  - `/prologue`;
+  - `/closingargument test` (M);
+  - `/trialresults` (N);
+  - `/logicdive test` (P);
+  - `/psychetaxi test` (Q);
+  - `/argumentarmament style=dr1` (R);
+  - `/hangmansgambit style=dr2` (S);
+  - `/reportcard` (T).
