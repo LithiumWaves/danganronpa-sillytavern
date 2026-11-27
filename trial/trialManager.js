@@ -5,7 +5,7 @@ import { attachCursorSway } from "../vfx/cursorSway.js";
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
-import { playRefuteSequence, preloadRefuteAssets, playStartBanner, playLightningBurst } from "../vfx/nsdRefute.js";
+import { playRefuteSequence, preloadRefuteAssets, playStartBanner, playLightningBurst, playVStamp } from "../vfx/nsdRefute.js";
 import { createNsdText3d } from "./nsdText3d.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 
@@ -65,6 +65,8 @@ export function createTrialManager(deps) {
         applyCustomUiPosition,
         awardXp,
         xpRewards,
+        awardMonocoins,
+        monocoinRewards,
         getLecternUrl,
         getCustomGameMasterName,
         getCharacterDisplayName,
@@ -266,6 +268,13 @@ export function createTrialManager(deps) {
     let nsdLieLoading = false;       // true while awaiting the generated lie
     let nsdIntroPlaying = false;     // true during pre-intro + bullet intro — blocks fires
     let nsdAsidePlaying = false;     // loop-end protagonist aside: debate clock stopped
+    let nsdText3d = null;            // 3D debate text layer (trial/nsdText3d.js)
+    let gcp3dPortraitObserver = null; // mirrors the debate portrait onto the 3D speaker
+    let vPointRaf = 0;               // V-Points: reveal loop, dot, lines, last shown spot, hits
+    let vPointDot = null;
+    let vPointLines = null;
+    let vPointShown = null;          // { el, x, y } while visible
+    let vPointHits = 0;
 
     function showLieLoadingState() {
         const activeCartridge = document.querySelector('.dangan-bullet-cartridge--active');
@@ -575,6 +584,7 @@ export function createTrialManager(deps) {
         const isNsd     = newState === TrialPhases.NON_STOP_DEBATE;
         document.body.classList.toggle('dangan-nsd-running', isNsd);
         gcp3d?.setTimeScale(isNsd ? debateDelta : null);
+        if (isNsd) startVPointLoop(); else stopVPointLoop();
         if (wasDebate && !isDebate) {
             document.body.classList.remove('dangan-nsd-concentrating');
             cleanupNSDListeners();
@@ -5380,7 +5390,6 @@ ${historyText}
     }
 
     // ── 3D debate text (trial/nsdText3d.js) ──────────────────────────────
-    let nsdText3d = null;
     function getNsdText3d() {
         if (!gcp3d) return null;
         if (!nsdText3d || nsdText3d.court !== gcp3d) {
@@ -6050,6 +6059,94 @@ ${historyText}
         return null;
     }
 
+    // ── V-Points (V3) ─────────────────────────────────────────────────────
+    // While Concentrating with a weak point or agreement point on screen, a
+    // red dot is revealed on it, with red lines converging on it. A shot that
+    // lands on the dot is a V-Refute / V-Agree / V-Lie: bonus XP and
+    // Monocoins on top of the normal reward.
+    const VPOINT_HIT_RADIUS = 22;
+    const vPointFracs = new WeakMap();   // target element -> where on it the dot sits
+
+    function vPointTarget() {
+        const wp = currentWeakPointInfo?.element;
+        if (wp?.isConnected && wp.classList.contains('dangan-weak-point')) return wp;
+        const agree = debateOverlay?.querySelector('.dangan-agree-text');
+        return agree?.isConnected ? agree : null;
+    }
+
+    function vPointPosition(target) {
+        const r = target.getBoundingClientRect();
+        if (!r.width || !r.height) return null;
+        let f = vPointFracs.get(target);
+        if (!f) { f = { fx: 0.18 + Math.random() * 0.64, fy: 0.5 }; vPointFracs.set(target, f); }
+        return { x: r.left + f.fx * r.width, y: r.top + f.fy * r.height };
+    }
+
+    function showVPoint(target, pos) {
+        if (!vPointDot) {
+            vPointDot = document.createElement('div');
+            vPointDot.id = 'dangan-vpoint-dot';
+            document.body.appendChild(vPointDot);
+        }
+        if (!vPointLines) {
+            const ns = 'http://www.w3.org/2000/svg';
+            vPointLines = document.createElementNS(ns, 'svg');
+            vPointLines.id = 'dangan-vpoint-lines';
+            for (let i = 0; i < 3; i++) vPointLines.appendChild(document.createElementNS(ns, 'line'));
+            document.body.appendChild(vPointLines);
+        }
+        if (vPointShown?.el !== target) {
+            // New target: lines come in from three fresh edge points.
+            const W = window.innerWidth, H = window.innerHeight;
+            const starts = [[0, H * (0.1 + Math.random() * 0.3)], [W, H * (0.6 + Math.random() * 0.35)], [W * (0.55 + Math.random() * 0.35), 0]];
+            [...vPointLines.children].forEach((ln, i) => { ln.setAttribute('x1', starts[i][0]); ln.setAttribute('y1', starts[i][1]); });
+            vPointLines.classList.remove('vp-in'); void vPointLines.getBoundingClientRect(); vPointLines.classList.add('vp-in');
+        }
+        vPointDot.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px)`;
+        for (const ln of vPointLines.children) { ln.setAttribute('x2', pos.x.toFixed(1)); ln.setAttribute('y2', pos.y.toFixed(1)); }
+        vPointDot.classList.add('vp-on');
+        vPointLines.classList.add('vp-on');
+        vPointShown = { el: target, x: pos.x, y: pos.y };
+    }
+
+    function hideVPoint() {
+        vPointDot?.classList.remove('vp-on');
+        vPointLines?.classList.remove('vp-on', 'vp-in');
+        vPointShown = null;
+    }
+
+    function vPointTick() {
+        vPointRaf = 0;
+        if (currentState !== TrialPhases.NON_STOP_DEBATE) { hideVPoint(); return; }
+        const concentrating = document.body.classList.contains('dangan-nsd-concentrating') && !refuteFreeze;
+        const target = concentrating ? vPointTarget() : null;
+        const pos = target ? vPointPosition(target) : null;
+        if (pos) showVPoint(target, pos); else hideVPoint();
+        vPointRaf = requestAnimationFrame(vPointTick);
+    }
+
+    function startVPointLoop() {
+        if (!vPointRaf) vPointRaf = requestAnimationFrame(vPointTick);
+    }
+
+    function stopVPointLoop() {
+        if (vPointRaf) cancelAnimationFrame(vPointRaf);
+        vPointRaf = 0;
+        hideVPoint();
+    }
+
+    // Was the shot at (x, y) on the revealed V-Point of `hitEl`?
+    function isVPointStrike(snapshot, hitEl, x, y) {
+        return !!(snapshot && hitEl && snapshot.el === hitEl
+            && Math.hypot(x - snapshot.x, y - snapshot.y) <= VPOINT_HIT_RADIUS);
+    }
+
+    function awardVPoint(label) {
+        vPointHits++;
+        awardXp?.(xpRewards?.vPoint ?? 10, label);
+        awardMonocoins?.(monocoinRewards?.vPoint ?? 20, label);
+    }
+
     function showShotEffect(x, y) {
         const burst = document.createElement('div');
         burst.className = 'dangan-nsd-shot-burst';
@@ -6069,6 +6166,8 @@ ${historyText}
     }
 
     function fireProjectile(bulletTitle, targetX, targetY, isPerjury, firedBullet) {
+        // Where the V-Point was when the trigger was pulled (it moves with the text).
+        const vSnapshot = vPointShown ? { ...vPointShown } : null;
         const el = document.createElement('div');
         el.className = 'dangan-nsd-projectile';
         el.textContent = bulletTitle;
@@ -6096,13 +6195,13 @@ ${historyText}
             const currentBullet = firedBullet || getDebateBullets()[selectedTruthBulletIndex] || { title: 'TRUTH BULLET' };
             if (hitWp) {
                 playSfx?.('weak_spot_hit');
-                hitWeakPoint(hitWp, currentBullet, isPerjury);
+                hitWeakPoint(hitWp, currentBullet, isPerjury, isVPointStrike(vSnapshot, hitWp, targetX, targetY));
                 // Successful hit — leave shotCooldown locked so spam-clicks
                 // can't fire further bullets until the next debate setup.
                 return;
             } else if (hitAgree) {
                 playSfx?.('weak_spot_hit');
-                hitAgreeText(hitAgree, currentBullet);
+                hitAgreeText(hitAgree, currentBullet, isVPointStrike(vSnapshot, hitAgree, targetX, targetY));
                 return;
             } else {
                 playSfx?.('tbmiss');
@@ -6242,7 +6341,7 @@ ${historyText}
         // shotCooldown is reset inside finish() when the projectile resolves
     }
 
-    function hitWeakPoint(wp, currentBullet, isPerjury = false) {
+    function hitWeakPoint(wp, currentBullet, isPerjury = false, isVPoint = false) {
         console.log(`[Dangan][Trial] CRITICAL HIT! (Perjury: ${isPerjury})`);
         lastHitWasPerjury = isPerjury;
         
@@ -6276,17 +6375,20 @@ ${historyText}
 
         // 4. Show the refute sequence, or the PERJURY / LIE banner
         const refutedText = wp.textContent;
+        const vLabel = currentBullet?.isLie ? 'V-Lie' : 'V-Refute';
+        if (isVPoint && bannerType !== 'counter') playVStamp(vLabel.toUpperCase());
         const played = bannerType === 'counter'
-            ? playCounterRefute(wp, parentStatement, targetX, targetY)
+            ? playCounterRefute(wp, parentStatement, targetX, targetY, isVPoint)
             : showTrialBanner(bannerType);
         played.then(() => {
+            if (isVPoint) awardVPoint(vLabel);
             awardXp?.(xpAmount, isMpd ? 'mass panic debate completed' : 'non-stop debate completed');
             setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
             showExplanationUI(currentBullet, refutedText);
         });
     }
 
-    async function playCounterRefute(wp, statement, x, y) {
+    async function playCounterRefute(wp, statement, x, y, isVPoint = false) {
         refuteFreeze = true;
         // Only the Counter / BREAK banners on screen while it plays.
         document.body.classList.add('dangan-nsd-refuting');
@@ -6304,6 +6406,7 @@ ${historyText}
                 playVoice: () => playSfx?.(getSfx?.().vic_Monok_01_022 || 'vic_Monok_01_022'),
                 // 3D courtroom: the statement's glyphs shatter in the scene.
                 shatter: (gcp3d && nsdText3d) ? (ix, iy) => nsdText3d.shatter(ix, iy) : null,
+                vStamp: isVPoint,
             });
         } catch (err) {
             console.warn('[Dangan][Trial] refute sequence failed, falling back to banner:', err);
@@ -6336,7 +6439,7 @@ ${historyText}
         return null;
     }
 
-    function hitAgreeText(agreeEl, currentBullet) {
+    function hitAgreeText(agreeEl, currentBullet, isVPoint = false) {
         const rect    = agreeEl.getBoundingClientRect();
         const targetX = rect.left + rect.width  / 2;
         const targetY = rect.top  + rect.height / 2;
@@ -6362,7 +6465,9 @@ ${historyText}
         const speakerName = parentStatement?.dataset?.speakerName
             || gcpSlots[Math.round(gcpCurrentFloat)]?.name
             || null;
+        if (isVPoint) playVStamp('V-AGREE');
         showTrialBanner('consent', { speakerName }).then(() => {
+            if (isVPoint) awardVPoint('V-Agree');
             setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
             showExplanationUI(currentBullet, agreeEl.textContent, 'agree');
         });
@@ -8349,7 +8454,6 @@ JUDGMENT RULES:
     // setup preload, updateDebatePortraits...) reaches the 3D speaker through
     // this one observer. portraitSpeaker is always set before the src, and
     // stale loads are dropped by the portraitToken checks.
-    let gcp3dPortraitObserver = null;
     function gcp3dWatchDebatePortrait() {
         gcp3dUnwatchDebatePortrait();
         if (!gcp3d || !portraitImgEl) return;

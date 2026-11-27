@@ -461,12 +461,14 @@ export const REWARD_DIFFICULTY_LABELS = {
 export const REWARD_PROFILES = {
     easy: {
         monocoins: {
+            vPoint: 30,
             truthBullet: 5,
             socialRankUp: 8,
             trustMaxed: 30,
             tutorialCompletion: 40,
         },
         xp: {
+            vPoint: 12,
             truthBullet: 7,
             socialRankUp: 8,
             trustMaxed: 16,
@@ -482,12 +484,14 @@ export const REWARD_PROFILES = {
     },
     normal: {
         monocoins: {
+            vPoint: 20,
             truthBullet: 3,
             socialRankUp: 5,
             trustMaxed: 18,
             tutorialCompletion: 24,
         },
         xp: {
+            vPoint: 10,
             truthBullet: 5,
             socialRankUp: 6,
             trustMaxed: 12,
@@ -503,12 +507,14 @@ export const REWARD_PROFILES = {
     },
     hard: {
         monocoins: {
+            vPoint: 12,
             truthBullet: 2,
             socialRankUp: 3,
             trustMaxed: 12,
             tutorialCompletion: 14,
         },
         xp: {
+            vPoint: 8,
             truthBullet: 3,
             socialRankUp: 4,
             trustMaxed: 8,

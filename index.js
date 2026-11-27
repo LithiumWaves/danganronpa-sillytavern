@@ -16800,6 +16800,8 @@ STATEMENT: <third statement>`;
             applyCustomUiPosition,
             awardXp,
             xpRewards: XP_REWARDS,
+            awardMonocoins,
+            monocoinRewards: MONOCOIN_REWARDS,
         });
     } catch (e) {
         console.error(`[${extensionName}] ❌ Trial Manager init failed:`, e);

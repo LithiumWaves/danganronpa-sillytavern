@@ -173,6 +173,35 @@ export async function playStartBanner({ isMpd = false } = {}) {
     layer.remove();
 }
 
+// A big red brush "V" slammed onto the screen (V-Refute / V-Agree / V-Lie).
+function slamV(parent, label = "") {
+    const box = el("div", `position:fixed;left:13%;top:50%;transform:translate(-50%,-50%);pointer-events:none;
+        display:flex;flex-direction:column;align-items:center;z-index:${Z};`, parent);
+    const v = el("div", `font-family:"${BRUSH_FAMILY}","Spell of Asia",cursive;font-size:min(30vw,44vh);line-height:.9;
+        color:#ff1f3a;text-shadow:0 0 22px rgba(255,30,60,.85), 6px 6px 0 rgba(30,0,10,.8);`, box);
+    v.textContent = "V";
+    if (label) {
+        const t = el("div", `font-family:"Orbitron",sans-serif;font-weight:700;font-size:min(3.4vw,30px);letter-spacing:.18em;
+            color:#fff;text-shadow:0 0 10px #ff1f3a, 2px 2px 0 #3a0010;margin-top:-.4em;`, box);
+        t.textContent = label;
+    }
+    box.animate([
+        { opacity: 0, transform: "translate(-50%,-50%) scale(2.4) rotate(-12deg)" },
+        { opacity: 1, transform: "translate(-50%,-50%) scale(1) rotate(-6deg)", offset: 0.22 },
+        { opacity: 1, transform: "translate(-50%,-50%) scale(1.04) rotate(-6deg)", offset: 0.8 },
+        { opacity: 0, transform: "translate(-50%,-50%) scale(1.1) rotate(-6deg)" },
+    ], { duration: 1500, easing: "ease-out", fill: "forwards" });
+    return box;
+}
+
+// Stand-alone V stamp (V-Agree / V-Lie, which don't use the Counter cut-in).
+export function playVStamp(label) {
+    loadBrushFont();
+    const layer = el("div", `position:fixed;inset:0;pointer-events:none;z-index:${Z - 1};`, document.body);
+    slamV(layer, label);
+    setTimeout(() => layer.remove(), 1600);
+}
+
 // Stand-alone burst + bolts (the weak-point line lands with one in V3).
 export function playLightningBurst(x, y) {
     const layer = el("div", `position:fixed;inset:0;pointer-events:none;z-index:45;`, document.body);
@@ -423,6 +452,8 @@ export async function playRefuteSequence({
     // Optional replacement for the DOM glyph shatter (the 3D debate text
     // shatters itself in the scene).
     shatter = null,
+    // V-Refute: the shot struck the V-Point, so a red "V" slams onto the cut-in.
+    vStamp = false,
 } = {}) {
     loadBrushFont();
     const token = createSkipToken();
@@ -477,6 +508,7 @@ export async function playRefuteSequence({
             playSfx?.("countersfx");
             cutin = buildCutin(layer, { counterImgUrl, playerSpriteUrl, isMpd });
             await animateCutinIn(cutin, token);
+            if (vStamp) slamV(layer);
             playVoice?.();
             skipArmed = true;
             await token.delay(1050);
