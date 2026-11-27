@@ -20,6 +20,8 @@
 // with its top at y~1.29, 16 podium centres at 22.5deg steps, throne at
 // 180deg, r~5.6.
 
+import { buildShot, createShotPicker, SHOT_WEIGHTS, INTRO_SEQUENCES } from './cameraShots.js';
+
 const ROOM_RADIUS = 10;
 const PODIUMS = 16;
 const UNITS_PER_170CM = 2.0;   // a 170 cm character's sprite image is this tall
@@ -261,13 +263,72 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
 
     // ── Camera rig ────────────────────────────────────────────────────────
     // A "rig" is { pos: Vector3, look: Vector3, roll: rad, fov: deg }.
-    const rig = { pos: new THREE.Vector3(), look: new THREE.Vector3(0, 1.6, 1), roll: 0, fov: cfg.fov };
-
-    // The active shot: rigAt(tMs) gives the base framing; drift adds a slow
-    // offset on top. Both run on the (scaled) camera clock.
-    let shot = null;   // { rigAt(t), t, duration, loop }
-    let drift = null;  // { from, to, t, duration }
+    //
+    // A channel is one camera plus its motion state: the active shot
+    // (rigAt(tMs) gives the base framing) and a drift (a slow offset layered
+    // on top). Both run on the (scaled) camera clock. The main view is
+    // channel `main`; Mass Panic Debate adds one channel per split-screen
+    // panel (see setPanels).
     const ZERO_DRIFT = { dolly: 0, truck: 0, pedestal: 0, roll: 0 };
+
+    function makeChannel(cam) {
+        const ch = {
+            cam,
+            rig: { pos: new THREE.Vector3(), look: new THREE.Vector3(0, 1.6, 1), roll: 0, fov: cfg.fov },
+            shot: null,   // { rigAt(t), t, duration, loop }
+            drift: null,  // { from, to, t, duration }
+            settled: new Map(), // actor name -> rig the latest shot of them settles on
+        };
+        return ch;
+    }
+
+    function chDriftOffset(ch) {
+        const drift = ch.drift;
+        if (!drift) return ZERO_DRIFT;
+        const k = easeInOut(Math.min(1, drift.t / drift.duration));
+        const out = {};
+        for (const key of Object.keys(ZERO_DRIFT)) out[key] = drift.from[key] + (drift.to[key] - drift.from[key]) * k;
+        return out;
+    }
+
+    const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _move = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+    function chApply(ch) {
+        const rig = ch.rig, cam = ch.cam;
+        const base = ch.shot ? ch.shot.rigAt(ch.shot.t) : rig;
+        const off = chDriftOffset(ch);
+        _fwd.copy(base.look).sub(base.pos);
+        const dist = _fwd.length() || 1;
+        _fwd.normalize();
+        _right.crossVectors(_fwd, _up).normalize();
+        _move.copy(_fwd).multiplyScalar(off.dolly * dist)
+            .addScaledVector(_right, off.truck)
+            .add(_up.clone().multiplyScalar(off.pedestal));
+        if (base !== rig) { rig.pos.copy(base.pos); rig.look.copy(base.look); }
+        rig.pos.add(_move);
+        rig.look.add(_move);
+        rig.roll = base.roll + off.roll;
+        rig.fov = base.fov;
+
+        cam.position.copy(rig.pos);
+        cam.up.set(0, 1, 0);
+        cam.lookAt(rig.look);
+        if (rig.roll) cam.rotateZ(rig.roll);
+        if (cam.fov !== rig.fov) { cam.fov = rig.fov; cam.updateProjectionMatrix(); }
+    }
+
+    function chStep(ch, dt) {
+        const { shot, drift } = ch;
+        if (shot) shot.t = shot.loop ? shot.t + dt : Math.min(shot.duration, shot.t + dt);
+        if (drift) drift.t = Math.min(drift.duration, drift.t + dt);
+    }
+
+    function chAnimating(ch) {
+        const { shot, drift } = ch;
+        return !!(shot && (shot.loop || shot.t < shot.duration)) || !!(drift && drift.t < drift.duration);
+    }
+
+    const main = makeChannel(camera);
+    const rig = main.rig;
 
     function copyRig(r) {
         return { pos: r.pos.clone(), look: r.look.clone(), roll: r.roll, fov: r.fov };
@@ -337,35 +398,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         };
     }
 
-    function driftOffset() {
-        if (!drift) return ZERO_DRIFT;
-        const k = easeInOut(Math.min(1, drift.t / drift.duration));
-        const out = {};
-        for (const key of Object.keys(ZERO_DRIFT)) out[key] = drift.from[key] + (drift.to[key] - drift.from[key]) * k;
-        return out;
-    }
-
-    function applyRig() {
-        const base = shot ? shot.rigAt(shot.t) : rig;
-        const off = driftOffset();
-        const fwd = base.look.clone().sub(base.pos);
-        const dist = fwd.length() || 1;
-        fwd.normalize();
-        const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
-        const move = fwd.clone().multiplyScalar(off.dolly * dist)
-            .add(right.multiplyScalar(off.truck))
-            .add(new THREE.Vector3(0, off.pedestal, 0));
-        rig.pos.copy(base.pos).add(move);
-        rig.look.copy(base.look).add(move);
-        rig.roll = base.roll + off.roll;
-        rig.fov = base.fov;
-
-        camera.position.copy(rig.pos);
-        camera.up.set(0, 1, 0);
-        camera.lookAt(rig.look);
-        if (rig.roll) camera.rotateZ(rig.roll);
-        if (camera.fov !== rig.fov) { camera.fov = rig.fov; camera.updateProjectionMatrix(); }
-    }
+    function applyRig() { chApply(main); }
 
     // ── Render + projection ───────────────────────────────────────────────
     const corner = new THREE.Vector3();
@@ -402,9 +435,12 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
     const frameHooks = new Set();
     const holds = new Set();
 
+    // Extra cameras (Mass Panic Debate split screen), set by setPanels.
+    let panelChannels = [];
+
     function animating() {
         if (holds.size) return true;
-        return !!(shot && (shot.loop || shot.t < shot.duration)) || !!(drift && drift.t < drift.duration);
+        return chAnimating(main) || panelChannels.some(chAnimating);
     }
 
     function tick(now) {
@@ -414,8 +450,8 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         lastNow = now;
         let dt = clockScale ? clockScale(raw) : raw;
         if (!Number.isFinite(dt) || dt < 0) dt = 0;
-        if (shot) shot.t = shot.loop ? shot.t + dt : Math.min(shot.duration, shot.t + dt);
-        if (drift) drift.t = Math.min(drift.duration, drift.t + dt);
+        chStep(main, dt);
+        for (const ch of panelChannels) chStep(ch, dt);
         applyRig();
         for (const hook of frameHooks) {
             try { hook(dt, raw, now); } catch (err) { console.warn('[Dangan][3D] frame hook failed', err); }
@@ -430,19 +466,27 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         rafId = requestAnimationFrame(tick);
     }
 
-    function setShot(rigAt, duration = 0, loop = false) {
-        shot = { rigAt, t: 0, duration, loop };
+    function chSetShot(ch, rigAt, duration = 0, loop = false) {
+        ch.shot = { rigAt, t: 0, duration, loop };
         wake();
         if (!duration && !loop) render();
     }
 
-    function startDrift(to, duration) {
-        if (reducedMotion) { drift = null; return; }
+    function chStartDrift(ch, to, duration) {
+        if (reducedMotion) { ch.drift = null; return; }
         // Continue from wherever the current drift has got to, so chained
         // drifts within one shot never snap back to the base framing.
-        drift = { from: { ...driftOffset() }, to: { ...ZERO_DRIFT, ...to }, t: 0, duration };
+        ch.drift = { from: { ...chDriftOffset(ch) }, to: { ...ZERO_DRIFT, ...to }, t: 0, duration };
         wake();
     }
+
+    function chCurrent(ch) {
+        chApply(ch);
+        return copyRig(ch.rig);
+    }
+
+    const setShot = (rigAt, duration, loop) => chSetShot(main, rigAt, duration, loop);
+    const startDrift = (to, duration) => chStartDrift(main, to, duration);
 
     function currentRig() {
         applyRig();
@@ -480,6 +524,65 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         if (typeof target === 'number') return seatAngle(target);
         const a = actors.get(String(target || ''));
         return a ? actorAngle(a) : 0;
+    }
+
+    // Plain-array rig (cameraShots.js) -> Vector3 rig.
+    function toRig(p) {
+        return { pos: new THREE.Vector3(...p.pos), look: new THREE.Vector3(...p.look), roll: p.roll || 0, fov: p.fov };
+    }
+
+    function refChestY() {
+        return cfg.spriteBase + UNITS_PER_170CM * cfg.charScale * REF_LOOK_FRAC;
+    }
+
+    // Everything the shot library needs to frame one actor.
+    function shotCtx(a) {
+        const hasMesh = !!a.mesh;
+        return {
+            ang: actorAngle(a),
+            r: hasMesh ? actorRadius(a) : cfg.charDistance,
+            chestY: refChestY(),
+            headY: hasMesh ? actorBase(a) + actorHeight(a) * 0.9 : cfg.spriteBase + UNITS_PER_170CM * cfg.charScale * 0.9,
+            ringR: cfg.charDistance,
+            fov: cfg.fov,
+            visible: REF_VISIBLE * cfg.charScale,
+            distMul: cfg.shotDistance,
+            lift: cfg.shotHeight,
+        };
+    }
+
+    // Fast move along the ring from `from` to `endRig`, pulling wider
+    // mid-way. Interpolates around the ring centre, then blends out the
+    // difference so off-axis framings (yaw, lateral) start and end exactly.
+    function makeSwoop(from, endRig, duration) {
+        const angFrom = Math.atan2(from.look.x, from.look.z);
+        const angTo = Math.atan2(endRig.look.x, endRig.look.z);
+        let d = angTo - angFrom;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        const r0 = Math.hypot(from.look.x, from.look.z) || cfg.charDistance;
+        const r1 = Math.hypot(endRig.look.x, endRig.look.z) || cfg.charDistance;
+        const camR0 = Math.hypot(from.pos.x, from.pos.z) * Math.sign(from.pos.x * from.look.x + from.pos.z * from.look.z || 1);
+        const camR1 = Math.hypot(endRig.pos.x, endRig.pos.z) * Math.sign(endRig.pos.x * endRig.look.x + endRig.pos.z * endRig.look.z || 1);
+        const polar = (ang, camR, y) => new THREE.Vector3(Math.sin(ang) * camR, y, Math.cos(ang) * camR);
+        const err0 = from.pos.clone().sub(polar(angFrom, camR0, from.pos.y));
+        const err1 = endRig.pos.clone().sub(polar(angTo, camR1, endRig.pos.y));
+        return (t) => {
+            const k = easeInOut(Math.min(1, t / duration));
+            const ang = angFrom + d * k;
+            const sx = Math.sin(ang), sz = Math.cos(ang);
+            const bulge = Math.sin(Math.PI * k);          // widest mid-move
+            const lookR = r0 + (r1 - r0) * k;
+            const camR = camR0 + (camR1 - camR0) * k - bulge * 0.6;
+            const pos = new THREE.Vector3(sx * camR, from.pos.y + (endRig.pos.y - from.pos.y) * k + bulge * 0.25, sz * camR)
+                .addScaledVector(err0, 1 - k).addScaledVector(err1, k);
+            return {
+                pos,
+                look: new THREE.Vector3(sx * lookR, from.look.y + (endRig.look.y - from.look.y) * k, sz * lookR),
+                roll: from.roll + (endRig.roll - from.roll) * k,
+                fov: from.fov + (endRig.fov - from.fov) * k + bulge * 10,
+            };
+        };
     }
 
     // ── Resize ────────────────────────────────────────────────────────────
@@ -580,8 +683,9 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         cut(target, { drift: withDrift = true } = {}) {
             const r = resolveTarget(target);
             if (!r) return false;
+            main.lastSettled = null;
             setShot(() => r);
-            drift = null;
+            main.drift = null;
             if (withDrift) idleDrift();
             else render();
             return true;
@@ -590,7 +694,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         throne() {
             const r = throneRig();
             setShot(() => r);
-            drift = null;
+            main.drift = null;
             startDrift({ dolly: 0.06 }, 9000);
             return true;
         },
@@ -598,7 +702,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         wide(target) {
             const ang0 = angleOfTarget(target);
             setShot((t) => wideRig(ang0 + cfg.direction * (t / 1000) * THREE.MathUtils.degToRad(2.5)), 0, true);
-            drift = null;
+            main.drift = null;
         },
         // Continuous orbit around the room (Nonstop Debate intro). Runs until
         // another shot replaces it.
@@ -610,41 +714,82 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
                 const r = wideRig(ang0 + cfg.direction * (t / 1000) * THREE.MathUtils.degToRad(degPerSec));
                 return t < blend ? lerpRig(from, r, easeOut(t / blend)) : r;
             }, 0, true);
-            drift = null;
+            main.drift = null;
         },
         // Fast move along the ring from wherever the camera is to `target`,
         // pulling wider mid-way. Resolves the framing at the end, then drifts.
         swoop(target, { duration = 520 } = {}) {
             const endRig = resolveTarget(target);
             if (!endRig) return false;
-            const from = currentRig();
-            const angFrom = Math.atan2(from.look.x, from.look.z);
-            const angTo = Math.atan2(endRig.look.x, endRig.look.z);
-            let d = angTo - angFrom;
-            while (d > Math.PI) d -= Math.PI * 2;
-            while (d < -Math.PI) d += Math.PI * 2;
-            const r0 = Math.hypot(from.look.x, from.look.z) || cfg.charDistance;
-            const r1 = Math.hypot(endRig.look.x, endRig.look.z) || cfg.charDistance;
-            const camR0 = Math.hypot(from.pos.x, from.pos.z) * Math.sign(from.pos.x * from.look.x + from.pos.z * from.look.z || 1);
-            const camR1 = Math.hypot(endRig.pos.x, endRig.pos.z) * Math.sign(endRig.pos.x * endRig.look.x + endRig.pos.z * endRig.look.z || 1);
-            const rigAt = (t) => {
-                const k = easeInOut(Math.min(1, t / duration));
-                const ang = angFrom + d * k;
-                const sx = Math.sin(ang), sz = Math.cos(ang);
-                const bulge = Math.sin(Math.PI * k);          // widest mid-move
-                const lookR = r0 + (r1 - r0) * k;
-                const camR = camR0 + (camR1 - camR0) * k - bulge * 0.6;
-                return {
-                    pos: new THREE.Vector3(sx * camR, from.pos.y + (endRig.pos.y - from.pos.y) * k + bulge * 0.25, sz * camR),
-                    look: new THREE.Vector3(sx * lookR, from.look.y + (endRig.look.y - from.look.y) * k, sz * lookR),
-                    roll: from.roll + (endRig.roll - from.roll) * k,
-                    fov: from.fov + (endRig.fov - from.fov) * k + bulge * 10,
-                };
-            };
-            setShot(rigAt, reducedMotion ? 0 : duration);
-            if (reducedMotion) shot.t = duration;
-            drift = null;
+            main.lastSettled = null;
+            setShot(makeSwoop(currentRig(), endRig, duration), reducedMotion ? 0 : duration);
+            if (reducedMotion) main.shot.t = duration;
+            main.drift = null;
             return true;
+        },
+        // Varied framing of `target` from the shot library (trial/cameraShots.js).
+        //   kind        a SHOT_KINDS name; omitted = pick with the channel's picker
+        //   transition  'cut' (default) or 'swoop' (punchy kinds always cut)
+        //   panel       index of a split-screen panel instead of the main view
+        // Returns the kind used, or false.
+        shotKind(target, kind, { transition = 'cut', swoopMs = 520, panel = -1, weights = 'nsd' } = {}) {
+            const ch = panel >= 0 ? panelChannels[panel] : main;
+            if (!ch) return false;
+            const a = actors.get(String(target || ''));
+            if (!a) return false;
+            if (a.seat === 'throne') {
+                const r = throneRig();
+                chSetShot(ch, () => r);
+                ch.drift = null;
+                chStartDrift(ch, { dolly: 0.06 }, 9000);
+                ch.lastSettled = null;
+                return 'throne';
+            }
+            if (!kind) {
+                if (!ch.pickers) ch.pickers = {};
+                const w = SHOT_WEIGHTS[weights] || SHOT_WEIGHTS.nsd;
+                ch.pickers[weights] ||= createShotPicker({ weights: w });
+                kind = ch.pickers[weights].next();
+            }
+            const built = buildShot(kind, shotCtx(a));
+            const rigAt = (t) => toRig(built.rigAt(t));
+            ch.lastSettled = { name: a.name, rig: rigAt(built.duration || 0) };
+            const swoopIt = transition === 'swoop' && !built.punch && !reducedMotion;
+            if (swoopIt) {
+                const lead = makeSwoop(chCurrent(ch), rigAt(0), swoopMs);
+                chSetShot(ch, (t) => (t < swoopMs ? lead(t) : rigAt(t - swoopMs)), swoopMs + (built.duration || 0));
+            } else {
+                chSetShot(ch, rigAt, reducedMotion ? 0 : (built.duration || 0));
+                if (reducedMotion) ch.shot.t = built.duration || 0;
+            }
+            ch.drift = null;
+            if (built.drift) chStartDrift(ch, built.drift, built.driftMs || 8000);
+            return built.kind;
+        },
+        // Opening move for a debate (trial/cameraShots.js INTRO_SEQUENCES).
+        // Loops until another shot replaces it. Returns { name, settle }.
+        playIntro(name, { startTarget } = {}) {
+            main.lastSettled = null;
+            main.drift = null;
+            const seated = [...actors.values()].filter(a => a.seat !== 'throne').sort((x, y) => x.seat - y.seat);
+            const seats = seated.length
+                ? seated.map(shotCtx)
+                : Array.from({ length: Math.max(1, seatCount) }, (_, i) => shotCtx({ seat: i, name: '' }));
+            let start = Math.max(0, seated.findIndex(a => a.name === String(startTarget || '')));
+            if (typeof startTarget === 'number') start = Math.max(0, Math.min(seats.length - 1, startTarget));
+            const intro = INTRO_SEQUENCES[name] ? name : 'orbit';
+            if (reducedMotion) { api.wide(seated[start]?.name ?? start); return { name: 'wide', settle: 0 }; }
+            const seq = INTRO_SEQUENCES[intro]({
+                seats,
+                start,
+                ringR: cfg.charDistance,
+                chestY: refChestY(),
+                dir: cfg.direction,
+                throneAng: podiumAngle(PODIUMS / 2),
+                throneY: THRONE_SEAT_Y + cfg.throneLift + 0.45,
+            }, Math.random);
+            setShot((t) => toRig(seq.rigAt(t)), 0, true);
+            return { name: intro, settle: seq.settle || 0 };
         },
         // Layered move on top of the current shot. Takes the 2D debate camera's
         // preset shape { s, x, y, r } (scale, px pan, px tilt, degrees roll).
@@ -657,7 +802,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
                 roll: THREE.MathUtils.degToRad(Number(preset.r) || 0),
             }, duration);
         },
-        stopDrift() { drift = null; render(); },
+        stopDrift() { main.drift = null; render(); },
 
         // Background-only behaviour from v1, kept for callers that still pan by
         // seat index.
@@ -692,7 +837,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         getActorShot(name) {
             const a = actors.get(String(name || ''));
             if (!a) return null;
-            const r = rigForActor(a);
+            const r = main.lastSettled?.name === a.name ? main.lastSettled.rig : rigForActor(a);
             return { pos: r.pos.clone(), look: r.look.clone(), fov: r.fov, aspect: camera.aspect };
         },
         // World-space head point and height of an actor.

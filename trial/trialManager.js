@@ -9,6 +9,7 @@ import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdR
 import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
+import { pickIntro } from "./cameraShots.js";
 
 export const TrialPhases = {
     IDLE: 'idle',
@@ -312,6 +313,7 @@ export function createTrialManager(deps) {
     let gcp3dToken      = 0;         // bumps on teardown so a slow model load can't attach to a dead stage
     let gcp3dObservers  = [];        // MutationObservers mirroring slot sprites onto 3D billboards
     let gcp3dSwoopPending = false;   // NSD: the intro orbit is running; the first statement must land on its speaker
+    let gcp3dShotKindActive = false; // NSD: the current speaker shot came from the shot library (it has its own drift)
     let nsdShiftParadeStop = null;   // stop fn for in-progress speaker-shift parade (NSD only)
     let lastCamShot = null;
     const CAM_SHOTS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
@@ -3227,12 +3229,13 @@ ${historyText}
         if (!debateOverlay || !debateSeatingPlan?.length) return null;
         if (typeof getSpriteUrl !== 'function') return null;
 
-        const SPEED       = 880;                                // px/s
+        // A little variety per debate: parade speed and cylinder warp.
+        const SPEED       = Math.round(700 + Math.random() * 500); // px/s
         const CHAR_SLOT_W = Math.round(window.innerWidth / 3); // matches main-view portrait spacing
         const SPAWN_SECS  = (CHAR_SLOT_W + 180) / SPEED;       // seconds between spawns (+180px gap)
         // Left edge of the screen's center slot — where the target must rest
         const TARGET_X    = CHAR_SLOT_W;                       // == innerWidth/3
-        const MAX_ROT_DEG = 45;                                // cylinder warp max angle at screen edges
+        const MAX_ROT_DEG = 32 + Math.random() * 22;           // cylinder warp max angle at screen edges
         const W2          = window.innerWidth / 2;
 
         // Returns the full CSS transform string for a slot at position x
@@ -4312,7 +4315,14 @@ ${historyText}
             if (debateOverlay) debateOverlay.classList.add('nsd-pre-intro');
             // 3D: a real orbit around the courtroom instead of the DOM parade.
             if (gcp3d) {
-                if (currentState === TrialPhases.NON_STOP_DEBATE) { gcp3d.orbit(); gcp3dSwoopPending = true; }
+                if (currentState === TrialPhases.NON_STOP_DEBATE) {
+                    // A different opening move each debate (bird's-eye dive,
+                    // orbit, podium montage, throne sweep, low ring pan).
+                    const first = gcp3dActorName(String(preparedDebateSections?.[0]?.speakerName || debateSectionsActive?.[0]?.speakerName || ''));
+                    if (typeof gcp3d.playIntro === 'function') gcp3d.playIntro(pickIntro(), { startTarget: first || 0 });
+                    else gcp3d.orbit();
+                    gcp3dSwoopPending = true;
+                }
                 else gcp3d.wide(0); // Mass Panic Debate keeps its 2D columns over the room
             }
             else paradeController = startSeatingParade();
@@ -5232,7 +5242,16 @@ ${historyText}
             const actor = gcp3dActorName(speakerName);
             // The setup preload already sets portraitSpeaker to the first
             // speaker, so line 1 needs the pending flag to stop the orbit.
-            if (actor && (gcp3dSwoopPending || prevSpeaker === null || prevSpeaker !== speakerName)) gcp3d.swoop(actor);
+            gcp3dShotKindActive = false;
+            if (actor && (gcp3dSwoopPending || prevSpeaker === null || prevSpeaker !== speakerName)) {
+                // Varied framing per speaker (trial/cameraShots.js); mostly
+                // swoops along the ring, sometimes a hard cut for punch.
+                const kind = typeof gcp3d.shotKind === 'function'
+                    ? gcp3d.shotKind(actor, null, { transition: Math.random() < 0.7 ? 'swoop' : 'cut', weights: 'nsd' })
+                    : false;
+                if (kind) gcp3dShotKindActive = true;
+                else gcp3d.swoop(actor);
+            }
             gcp3dSwoopPending = false;
         } else if (prevSpeaker !== null && prevSpeaker !== speakerName) {
             startSpeakerShiftParade(prevSpeaker, speakerName, emotion);
@@ -5766,7 +5785,7 @@ ${historyText}
             // Later phrases of a statement pull back to take in the neighbours,
             // as the camera does in V3 when a statement grows.
             if (debatePartIndex > 0) gcp3d.drift({ s: 0.86, x: (Math.random() < 0.5 ? -1 : 1) * 30, y: -6, r: 0 }, 2600);
-            else gcp3d.drift(target, 6500);
+            else if (!gcp3dShotKindActive) gcp3d.drift(target, 6500); // a fresh shot kind brings its own drift
             return;
         }
         const from = { s: chunkCam.s, x: chunkCam.x, y: chunkCam.y, r: chunkCam.r };
