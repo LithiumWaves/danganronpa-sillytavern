@@ -10,6 +10,7 @@ import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 import { pickIntro, INTRO_NAMES, INTRO_LABELS } from "./cameraShots.js";
+import { PANEL_LINES, PANEL_LAYOUT, panelAt, panelClipPath, panelTextFrame } from "../vfx/mpdPanels.js";
 
 // Where the user dragged the trial's side panels (localStorage keys).
 const CONTROLS_PANEL_POS_KEY = 'dangan-controls-panel-pos';
@@ -374,6 +375,9 @@ export function createTrialManager(deps) {
     let mpdChainBreakCount  = 0;
     let mpdWeakPointEl      = null;
     let mpdLockTimer        = null;
+    let mpdLockAutoTimer    = null;   // breaks a lock nobody broke (panels have no scenario end any more)
+    let mpdPlaybackToken    = 0;      // bumps to stop the panel loops
+    let mpdUse3d            = false;  // panels are 3D camera views (else 2D sprites)
     let mpdColEls           = [null, null, null];
     let mpdColAnims         = [null, null, null];
     let mpdColumnSpeakers   = [null, null, null];
@@ -594,7 +598,7 @@ export function createTrialManager(deps) {
         const isDebate  = newState === TrialPhases.NON_STOP_DEBATE || newState === TrialPhases.MASS_PANIC_DEBATE;
         const isNsd     = newState === TrialPhases.NON_STOP_DEBATE;
         document.body.classList.toggle('dangan-nsd-running', isNsd);
-        gcp3d?.setTimeScale(isNsd ? debateDelta : null);
+        gcp3d?.setTimeScale(isDebate ? debateDelta : null);
         if (isNsd) startVPointLoop(); else stopVPointLoop();
         if (wasDebate && !isDebate) {
             document.body.classList.remove('dangan-nsd-concentrating');
@@ -758,7 +762,7 @@ export function createTrialManager(deps) {
             // the reticle pointing, not at the hidden OS pointer.
             if (currentState === TrialPhases.MASS_PANIC_DEBATE) {
                 // Block shots at locked columns
-                const col = Math.max(0, Math.min(2, Math.floor((lastCursorX / window.innerWidth) * 3)));
+                const col = mpdPanelAt(lastCursorX, lastCursorY);
                 if (mpdLockActive && col !== mpdFreeColumn) {
                     mpdShowBlockedFeedback(col);
                     return;
@@ -897,7 +901,7 @@ export function createTrialManager(deps) {
         if (currentState === TrialPhases.MASS_PANIC_DEBATE && mpdLockActive) {
             const rect    = wpEl.getBoundingClientRect();
             const centerX = rect.left + rect.width / 2;
-            const col     = Math.max(0, Math.min(2, Math.floor((centerX / window.innerWidth) * 3)));
+            const col     = mpdPanelAt(centerX, rect.top + rect.height / 2);
             if (col !== mpdFreeColumn) return;
         }
 
@@ -966,7 +970,7 @@ export function createTrialManager(deps) {
         if (currentState === TrialPhases.MASS_PANIC_DEBATE && mpdLockActive) {
             const rect    = wpEl.getBoundingClientRect();
             const centerX = rect.left + rect.width / 2;
-            const col     = Math.max(0, Math.min(2, Math.floor((centerX / window.innerWidth) * 3)));
+            const col     = mpdPanelAt(centerX, rect.top + rect.height / 2);
             if (col !== mpdFreeColumn) return;
         }
 
@@ -3434,7 +3438,7 @@ ${historyText}
         // Resolve the first speaker so the parade can decelerate onto them
         let targetName;
         if (currentState === TrialPhases.MASS_PANIC_DEBATE) {
-            // Try centre-column speaker; fall back to seating plan index 1 (mirrors updateMpdPortraits)
+            // Try centre-column speaker; fall back to seating plan index 1 (first panel speaker)
             targetName = String(mpdScenarios?.[0]?.texts?.[1]?.speaker || '').trim() || null;
             if (!targetName && debateSeatingPlan?.length) {
                 const living = debateSeatingPlan.filter(n => !isCharacterDead(n) && !isSilenced(n));
@@ -4282,7 +4286,7 @@ ${historyText}
                 col1Name = living[1] || null;
                 col2Name = living[2] || null;
             }
-            // Lock speakers in for the entire debate
+            // Opening speakers (the panels change them as the debate runs)
             mpdColumnSpeakers = [col0Name, col1Name, col2Name];
             applyPortraitHeights(col1Name, col0Name, col2Name);
             const tok = ++portraitToken;
@@ -4871,25 +4875,55 @@ ${historyText}
 
     // ── Mass Panic Debate playback ────────────────────────────────────────────
 
+    // Which split-screen panel (0 left, 1 top right, 2 bottom) a viewport
+    // point falls in. "Column" in the names below means panel.
+    function mpdPanelAt(x, y) {
+        return panelAt(x, y, window.innerWidth || 1, window.innerHeight || 1);
+    }
+
     function injectMpdOverlayElements() {
         if (!debateOverlay) return;
         debateOverlay.classList.add('mpd-active');
+        // 3D: each panel is a camera view composited by the courtroom; the
+        // DOM panels only carry text, chains and effects. 2D: each panel
+        // shows its speaker's sprite.
+        mpdUse3d = !!(gcp3d && typeof gcp3d.setPanels === 'function');
+        debateOverlay.classList.toggle('mpd-3d', mpdUse3d);
         for (let col = 0; col < 3; col++) {
+            const lay = PANEL_LAYOUT[col];
             const colEl = document.createElement('div');
             colEl.id        = `mpd-col-${col}`;
-            colEl.className = 'mpd-column';
-            colEl.style.left = `${(col * 100 / 3).toFixed(4)}%`;
+            colEl.className = 'mpd-column mpd-panel';
+            colEl.dataset.panel = String(col);
+            colEl.style.clipPath = panelClipPath(col);
+            colEl.style.setProperty('--fx', `${(lay.focus[0] * 100).toFixed(2)}%`);
+            colEl.style.setProperty('--fy', `${(lay.focus[1] * 100).toFixed(2)}%`);
+            colEl.style.setProperty('--panel-scale', String(lay.scale));
+            if (!mpdUse3d) {
+                const sprite = document.createElement('img');
+                sprite.className = 'mpd-panel-sprite';
+                sprite.alt = '';
+                sprite.draggable = false;
+                sprite.style.display = 'none';
+                colEl.appendChild(sprite);
+            }
             const chain = document.createElement('div');
             chain.id        = `mpd-chain-${col}`;
             chain.className = 'mpd-chain-overlay';
             colEl.appendChild(chain);
             debateOverlay.appendChild(colEl);
         }
-        for (let i = 1; i < 3; i++) {
-            const div = document.createElement('div');
-            div.className = 'mpd-col-divider';
-            div.style.left = `${(i * 100 / 3).toFixed(4)}%`;
-            debateOverlay.appendChild(div);
+        // The slashes between panels (3D draws its own).
+        if (!mpdUse3d) {
+            const [a0, a1, a2, a3] = PANEL_LINES.slash1;
+            const [b0, b1, b2, b3] = PANEL_LINES.slash2;
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('class', 'mpd-slashes');
+            svg.setAttribute('viewBox', '0 0 100 100');
+            svg.setAttribute('preserveAspectRatio', 'none');
+            svg.innerHTML = `<line x1="${a0 * 100}" y1="${a1 * 100}" x2="${a2 * 100}" y2="${a3 * 100}"/>`
+                + `<line x1="${b0 * 100}" y1="${b1 * 100}" x2="${b2 * 100}" y2="${b3 * 100}"/>`;
+            debateOverlay.appendChild(svg);
         }
         const crimson = document.createElement('div');
         crimson.id = 'mpd-crimson';
@@ -4904,6 +4938,53 @@ ${historyText}
 
         const speakerEl = debateOverlay.querySelector('#dangan-speaker-name');
         if (speakerEl) speakerEl.textContent = 'INAUDIBLE';
+    }
+
+    // Wait `ms` of debate time (slow-mo, hit-stop and asides stretch it).
+    // Resolves false if the playback was stopped meanwhile.
+    function mpdWait(ms, token) {
+        return new Promise((resolve) => {
+            let left = ms;
+            let last = performance.now();
+            const step = (now) => {
+                if (token !== mpdPlaybackToken || currentState !== TrialPhases.MASS_PANIC_DEBATE) { resolve(false); return; }
+                left -= debateDelta(Math.min(100, now - last));
+                last = now;
+                if (left <= 0) { resolve(true); return; }
+                requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+        });
+    }
+
+    function mpdIsPlayer(name) {
+        const pn = getPlayerName?.();
+        return !!(pn && name && (normalizeSeatName(name) === normalizeSeatName(pn) || firstToken(name) === firstToken(pn)));
+    }
+
+    // Every statement of every scenario, in order, as one pool the three
+    // panels draw from independently (DRV3: when a line ends, only that
+    // panel cuts to someone new).
+    function mpdBuildPool(scenarios) {
+        const pool = [];
+        (scenarios || []).forEach((sc, scIdx) => {
+            for (const t of sc?.texts || []) {
+                if (!t || !String(t.text || '').trim()) continue;
+                pool.push({ ...t, scIdx });
+            }
+        });
+        return pool;
+    }
+
+    // A speaker who can stand in a panel: alive, not the player, not on
+    // another panel. Falls back to someone from the seating plan.
+    function mpdResolveSpeaker(name, panel) {
+        const onOther = (n) => mpdColumnSpeakers.some((x, i) => i !== panel && x && normalizeSeatName(x) === normalizeSeatName(n));
+        const ok = (n) => n && !mpdIsPlayer(n) && !isCharacterDead(n) && !isSilenced(n) && !isCharacterMissing(n) && !onOther(n);
+        const clean = String(name || '').trim();
+        if (ok(clean)) return clean;
+        const living = (debateSeatingPlan || []).filter(ok);
+        return living.length ? living[Math.floor(Math.random() * living.length)] : (clean || null);
     }
 
     async function startMassPanicDebatePlayback() {
@@ -4923,44 +5004,96 @@ ${historyText}
 
         // Beta Block — pre-show the chain counter with the full break count
         if (mpdSkillBetaBlock) mpdUpdateChainCounter();
+
+        const pool = mpdBuildPool(mpdScenarios);
+        if (!pool.length) return;
+        mpdColumnSpeakers = [null, null, null];
         const total = mpdScenarios.length;
-        let i = 0;
-        while (currentState === TrialPhases.MASS_PANIC_DEBATE) {
-            updateSectionDots((i % total) + 1, total);
-            await mpdPlayScenario(mpdScenarios[i % total]);
-            if (currentState !== TrialPhases.MASS_PANIC_DEBATE) break;
-            await new Promise(r => setTimeout(r, 850));
-            i++;
+        const token = ++mpdPlaybackToken;
+
+        if (mpdUse3d && !gcp3d?.setPanels({ lines: PANEL_LINES, panels: PANEL_LAYOUT.map(l => ({ focus: l.focus, scale: l.scale })) })) {
+            mpdUse3d = false; // (no model) keep the DOM panels; sprites come with the next statements
         }
+
+        // Shared cursor through the pool. A panel takes the next statement
+        // whose speaker isn't already on another panel (looking a few ahead
+        // and swapping it forward, so every statement still plays each loop).
+        let order = pool.slice();
+        let cursor = 0;
+        const takeNext = (panel) => {
+            if (cursor >= order.length) { order = pool.slice(); cursor = 0; }
+            const busy = (n) => mpdColumnSpeakers.some((x, i) => i !== panel && x && n && normalizeSeatName(x) === normalizeSeatName(n));
+            for (let j = cursor; j < Math.min(order.length, cursor + 4); j++) {
+                if (!busy(order[j].speaker)) { [order[cursor], order[j]] = [order[j], order[cursor]]; break; }
+            }
+            return order[cursor++];
+        };
+
+        const panelLoop = async (panel, startDelay) => {
+            if (!(await mpdWait(startDelay, token))) return;
+            while (token === mpdPlaybackToken && currentState === TrialPhases.MASS_PANIC_DEBATE) {
+                const item = takeNext(panel);
+                updateSectionDots(item.scIdx + 1, total);
+                const speaker = mpdResolveSpeaker(item.speaker, panel);
+                mpdColumnSpeakers[panel] = speaker;
+                mpdShowPanelSpeaker(panel, speaker, mpdLockActive && panel === mpdFreeColumn ? 'disgust' : 'anger');
+                mpdMaybeScheduleLock();
+                await showMpdStatementInColumn(panel, { ...item, speaker });
+                if (!(await mpdWait(300 + Math.random() * 600, token))) return;
+            }
+        };
+        // Staggered starts so the panels never change at the same moment.
+        await Promise.all([panelLoop(0, 0), panelLoop(1, 650), panelLoop(2, 1300)]);
     }
 
-    async function mpdPlayScenario(scenario) {
-        // Cancel any running column animations
-        for (let c = 0; c < 3; c++) {
-            try { mpdColAnims[c]?.cancel(); } catch {}
-            mpdColAnims[c] = null;
-            mpdColEls[c]?.remove();
-            mpdColEls[c] = null;
-        }
-        mpdWeakPointEl = null;
-        debateOverlay?.querySelectorAll('.mpd-statement').forEach(el => el.remove());
-
-        if (mpdLockTimer) { clearTimeout(mpdLockTimer); mpdLockTimer = null; }
-        if (Math.random() < MPD_LOCK_CHANCE_PER_SCENARIO) {
-            const delay = Math.random() * 2200 + 600;
-            mpdLockTimer = setTimeout(() => mpdTriggerLock(), delay);
-        }
-
-        updateMpdPortraits(scenario);
-
-        const promises = (scenario.texts || []).slice(0, 3).map((textData, col) =>
-            showMpdStatementInColumn(col, textData)
-        );
-        await Promise.all(promises);
-
-        if (mpdLockTimer) { clearTimeout(mpdLockTimer); mpdLockTimer = null; }
-        if (mpdLockActive) mpdBreakLock();
+    // Each new statement has a small chance to chain two panels.
+    function mpdMaybeScheduleLock() {
+        if (mpdLockActive || mpdLockTimer) return;
+        if (Math.random() >= MPD_LOCK_CHANCE_PER_SCENARIO / 3) return;
+        const delay = Math.random() * 1400 + 600;
+        mpdLockTimer = setTimeout(() => { mpdLockTimer = null; mpdTriggerLock(); }, delay);
     }
+
+    // Put `name` in panel `panel`: a 3D camera cut, or the 2D sprite.
+    function mpdShowPanelSpeaker(panel, name, emotion = 'anger') {
+        if (!name) return;
+        if (mpdUse3d && gcp3d) {
+            const actor = gcp3dActorName(name);
+            if (actor) gcp3d.panelCut(panel, actor);
+        }
+        void mpdSetPanelSprite(panel, name, emotion);
+    }
+
+    async function mpdSetPanelSprite(panel, name, emotion) {
+        if (typeof getSpriteUrl !== 'function' || !name) return;
+        const emo = isCharacterDead(name) || isSilenced(name) ? 'dead' : emotion;
+        const tok = (mpdSpriteTokens[panel] = (mpdSpriteTokens[panel] || 0) + 1);
+        let url = await getCharSpriteUrl(name, emo).catch(() => null);
+        if (!url && emo !== 'neutral') url = await getCharSpriteUrl(name, 'neutral').catch(() => null);
+        if (!url || tok !== mpdSpriteTokens[panel] || currentState !== TrialPhases.MASS_PANIC_DEBATE) return;
+        if (mpdUse3d && gcp3d) {
+            const actor = gcp3dActorName(name);
+            if (actor) gcp3d.setActorTexture(actor, url);
+            return;
+        }
+        const panelEl = debateOverlay?.querySelector(`#mpd-col-${panel}`);
+        if (!panelEl) return;
+        let img = panelEl.querySelector('.mpd-panel-sprite');
+        if (!img) {
+            img = document.createElement('img');
+            img.className = 'mpd-panel-sprite';
+            img.alt = '';
+            img.draggable = false;
+            panelEl.prepend(img);
+        }
+        img.src = url;
+        img.style.display = 'block';
+        // A fresh cut: restart the sprite's entrance.
+        img.classList.remove('mpd-sprite-in');
+        void img.offsetWidth;
+        img.classList.add('mpd-sprite-in');
+    }
+    const mpdSpriteTokens = [0, 0, 0];
 
     // Column-scoped copy of showStatementChunk — positions statement in column `col`,
     // uses per-column element/animation tracking, same NSD visual flair throughout.
@@ -4979,11 +5112,14 @@ ${historyText}
 
         const w  = window.innerWidth  || 1200;
         const h  = window.innerHeight || 800;
-        const cw = Math.floor(w / 3);
+        // Where this panel's lines settle and at what angle (vfx/mpdPanels.js).
+        const frame = panelTextFrame(col, w, h);
+        const cw = frame.width;
 
         const el = document.createElement('div');
         el.className = 'dangan-floating-statement mpd-statement';
-        el.style.width = `${Math.round(cw * 0.82)}px`;
+        if (frame.vertical) el.classList.add('mpd-statement-vertical');
+        el.style.width = `${cw}px`;
         if (speaker) el.dataset.speakerName = String(speaker);
         const emoFont = getEmotionFont?.(emotion, speaker);
         if (emoFont) el.style.fontFamily = emoFont;
@@ -5016,7 +5152,8 @@ ${historyText}
             el.textContent = cleanedText;
         }
 
-        debateOverlay.appendChild(el);
+        // Inside the panel, so it is clipped to it and darkens with its chains.
+        (debateOverlay.querySelector(`#mpd-col-${col}`) || debateOverlay).appendChild(el);
         mpdColEls[col] = el;
 
         if (isWeakPoint) {
@@ -5024,12 +5161,9 @@ ${historyText}
             mpdWeakPointEl = wp ?? el;
         }
 
-        // ── Column-centred positioning (mirrors showStatementChunk) ──────────
-        const colCenterX = col * cw + Math.round(cw / 2);
-        const centerY    = Math.round(h * 0.50);
-        const laneY      = h * (0.30 + Math.random() * 0.38);
-        const startX     = colCenterX + Math.round(Math.random() * 24 - 12);
-        const startY     = centerY + Math.round(Math.random() * 36 - 18) + Math.round((laneY - centerY) * 0.15);
+        // ── Panel positioning ────────────────────────────────────────────────
+        const startX     = frame.x;
+        const startY     = frame.y;
 
         // ── White noise (same patterns, scaled to column width) ───────────────
         const WN_PATTERNS = [
@@ -5057,9 +5191,10 @@ ${historyText}
 
         const motionMode = Math.random() < 0.18 ? 'pov' : 'drift';
         const dir        = Math.random() < 0.5 ? -1 : 1;
-        const driftX     = dir * Math.round(cw * 0.11);
-        const rotStart   = wnPattern?.noRotation ? 0 : (Math.random() * 24 - 12);
-        const rotSpeed   = wnPattern?.noRotation ? 0 : (Math.random() * 14 - 7);
+        // Lines keep their panel's angle and drift gently along it.
+        const driftX     = dir * Math.round(w * 0.03);
+        const rotStart   = frame.rot;
+        const rotSpeed   = wnPattern?.noRotation ? 0 : (Math.random() * 3 - 1.5);
         const endX       = startX + driftX;
         const endY       = startY + (motionMode === 'drift' ? Math.round(Math.random() * 16 - 8) : Math.round(Math.random() * 10 - 5));
         const duration   = motionMode === 'drift'
@@ -5087,6 +5222,7 @@ ${historyText}
                 finished = true;
                 if (mpdColEls[col] === el)   mpdColEls[col]   = null;
                 if (mpdColAnims[col] === anim) mpdColAnims[col] = null;
+                if (mpdWeakPointEl && el.contains(mpdWeakPointEl)) mpdWeakPointEl = null;
                 resolve();
             };
 
@@ -5105,7 +5241,6 @@ ${historyText}
                 const y     = startY + (endY - startY) * p;
                 const peak  = 1 - Math.abs(p - 0.5) * 2;
                 const rot   = rotStart + (elapsed / 1000) * rotSpeed;
-                const skew  = dir * -10;
                 const scale = motionMode === 'pov' ? (0.92 + 0.28 * peak) : 1;
 
                 let opacity = 1;
@@ -5138,41 +5273,11 @@ ${historyText}
         });
     }
 
-    function updateMpdPortraits(_scenario) {
-        if (typeof getSpriteUrl !== 'function') return;
-        // Speakers are locked in at debate start — never re-read from scenario
-        const [col0Name, col1Name, col2Name] = mpdColumnSpeakers;
-        applyPortraitHeights(col1Name, col0Name, col2Name);
-        const tok = ++portraitToken;
-        const loadImg = async (el, name) => {
-            if (!el || !name) return;
-            if (isCharacterMissing(name)) { el.style.display = 'none'; return; }
-            try {
-                const emo = isCharacterDead(name) || isSilenced(name) ? 'dead' : 'anger';
-                let url = await getCharSpriteUrl(name, emo).catch(() => null);
-                if (!url && emo === 'anger') url = await getCharSpriteUrl(name, 'neutral').catch(() => null);
-                if (tok !== portraitToken || !url || !el) return;
-                el.src = url; el.style.display = 'block';
-                el.style.filter = '';
-            } catch {}
-        };
-        loadImg(portraitLeftEl,  col0Name);
-        loadImg(portraitImgEl,   col1Name);
-        loadImg(portraitRightEl, col2Name);
-    }
-
-    async function mpdSwapColumnEmotion(col, emotion) {
-        if (typeof getSpriteUrl !== 'function') return;
+    // Swap the expression of whoever stands in panel `col`.
+    function mpdSwapColumnEmotion(col, emotion) {
         const name = mpdColumnSpeakers[col];
         if (!name || isCharacterDead(name) || isSilenced(name)) return;
-        const els = [portraitLeftEl, portraitImgEl, portraitRightEl];
-        const el = els[col];
-        if (!el) return;
-        const tok = ++portraitToken;
-        const url = await getCharSpriteUrl(name, emotion).catch(() => null)
-            ?? await getCharSpriteUrl(name, 'neutral').catch(() => null);
-        if (tok !== portraitToken || !url || !el) return;
-        el.src = url;
+        void mpdSetPanelSprite(col, name, emotion);
     }
 
     function mpdTriggerLock() {
@@ -5184,13 +5289,14 @@ ${historyText}
         mpdUpdateChainCounter();
         new Audio(`${extensionFolderPath}/assets/sfx/trial/locking-column.wav`).play().catch(() => {});
         playSfx?.('chain_trigger');
-        void mpdSwapColumnEmotion(mpdFreeColumn, 'disgust');
+        mpdSwapColumnEmotion(mpdFreeColumn, 'disgust');
 
-        // Column lock VFX: zoom+shake portrait img of the free (shootable) column
-        const _focusEls = [portraitLeftEl, portraitImgEl, portraitRightEl];
-        if (_focusEls[mpdFreeColumn]) _focusEls[mpdFreeColumn].classList.add('mpd-col-focus');
+        // Lock VFX: shake the free (shootable) panel's speaker
+        debateOverlay?.querySelector(`#mpd-col-${mpdFreeColumn}`)?.classList.add('mpd-col-focus');
+        clearTimeout(mpdLockAutoTimer);
+        mpdLockAutoTimer = setTimeout(() => { mpdLockAutoTimer = null; if (mpdLockActive) mpdBreakLock(); }, 9000);
 
-        // Speed-lines radiating from centre of the free column
+        // Speed-lines radiating from the free panel's speaker
         const _colDiv = debateOverlay?.querySelector(`#mpd-col-${mpdFreeColumn}`);
         if (_colDiv) {
             const slWrap = document.createElement('div');
@@ -5209,6 +5315,8 @@ ${historyText}
     }
 
     function mpdBreakLock() {
+        clearTimeout(mpdLockAutoTimer);
+        mpdLockAutoTimer   = null;
         mpdLockActive      = false;
         mpdFreeColumn      = -1;
         mpdChainBreakCount = 0;
@@ -5224,7 +5332,7 @@ ${historyText}
             if (!colEl) continue;
             colEl.classList.add('mpd-chain-break-flash');
             setTimeout(() => colEl.classList.remove('mpd-chain-break-flash'), 450);
-            void mpdSwapColumnEmotion(c, 'anger');
+            mpdSwapColumnEmotion(c, 'anger');
         }
     }
 
@@ -5242,6 +5350,7 @@ ${historyText}
             portraitSlots[c]?.classList.toggle('mpd-locked', locked);
             const colEl = debateOverlay?.querySelector(`#mpd-col-${c}`);
             colEl?.classList.toggle('mpd-key-col', mpdLockActive && c === mpdFreeColumn);
+            if (mpdUse3d) gcp3d?.setPanelDim?.(c, locked ? 0.72 : 0);
         }
         if (reticleEl) reticleEl.dataset.locked = mpdLockActive ? '1' : '0';
     }
@@ -5251,10 +5360,10 @@ ${historyText}
         if (!counter) return;
         // Without Beta Block, or when no lock is active, never show the counter
         if (!mpdSkillBetaBlock || !mpdLockActive) { counter.style.display = 'none'; return; }
-        // Lock is active: show remaining breaks needed above the free column
-        const cw = window.innerWidth / 3;
-        const cx = mpdFreeColumn * cw + cw / 2;
-        counter.style.left    = `${cx}px`;
+        // Lock is active: show remaining breaks needed above the free panel's speaker
+        const [fx, fy] = PANEL_LAYOUT[mpdFreeColumn]?.focus || [0.5, 0.5];
+        counter.style.left    = `${fx * window.innerWidth}px`;
+        counter.style.top     = `${Math.max(90, fy * window.innerHeight - 170)}px`;
         counter.style.display = 'block';
         counter.textContent   = String(mpdBreaksNeeded() - mpdChainBreakCount);
     }
@@ -5262,7 +5371,7 @@ ${historyText}
     function mpdOnRPress() {
         if (nsdIntroPlaying) return;
         if (mpdLockActive) {
-            const col = Math.max(0, Math.min(2, Math.floor((lastCursorX / window.innerWidth) * 3)));
+            const col = mpdPanelAt(lastCursorX, lastCursorY);
             if (col !== mpdFreeColumn) {
                 // Cursor is in a locked column — block and give feedback
                 mpdShowBlockedFeedback(col);
@@ -6236,7 +6345,7 @@ ${historyText}
             if (!isMpd || !mpdLockActive || !(wpEl instanceof HTMLElement)) return false;
             const wpRect = wpEl.getBoundingClientRect();
             const wpCenterX = wpRect.left + wpRect.width / 2;
-            const wpCol = Math.max(0, Math.min(2, Math.floor((wpCenterX / window.innerWidth) * 3)));
+            const wpCol = mpdPanelAt(wpCenterX, wpRect.top + wpRect.height / 2);
             return wpCol !== mpdFreeColumn;
         };
 
@@ -7066,6 +7175,10 @@ JUDGMENT RULES:
         cancelAbsorb();
         // MPD cleanup
         if (mpdLockTimer) { clearTimeout(mpdLockTimer); mpdLockTimer = null; }
+        clearTimeout(mpdLockAutoTimer); mpdLockAutoTimer = null;
+        mpdPlaybackToken++;
+        if (mpdUse3d) gcp3d?.setPanels?.(null);
+        mpdUse3d = false;
         clearMpdRTimers();
         for (let c = 0; c < 3; c++) {
             try { mpdColAnims[c]?.cancel(); } catch {}
@@ -8429,7 +8542,7 @@ JUDGMENT RULES:
                 gcp3d = ctrl;
                 host.classList.add('dangan-courtroom3d-on');
                 document.body.classList.add('dangan-court3d');
-                gcp3d.setTimeScale(currentState === TrialPhases.NON_STOP_DEBATE ? debateDelta : null);
+                gcp3d.setTimeScale((currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) ? debateDelta : null);
                 gcpSync3dCast();
                 if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
                 else gcp3d.cut(gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? Math.round(gcpCurrentFloat), { drift: false });
@@ -8699,7 +8812,7 @@ JUDGMENT RULES:
     function gcp3dSyncCastVisibility() {
         if (!gcp3d) return;
         const stageShown = !!gcpStage && gcpStage.style.display !== 'none';
-        gcp3d.setActorsVisible(stageShown || currentState === TrialPhases.NON_STOP_DEBATE);
+        gcp3d.setActorsVisible(stageShown || currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE);
     }
 
     // Debate sprites are picked by updateDebatePortraits; after a debate, put

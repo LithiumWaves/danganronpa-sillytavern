@@ -361,9 +361,15 @@ async function debate(t, weakSelector, weakText = "") {
     let wnHits = 0;
     await forAbout(16000, async () => {
         if (hit) return;
-        // Mass Panic: a column that steals the focus locks the others until
-        // Space is mashed inside it.
-        const freeCol = await t.centerOf(".mpd-key-col");
+        // Mass Panic: a panel that steals the focus locks the others until
+        // Space is mashed inside it. Panels are full-screen layers clipped
+        // to their shape, so aim at the panel's speaker (--fx / --fy).
+        const freeCol = await t.page.evaluate(() => {
+            const p = document.querySelector(".mpd-key-col");
+            if (!p) return null;
+            const cs = getComputedStyle(p);
+            return { x: parseFloat(cs.getPropertyValue("--fx")) / 100 * innerWidth, y: parseFloat(cs.getPropertyValue("--fy")) / 100 * innerHeight };
+        });
         if (freeCol) {
             await t.glide(freeCol.x, freeCol.y, 220);
             for (let i = 0; i < 6; i++) { await t.page.keyboard.press(" "); await t.sleep(110); }

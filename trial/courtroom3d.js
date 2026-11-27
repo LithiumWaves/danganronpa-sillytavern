@@ -312,7 +312,12 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         cam.up.set(0, 1, 0);
         cam.lookAt(rig.look);
         if (rig.roll) cam.rotateZ(rig.roll);
-        if (cam.fov !== rig.fov) { cam.fov = rig.fov; cam.updateProjectionMatrix(); }
+        // Split-screen panels frame their subject smaller (wider lens) and
+        // off-centre (view offset), so it sits in the panel's own area.
+        const fov = ch.fovScale && ch.fovScale !== 1
+            ? THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(rig.fov) / 2) / ch.fovScale))
+            : rig.fov;
+        if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
     }
 
     function chStep(ch, dt) {
@@ -426,8 +431,127 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         if (disposed) return;
         applyRig();
         if (isPaused?.()) return;
-        renderer.render(scene, camera);
+        if (split) renderSplit();
+        else renderer.render(scene, camera);
         projectActors();
+    }
+
+    // ── Split screen (Mass Panic Debate) ──────────────────────────────────
+    // Each panel has its own camera channel, rendered full-size into its own
+    // target; one full-screen pass then picks the panel for every pixel from
+    // two slash lines (normalised screen space, y down; same rule as
+    // vfx/mpdPanels.js panelAtNorm), dims chained panels and draws the slashes.
+    let split = null; // { chans, rts, mat, quadScene, quadCam }
+
+    const SPLIT_VERT = `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    const SPLIT_FRAG = `
+        uniform sampler2D t0;
+        uniform sampler2D t1;
+        uniform sampler2D t2;
+        uniform vec4 l1;
+        uniform vec4 l2;
+        uniform vec2 res;
+        uniform vec3 dim;
+        uniform float bw;
+        varying vec2 vUv;
+        float side(vec4 l, vec2 p) { return (l.z - l.x) * (p.y - l.y) - (l.w - l.y) * (p.x - l.x); }
+        float pxDist(vec4 l, vec2 p) {
+            vec2 a = l.xy * res, b = l.zw * res, q = p * res, d = b - a;
+            return abs(d.x * (q.y - a.y) - d.y * (q.x - a.x)) / max(length(d), 1e-4);
+        }
+        void main() {
+            vec2 p = vec2(vUv.x, 1.0 - vUv.y);
+            float s1 = side(l1, p);
+            vec4 c;
+            float dm;
+            if (s1 > 0.0) { c = texture2D(t0, vUv); dm = dim.x; }
+            else if (side(l2, p) < 0.0) { c = texture2D(t1, vUv); dm = dim.y; }
+            else { c = texture2D(t2, vUv); dm = dim.z; }
+            c.rgb *= 1.0 - dm;
+            float d = min(pxDist(l1, p), s1 > 0.0 ? 1e5 : pxDist(l2, p));
+            float edge = 1.0 - smoothstep(bw * 0.5, bw * 0.5 + 1.0, d);
+            vec3 slash = mix(vec3(0.22, 0.0, 0.02), vec3(0.9, 0.06, 0.12), 1.0 - smoothstep(0.0, bw * 0.22, d));
+            gl_FragColor = vec4(mix(c.rgb, slash, edge), 1.0);
+            #include <colorspace_fragment>
+        }`;
+
+    function splitSize() {
+        return renderer.getDrawingBufferSize(new THREE.Vector2());
+    }
+
+    function applyPanelView(ch, size) {
+        const [fx, fy] = ch.focus || [0.5, 0.5];
+        ch.cam.aspect = size.x / Math.max(1, size.y);
+        ch.cam.setViewOffset(size.x, size.y, (0.5 - fx) * size.x, (0.5 - fy) * size.y, size.x, size.y);
+    }
+
+    function renderSplit() {
+        const size = splitSize();
+        for (let i = 0; i < split.chans.length; i++) {
+            const ch = split.chans[i];
+            chApply(ch);
+            renderer.setRenderTarget(split.rts[i]);
+            renderer.render(scene, ch.cam);
+        }
+        renderer.setRenderTarget(null);
+        split.mat.uniforms.res.value.set(size.x, size.y);
+        renderer.render(split.quadScene, split.quadCam);
+    }
+
+    function disposeSplit() {
+        if (!split) return;
+        for (const rt of split.rts) rt.dispose();
+        split.mat.dispose();
+        split.quad.geometry.dispose();
+        split = null;
+        panelChannels = [];
+    }
+
+    // spec: { lines: { slash1: [x0,y0,x1,y1], slash2: [...] },
+    //         panels: [{ focus: [x, y], scale }, ...3] }  or null to end.
+    function setSplit(spec) {
+        disposeSplit();
+        if (!spec || !Array.isArray(spec.panels) || spec.panels.length !== 3) { render(); return false; }
+        const size = splitSize();
+        const from = currentRig();
+        const chans = [], rts = [];
+        for (const layout of spec.panels) {
+            const cam = new THREE.PerspectiveCamera(cfg.fov, camera.aspect, 0.05, ROOM_RADIUS * 20);
+            const ch = makeChannel(cam);
+            ch.focus = layout.focus;
+            ch.fovScale = Number(layout.scale) || 1;
+            applyPanelView(ch, size);
+            chSetShot(ch, () => from);
+            chans.push(ch);
+            rts.push(new THREE.WebGLRenderTarget(size.x, size.y));
+        }
+        const l = spec.lines || {};
+        const mat = new THREE.ShaderMaterial({
+            uniforms: {
+                t0: { value: rts[0].texture },
+                t1: { value: rts[1].texture },
+                t2: { value: rts[2].texture },
+                l1: { value: new THREE.Vector4(...(l.slash1 || [0.5, 0, 0.22, 1])) },
+                l2: { value: new THREE.Vector4(...(l.slash2 || [0.42, 0.4, 1, 0.92])) },
+                res: { value: new THREE.Vector2(size.x, size.y) },
+                dim: { value: new THREE.Vector3(0, 0, 0) },
+                bw: { value: 5 * Math.min(window.devicePixelRatio || 1, 2) },
+            },
+            vertexShader: SPLIT_VERT,
+            fragmentShader: SPLIT_FRAG,
+            depthTest: false,
+            depthWrite: false,
+        });
+        const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+        const quadScene = new THREE.Scene();
+        quadScene.add(quad);
+        split = { chans, rts, mat, quad, quadScene, quadCam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
+        panelChannels = chans;
+        wake();
+        render();
+        return true;
     }
 
     // Extra per-frame work (e.g. the 3D debate text) and keep-alive holds.
@@ -500,11 +624,11 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         { roll: THREE.MathUtils.degToRad(-1.2), dolly: 0.04 },
     ];
     let lastIdle = -1;
-    function idleDrift() {
+    function idleDrift(ch = main) {
         let i;
         do { i = Math.floor(Math.random() * IDLE_DRIFTS.length); } while (i === lastIdle && IDLE_DRIFTS.length > 1);
         lastIdle = i;
-        startDrift(IDLE_DRIFTS[i], 9000);
+        chStartDrift(ch, IDLE_DRIFTS[i], 9000);
     }
 
     function resolveTarget(target) {
@@ -571,6 +695,11 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         renderer.setSize(w, h, false);
         camera.aspect = w / Math.max(1, h);
         camera.updateProjectionMatrix();
+        if (split) {
+            const size = splitSize();
+            for (const rt of split.rts) rt.setSize(size.x, size.y);
+            for (const ch of split.chans) applyPanelView(ch, size);
+        }
     }
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { resize(); render(); }) : null;
     ro?.observe(container);
@@ -736,6 +865,39 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         },
         stopDrift() { main.drift = null; render(); },
 
+        // ── Split screen (Mass Panic Debate) ──
+        setPanels(spec) { return setSplit(spec); },
+        panelsActive() { return !!split; },
+        // Hard cut panel `i` to a dialogue framing of `target`, then a slow drift.
+        panelCut(i, target, { drift: withDrift = true } = {}) {
+            const ch = split?.chans[i];
+            const r = ch && resolveTarget(target);
+            if (!r) return false;
+            chSetShot(ch, () => r);
+            ch.drift = null;
+            if (withDrift) idleDrift(ch);
+            else render();
+            return true;
+        },
+        // Fast move along the ring in panel `i` to `target`.
+        panelSwoop(i, target, { duration = 420 } = {}) {
+            const ch = split?.chans[i];
+            const endRig = ch && resolveTarget(target);
+            if (!endRig) return false;
+            chSetShot(ch, makeSwoop(chCurrent(ch), endRig, duration), reducedMotion ? 0 : duration);
+            if (reducedMotion) ch.shot.t = duration;
+            ch.drift = null;
+            return true;
+        },
+        // 0 = normal, 1 = black. Chained panels sit around 0.7.
+        setPanelDim(i, amount) {
+            if (!split) return;
+            const d = split.mat.uniforms.dim.value;
+            const v = Math.max(0, Math.min(1, Number(amount) || 0));
+            if (i === 0) d.x = v; else if (i === 1) d.y = v; else if (i === 2) d.z = v;
+            render();
+        },
+
         // Background-only behaviour from v1, kept for callers that still pan by
         // seat index.
         setSeatCount(n) {
@@ -786,6 +948,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             ro?.disconnect();
             window.removeEventListener('resize', onWinResize);
             document.removeEventListener('visibilitychange', onVisibility);
+            disposeSplit();
             for (const a of actors.values()) a.mesh.material.dispose();
             actors.clear();
             planeGeo.dispose();
