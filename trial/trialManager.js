@@ -5,7 +5,7 @@ import { attachCursorSway } from "../vfx/cursorSway.js";
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
-import { playRefuteSequence, preloadRefuteAssets, playStartBanner, playLightningBurst, playVStamp } from "../vfx/nsdRefute.js";
+import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdRefute.js";
 import { createNsdText3d } from "./nsdText3d.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 
@@ -4195,7 +4195,7 @@ ${historyText}
         startConcentrateLoop();
 
         nsdIntroPlaying = true;
-        playNsdPreIntro().then(() => playNsdStart()).then(() => showBulletIntroScreen()).then(() => {
+        playNsdPreIntro().then(() => showBulletIntroScreen()).then(() => {
             nsdIntroPlaying = false;
             if (currentState === TrialPhases.MASS_PANIC_DEBATE) {
                 startMassPanicDebatePlayback();
@@ -4209,14 +4209,6 @@ ${historyText}
                 startDebatePlayback(preparedDebateSections);
             }
         });
-    }
-
-    // "START!" over a fast sweep along the ring (3D), as V3 does after the
-    // Nonstop Debate title and again when a loop restarts.
-    function playNsdStart() {
-        const isMpd = currentState === TrialPhases.MASS_PANIC_DEBATE;
-        if (gcp3d && !isMpd) { gcp3d.ringSweep(); gcp3dSwoopPending = true; }
-        return playStartBanner({ isMpd }).catch(() => {});
     }
 
     // ── Loop-end aside ───────────────────────────────────────────────────
@@ -4306,7 +4298,7 @@ ${historyText}
             if (debateOverlay) debateOverlay.classList.add('nsd-pre-intro');
             // 3D: a real orbit around the courtroom instead of the DOM parade.
             if (gcp3d) {
-                if (currentState === TrialPhases.NON_STOP_DEBATE) { gcp3d.overhead(); gcp3dSwoopPending = true; }
+                if (currentState === TrialPhases.NON_STOP_DEBATE) { gcp3d.orbit(); gcp3dSwoopPending = true; }
                 else gcp3d.wide(0); // Mass Panic Debate keeps its 2D columns over the room
             }
             else paradeController = startSeatingParade();
@@ -5237,6 +5229,7 @@ ${historyText}
             text: part.text,
             isWeakPoint: Boolean(part.isWeakPoint),
             phraseIndex: debatePartIndex,
+            isLastPhrase: debatePartIndex >= parts.length - 1,
             laneY: getLaneY(debatePartIndex),
             weakMarkup: part.weakMarkup,
             whiteNoise: part.isWeakPoint ? (section.whiteNoise || null) : null,
@@ -5253,7 +5246,6 @@ ${historyText}
             }
             if (loopEnded && isNsdLoopAsideOn()) {
                 playNsdLoopAside()
-                    .then(() => (currentState === TrialPhases.NON_STOP_DEBATE ? playNsdStart() : null))
                     .then(() => {
                         nsdIntroPlaying = false;
                         if (currentState === TrialPhases.NON_STOP_DEBATE) playNextChunk();
@@ -5441,7 +5433,7 @@ ${historyText}
         }
     }
 
-    function showStatementPhrase3d({ text, isWeakPoint, phraseIndex, whiteNoise, speakerName, emotion }) {
+    function showStatementPhrase3d({ text, isWeakPoint, phraseIndex, isLastPhrase = true, whiteNoise, speakerName, emotion }) {
         const t3 = getNsdText3d();
         if (!t3) return Promise.resolve();
         if (playbackTimerId) window.clearTimeout(playbackTimerId);
@@ -5491,12 +5483,15 @@ ${historyText}
                     if (cancelled || !isDebateActive()) return;
                     const c = handle.screenCenter();
                     if (!c) return;
-                    // The weak-point line lands with a lightning burst (V3).
-                    if (isWeakPoint) playLightningBurst(c.x, c.y);
                     if (isWeakPoint && whiteNoise) spawnWhiteNoiseAround(whiteNoise, c.x, c.y);
                 });
                 // Reading time on the debate clock (slow-mo / hit-stop aware).
-                const hold = (handle.entrance === 'flip' ? 1200 : 950) + (isWeakPoint ? 2700 : 1500) + plainLen * 38;
+                // A statement's phrases follow each other closely; only the
+                // last one holds for the full reading time.
+                const entranceMs = handle.entrance === 'flip' ? 720 : 600;
+                const hold = isLastPhrase
+                    ? entranceMs + (isWeakPoint ? 2400 : 1500) + plainLen * 30
+                    : entranceMs + 420 + plainLen * 14;
                 let elapsed = 0;
                 let last = performance.now();
                 const tick = (now) => {
@@ -5514,9 +5509,9 @@ ${historyText}
         });
     }
 
-    function showStatementChunk({ text, isWeakPoint, phraseIndex = 0, laneY, weakMarkup, whiteNoise, speakerName, emotion }) {
+    function showStatementChunk({ text, isWeakPoint, phraseIndex = 0, isLastPhrase = true, laneY, weakMarkup, whiteNoise, speakerName, emotion }) {
         if (!debateOverlay) return Promise.resolve();
-        if (gcp3d) return showStatementPhrase3d({ text, isWeakPoint, phraseIndex, whiteNoise, speakerName, emotion });
+        if (gcp3d) return showStatementPhrase3d({ text, isWeakPoint, phraseIndex, isLastPhrase, whiteNoise, speakerName, emotion });
 
         if (playbackTimerId) window.clearTimeout(playbackTimerId);
         playbackTimerId = null;

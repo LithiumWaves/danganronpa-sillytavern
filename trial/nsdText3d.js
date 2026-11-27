@@ -5,8 +5,8 @@
 // around the speaker, each flying in its own way (letters tightening into
 // place, rushing in from the camera, sweeping in from behind the cast, a
 // mirrored flip for the weak-point line, vertical columns dropping in). The
-// text lives in the scene, so it drifts with the camera and the cast can pass
-// in front of it.
+// text lives in the scene, so it drifts with the camera; it is drawn on top of
+// the room and the cast so it never clips into them.
 //
 // Each phrase is drawn once into a canvas (the same word sizes / tilts /
 // vertical layouts as the 2D statements, vfx/nsdStatementLayout.js), then cut
@@ -25,7 +25,7 @@ const MAX_ATLAS = 2048;
 const STROKE_EM = 0.14;
 const TEXT_HEIGHT_FRAC = 0.072;  // tier-1 line height as a fraction of the screen
 const ENTRANCES = ["track", "camera", "behind"];
-const ENTRANCE_MS = { track: 950, camera: 850, behind: 1050, flip: 1200, drop: 800 };
+const ENTRANCE_MS = { track: 560, camera: 520, behind: 620, flip: 720, drop: 480 };
 
 // Where phrases settle, in normalised screen space of the speaker's shot
 // (x right, y up, -1..1). Picked in order so a section's phrases don't stack.
@@ -178,7 +178,9 @@ export function createNsdText3d(court) {
         const tex = new THREE.CanvasTexture(atlas.canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = 4;
-        const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0 });
+        // Drawn over everything (no depth test): the text never cuts into the
+        // cast or the room, even while it flies in from behind them.
+        const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, opacity: 0 });
 
         const basis = shotBasis(speaker);
         const vertical = layout.layout === "vertical";
@@ -229,7 +231,7 @@ export function createNsdText3d(court) {
             const m = new THREE.Mesh(geo, mat);
             m.position.set(((g.x0 + g.x1) / 2 - atlas.blockCx) * k, -((g.y0 + g.y1) / 2 - atlas.blockCy) * k, 0);
             m.userData = { rest: m.position.clone(), word: g.word, kind: atlas.words[g.word].kind, idx: i };
-            m.renderOrder = 10;
+            m.renderOrder = 1000;
             tilt.add(m);
             return m;
         });

@@ -1,12 +1,12 @@
 // trial/courtroom3d.js
 //
 // Optional 3D courtroom for the Class Trial. A user-supplied glTF/GLB room is
-// drawn with WebGL, the cast stand in it as camera-facing billboards behind
-// the podium railing, and a small "director" moves the camera the way
-// Danganronpa does: hard cuts to a waist-up framing of whoever is talking,
-// slow drifts while they talk, an orbit around the ring for the Nonstop Debate
-// intro, fast swoops along the ring between debate speakers, and a low angle
-// on Monokuma's throne.
+// drawn with WebGL, the cast stand in it as flat sprites behind the podium
+// railing, all facing the centre of the ring, and a small "director" moves the
+// camera the way Danganronpa does: hard cuts to a waist-up framing of whoever
+// is talking, slow drifts while they talk, an orbit around the ring for the
+// Nonstop Debate intro, fast swoops along the ring between debate speakers,
+// and a level shot of Monokuma on his throne.
 //
 // Three.js is vendored (vendor/three) and only imported the first time 3D
 // mode is used, so the extension pays nothing for it while the option is off.
@@ -231,6 +231,9 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         const r = actorRadius(a);
         const h = actorHeight(a);
         a.mesh.position.set(Math.sin(ang) * r, actorBase(a), Math.cos(ang) * r);
+        // Everyone faces the centre of the ring (no billboarding), so the
+        // cast keeps a fixed orientation as the camera moves around them.
+        a.mesh.rotation.set(0, Math.atan2(-a.mesh.position.x, -a.mesh.position.z), 0);
         a.mesh.scale.set(h * (a.aspect || 0.6), h, 1);
     }
 
@@ -390,11 +393,6 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
     function render() {
         if (disposed) return;
         applyRig();
-        // Billboards turn around Y to face the camera.
-        for (const a of actors.values()) {
-            const m = a.mesh;
-            m.rotation.set(0, Math.atan2(camera.position.x - m.position.x, camera.position.z - m.position.z), 0);
-        }
         if (isPaused?.()) return;
         renderer.render(scene, camera);
         projectActors();
@@ -600,39 +598,6 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         wide(target) {
             const ang0 = angleOfTarget(target);
             setShot((t) => wideRig(ang0 + cfg.direction * (t / 1000) * THREE.MathUtils.degToRad(2.5)), 0, true);
-            drift = null;
-        },
-        // High above the podium ring looking steeply down, turning slowly
-        // (V3's Nonstop Debate title shot). Runs until replaced.
-        overhead({ degPerSec = 14 } = {}) {
-            setShot((t) => {
-                const ang = cfg.direction * (t / 1000) * THREE.MathUtils.degToRad(degPerSec);
-                const sx = Math.sin(ang), sz = Math.cos(ang);
-                return {
-                    // Not quite straight down: flat sprites seen from directly
-                    // above look like cut-outs lying on the floor.
-                    pos: new THREE.Vector3(-sx * 3.4, 6.2, -sz * 3.4),
-                    look: new THREE.Vector3(sx * 0.7, 0.5, sz * 0.7),
-                    roll: 0,
-                    fov: 62,
-                };
-            }, 0, true);
-            drift = null;
-        },
-        // Low and close to the podiums, panning fast along the ring so the
-        // cast streams past (V3's "START!" sweep). Runs until replaced.
-        ringSweep({ degPerSec = 75, startTarget } = {}) {
-            const ang0 = startTarget !== undefined ? angleOfTarget(startTarget) : Math.random() * Math.PI * 2;
-            setShot((t) => {
-                const ang = ang0 + cfg.direction * (t / 1000) * THREE.MathUtils.degToRad(degPerSec);
-                const ahead = ang + cfg.direction * 0.75;
-                return {
-                    pos: new THREE.Vector3(Math.sin(ang) * 0.9, 2.15, Math.cos(ang) * 0.9),
-                    look: new THREE.Vector3(Math.sin(ahead) * cfg.charDistance, 1.55, Math.cos(ahead) * cfg.charDistance),
-                    roll: THREE.MathUtils.degToRad(-4 * cfg.direction),
-                    fov: 56,
-                };
-            }, 0, true);
             drift = null;
         },
         // Continuous orbit around the room (Nonstop Debate intro). Runs until

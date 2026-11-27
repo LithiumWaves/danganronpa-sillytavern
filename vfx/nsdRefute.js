@@ -141,38 +141,6 @@ function lightning(layer, x, y, sceneEl, isMpd) {
     svg.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 520, fill: "forwards" });
 }
 
-// "START!" in the brush font with RGB glitch bars, before the first
-// statement (and when a loop restarts). Resolves when it's gone.
-export async function playStartBanner({ isMpd = false } = {}) {
-    await Promise.race([loadBrushFont(), new Promise(r => setTimeout(r, 400))]);
-    const layer = el("div", `position:fixed;inset:0;pointer-events:none;z-index:${Z - 2};overflow:hidden;`, document.body);
-    const tint = isMpd ? "#ff5a6e" : "#46d9ff";
-    for (let i = 0; i < 3; i++) {
-        const bar = el("div", `position:absolute;left:0;right:0;top:${rand(0.2, 0.75) * 100}%;height:${rand(4, 14)}px;
-            background:linear-gradient(90deg, transparent, ${["#ff2bd6", "#2bffea", "#fff04a"][i]} 20%, ${tint} 60%, transparent);
-            mix-blend-mode:screen;opacity:0;`, layer);
-        bar.animate([
-            { opacity: 0, transform: "translateX(-30%)" },
-            { opacity: 0.9, transform: "translateX(0%)", offset: 0.25 },
-            { opacity: 0, transform: "translateX(25%)" },
-        ], { duration: 520, delay: i * 90, easing: "ease-out", fill: "forwards" });
-    }
-    const word = el("div", `position:absolute;left:50%;top:50%;font-family:"${BRUSH_FAMILY}","Spell of Asia",cursive;
-        font-size:min(17vw,24vh);line-height:1;color:${tint};white-space:nowrap;
-        text-shadow:0 0 18px ${tint}, 0 0 46px rgba(0,0,0,.55), 4px 4px 0 rgba(10,20,60,.85);
-        transform:translate(-50%,-50%) rotate(-6deg);`, layer);
-    word.textContent = "START!";
-    const dur = reducedMotion() ? 600 : 950;
-    word.animate([
-        { opacity: 0, transform: "translate(-50%,-50%) rotate(-6deg) scale(1.6)", filter: "blur(8px)" },
-        { opacity: 1, transform: "translate(-50%,-50%) rotate(-6deg) scale(1)", filter: "blur(0)", offset: 0.22 },
-        { opacity: 1, transform: "translate(-48%,-50%) rotate(-6deg) scale(1.03)", offset: 0.78 },
-        { opacity: 0, transform: "translate(-40%,-50%) rotate(-6deg) scale(1.08)", filter: "blur(4px)" },
-    ], { duration: dur, easing: "ease-out", fill: "forwards" });
-    await new Promise(r => setTimeout(r, dur));
-    layer.remove();
-}
-
 // A big red brush "V" slammed onto the screen (V-Refute / V-Agree / V-Lie).
 function slamV(parent, label = "") {
     const box = el("div", `position:fixed;left:13%;top:50%;transform:translate(-50%,-50%);pointer-events:none;
@@ -200,13 +168,6 @@ export function playVStamp(label) {
     const layer = el("div", `position:fixed;inset:0;pointer-events:none;z-index:${Z - 1};`, document.body);
     slamV(layer, label);
     setTimeout(() => layer.remove(), 1600);
-}
-
-// Stand-alone burst + bolts (the weak-point line lands with one in V3).
-export function playLightningBurst(x, y) {
-    const layer = el("div", `position:fixed;inset:0;pointer-events:none;z-index:45;`, document.body);
-    lightning(layer, x, y, null, false);
-    setTimeout(() => layer.remove(), 800);
 }
 
 // ── 4. Counter cut-in ───────────────────────────────────────────────────────
