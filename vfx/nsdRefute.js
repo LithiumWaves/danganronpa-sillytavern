@@ -770,7 +770,7 @@ export async function playRefuteSequence({
     // shatters itself in the scene).
     shatter = null,
     // V-Refute: the shot struck the V-Point, so the yellow V lights up behind
-    // the lettering and a red "V" slams onto the cut-in. Without it, no V.
+    // the lettering. Without it, no V.
     vStamp = false,
     // Mass Panic: CSS clip-path of the panel that was hit; it cracks into
     // lasers and glass before the Counter cut-in.
@@ -839,7 +839,6 @@ export async function playRefuteSequence({
             playVoice?.(); // "No, that's wrong!" (when the player set one) as the banner appears
             cutin = buildCutin(layer, { isMpd, vPoint: vStamp });
             await animateCutinIn(cutin, token, isMpd);
-            if (vStamp) slamV(layer);
             skipArmed = true;
             await token.delay(1150);
         }
