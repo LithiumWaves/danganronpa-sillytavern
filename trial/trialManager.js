@@ -7,6 +7,7 @@ import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
 import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdRefute.js";
 import { createNsdText3d } from "./nsdText3d.js";
+import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 
 export const TrialPhases = {
@@ -269,6 +270,8 @@ export function createTrialManager(deps) {
     let nsdIntroPlaying = false;     // true during pre-intro + bullet intro — blocks fires
     let nsdAsidePlaying = false;     // loop-end protagonist aside: debate clock stopped
     let nsdText3d = null;            // 3D debate text layer (trial/nsdText3d.js)
+    let trialSkin = null;            // per-game trial chrome (trial/trialSkin.js)
+    let sidePanelPinHandler = null;  // click on a side panel's edge tab pins it open
     let gcp3dPortraitObserver = null; // mirrors the debate portrait onto the 3D speaker
     let vPointRaf = 0;               // V-Points: reveal loop, dot, lines, last shown spot, hits
     let vPointDot = null;
@@ -1249,6 +1252,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         const name = String(rawName || '').trim();
 
         if (isPlaceholderSpeakerName(name)) {
+            trialSkin?.setSpeaker({ visible: false });
             sticker.classList.remove('visible');
             sticker.querySelector('.dgn-speaker-img').style.backgroundImage = '';
             trialSpeakerLastName = '';
@@ -1288,6 +1292,9 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 ? mugshotUrl
                 : await getCharSpriteUrl(name, 'neutral').catch(() => null);
             if (myToken !== trialSpeakerToken) return;
+            // The game-styled trial UIs show the same face in their cut-in
+            // (THH puts Monokuma's on the right).
+            trialSkin?.setSpeaker({ name, displayName, url: url || '', right: isMonokuma(name) });
             const imgEl = sticker.querySelector('.dgn-speaker-img');
             imgEl.style.backgroundImage = url ? `url("${url.replace(/"/g, '\\"')}")` : '';
         } catch {}
@@ -1303,6 +1310,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
     function refreshTrialBadge() {
         const numEl = document.querySelector('#dangan-trial-badge .dgn-badge-num');
         if (numEl) numEl.textContent = getChapterBadgeText();
+        trialSkin?.refreshChapter();
     }
 
     function mountTrialAesthetic() {
@@ -1352,6 +1360,22 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 <div class="dgn-speaker-name"></div>
             `;
             document.body.appendChild(sticker);
+        }
+
+        // Per-game trial chrome (THH / SDR2 / V3 text box styles).
+        if (!trialSkin) {
+            trialSkin = mountTrialSkin({ getChapterIndex: () => Number(extensionSettings?.[extensionName]?.chapterIndex ?? 0) });
+        }
+        // The side panels sit as tabs on the screen edges and slide out on
+        // hover; clicking a tab pins its panel open (and clicking it again
+        // lets it tuck away). Clicks on the tab land on the panel itself.
+        if (!sidePanelPinHandler) {
+            sidePanelPinHandler = (e) => {
+                const panel = e.target;
+                if (!(panel instanceof HTMLElement) || !panel.classList.contains('dgn-side-panel')) return;
+                panel.classList.toggle('ts-pinned');
+            };
+            document.addEventListener('click', sidePanelPinHandler, true);
         }
 
         // Subscribe to VN nameplate updates so the sticker follows the active speaker.
@@ -1416,6 +1440,12 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         document.getElementById('dangan-trial-frame')?.remove();
         document.getElementById('dangan-trial-badge')?.remove();
         document.getElementById('dangan-trial-speaker-sticker')?.remove();
+        trialSkin?.destroy();
+        trialSkin = null;
+        if (sidePanelPinHandler) {
+            document.removeEventListener('click', sidePanelPinHandler, true);
+            sidePanelPinHandler = null;
+        }
         uninstallBgmAccordion();
         if (trialSpeakerObserver) {
             trialSpeakerObserver.disconnect();

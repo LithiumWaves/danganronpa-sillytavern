@@ -1,0 +1,666 @@
+/* Class Trial UIs per game, and a tidier trial screen.
+
+   The dialogue box follows the text box style the player picked
+   (<body data-dangan-vn-skin>): Trigger Happy Havoc, Goodbye Despair and
+   Killing Harmony each get their own trial look, built on the shared VN box
+   DOM plus the pieces trial/trialSkin.js adds (#dangan-trial-skin: cut-in
+   portrait, case tab, banners, frame lines). "current" keeps the neon trial
+   look. body.dangan-ts-on is set while a game look is mounted.
+
+   Every trial (all four styles) is also decluttered: the SillyTavern top bar
+   slides away (hover the top edge to bring it back), the box buttons only
+   show while the box is hovered, and the side panels tuck into edge tabs. */
+
+
+@font-face {
+    font-family: "DanganTrialBrush";
+    src: url("../../../assets/fonts/emotion/Spell%20of%20Asia.ttf") format("truetype");
+    font-display: swap;
+}
+
+/* ── Decluttering, every style ─────────────────────────────────────────── */
+
+/* SillyTavern's top bar: out of the way, back while the top edge (or the bar
+   itself) is hovered, and while one of its drawers is open (index.js keeps
+   dangan-stbar-peek on then). The hover strip is #dangan-stbar-hotzone. */
+body.dangan-trial-active #dangan-stbar-hotzone {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 8px;
+    z-index: 10000;
+}
+body.dangan-trial-active #top-settings-holder {
+    transition: transform 220ms ease !important;
+}
+body.dangan-trial-active:not(.dangan-stbar-peek) #top-settings-holder {
+    transform: translateY(calc(-100% - 8px)) !important;
+}
+
+/* Line counter: never in a trial. */
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-position {
+    display: none !important;
+}
+
+/* Box buttons float above the box and only show while it's hovered or
+   focused (or after the ☰ MENU toggle on touch screens). */
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame {
+    overflow: visible !important;
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-controls,
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-nav {
+    position: absolute !important;
+    top: auto !important;
+    right: 8px !important;
+    left: auto !important;
+    margin: 0 !important;
+    padding: 0 0 6px !important;
+    display: flex !important;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    width: auto !important;
+    max-width: calc(100% - 16px);
+    z-index: 3;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 160ms ease 300ms, visibility 0s linear 460ms;
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-controls { bottom: 100% !important; }
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-nav { bottom: calc(100% + 34px) !important; }
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-input { display: none !important; }
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-footer {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-progress {
+    position: absolute !important;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px !important;
+    border-radius: 0 !important;
+    z-index: 1;
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame.chrome-open :is(.dangan-vn-controls, .dangan-vn-nav),
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame:not(.chrome-hidden):focus-within :is(.dangan-vn-controls, .dangan-vn-nav) {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 160ms ease, visibility 0s;
+}
+@media (hover: hover) {
+    body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame:not(.chrome-hidden):hover :is(.dangan-vn-controls, .dangan-vn-nav) {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+        transition: opacity 160ms ease, visibility 0s;
+    }
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-chrome-toggle {
+    display: inline-flex !important;
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    z-index: 3;
+    height: 24px;
+    padding: 0 8px;
+    font-size: 10px;
+    opacity: 0.75;
+}
+@media (hover: hover) and (pointer: fine) {
+    body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame:not(.chrome-hidden) .dangan-vn-chrome-toggle {
+        display: none !important;
+    }
+}
+
+/* Neon frame overlay: quieter in the "current" style, gone in the game ones. */
+body.dangan-trial-active #dangan-trial-frame .dgn-frame-img {
+    opacity: 0.3;
+}
+body.dangan-trial-active.dangan-ts-on #dangan-trial-frame,
+body.dangan-trial-active.dangan-ts-on #dangan-trial-badge,
+body.dangan-trial-active.dangan-ts-on #dangan-trial-speaker-sticker {
+    display: none !important;
+}
+
+/* Side panels as edge tabs, both on the right edge (TRIAL above CONTROLS)
+   so they never cover the game styles' cut-ins on the left. Hover a tab to
+   slide its panel out; click the tab to pin it open. While a panel is out,
+   an invisible strip keeps the hover alive over where its tab was, since a
+   collapsed panel is only a header tall. */
+body.dangan-trial-active .dgn-side-panel {
+    transition: transform 260ms ease;
+}
+body.dangan-trial-active #dangan-bgm-panel {
+    left: auto !important;
+    right: 0 !important;
+}
+body.dangan-trial-active :is(#dangan-bgm-panel, #dangan-trial-pre-debate-notif):not(:hover):not(:focus-within):not(.ts-pinned) {
+    transform: translateX(100%);
+}
+body.dangan-trial-active :is(#dangan-bgm-panel, #dangan-trial-pre-debate-notif)::after {
+    position: absolute;
+    right: 100%;
+    width: 26px;
+    padding: 14px 0;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--dgn-panel-bg);
+    border: 1.5px solid var(--dgn-panel-border);
+    border-right: none;
+    box-shadow: var(--dgn-panel-glow);
+    color: var(--dgn-neon);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 11px;
+    letter-spacing: 0.2em;
+    text-shadow: 0 0 6px var(--dgn-neon-soft);
+    cursor: pointer;
+    pointer-events: auto;
+}
+body.dangan-trial-active #dangan-trial-pre-debate-notif::after {
+    content: "TRIAL";
+    top: 48px;
+}
+body.dangan-trial-active #dangan-bgm-panel::after {
+    content: "CONTROLS";
+    top: 150px;
+}
+/* Out of the way while its panel is out (the hover strip below keeps the
+   panel open, and a click there still pins it). */
+body.dangan-trial-active :is(#dangan-bgm-panel, #dangan-trial-pre-debate-notif):is(:hover, :focus-within, .ts-pinned)::after {
+    visibility: hidden;
+}
+body.dangan-trial-active :is(#dangan-bgm-panel, #dangan-trial-pre-debate-notif):is(:hover, :focus-within, .ts-pinned)::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: calc(100% + 26px);
+    z-index: -1;
+    pointer-events: auto;
+}
+body.dangan-trial-active #dangan-trial-pre-debate-notif:is(:hover, :focus-within, .ts-pinned)::before { height: 150px; }
+body.dangan-trial-active #dangan-bgm-panel:is(:hover, :focus-within, .ts-pinned)::before { height: 290px; }
+
+/* The game chrome (and the 2D-cast drift text) steps aside for minigames. */
+body.dangan-trial-active:is(.dangan-minigame-active, .dangan-nsd-running, .dangan-mpd-active, .dangan-rs-active) #dangan-trial-skin,
+body.dangan-trial-active:is(.dangan-minigame-active, .dangan-nsd-running, .dangan-mpd-active, .dangan-rs-active) #dangan-trial-skin-back {
+    display: none !important;
+}
+
+#dangan-trial-skin {
+    position: fixed;
+    inset: 0;
+    z-index: 9991;
+    pointer-events: none;
+    overflow: hidden;
+}
+body.dangan-ts-nospeaker #dangan-trial-skin :is(.ts-cutin, .ts-name) {
+    opacity: 0;
+}
+#dangan-trial-skin :is(.ts-cutin, .ts-name) {
+    transition: opacity 160ms ease;
+}
+#dangan-trial-skin .ts-cutin-face img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 0%;
+}
+#dangan-trial-skin .ts-cutin-face img:not([src]) {
+    visibility: hidden;
+}
+
+@keyframes danganTsScroll {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+}
+.dangan-trial-skin .ts-marquee-track,
+#dangan-trial-skin-back .ts-marquee-track {
+    display: flex;
+    width: max-content;
+    white-space: nowrap;
+    animation: danganTsScroll 30s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .dangan-trial-skin .ts-marquee-track,
+    #dangan-trial-skin-back .ts-marquee-track {
+        animation: none;
+    }
+}
+
+
+/* ── Shared box base for the game styles ────────────────────────────────── */
+/* Full-width bars along the bottom, sitting on the typing bar. */
+
+body.dangan-trial-active.dangan-ts-on #dangan-vn-overlay .dangan-vn-frame,
+body.dangan-trial-active.dangan-ts-on #dangan-vn-overlay .dangan-vn-frame.dangan-vn-custom-pos {
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    transform: none !important;
+    bottom: var(--dgn-input-height, 44px) !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    animation: none !important;
+    clip-path: none !important;
+}
+body.dangan-trial-active.dangan-ts-on #dangan-vn-overlay .dangan-vn-header {
+    margin: 0 !important;
+    position: relative;
+}
+body.dangan-trial-active.dangan-ts-on #dangan-vn-overlay .dangan-vn-nameplate {
+    display: block !important;
+    position: static !important;
+    animation: none !important;
+    filter: none !important;
+    text-shadow: none !important;
+    background: none !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    text-transform: none !important;
+}
+body.dangan-trial-active.dangan-ts-on #dangan-vn-overlay .dangan-vn-text-wrap {
+    margin: 0 !important;
+    overflow-y: auto;
+    max-height: none !important;
+}
+body.dangan-trial-active.dangan-ts-on #dangan-vn-overlay .dangan-vn-text {
+    min-height: 0 !important;
+    padding-top: 0 !important;
+    color: #fff;
+}
+body.dangan-trial-active.dangan-ts-on #dangan-vn-overlay .dangan-vn-advance {
+    display: none !important;
+}
+/* Typing bar: a slim strip under the box, in the style's colours. */
+body.dangan-trial-active.dangan-ts-on #send_form,
+body.dangan-trial-active.dangan-ts-on #form_sheld {
+    box-shadow: none !important;
+    border: 0 !important;
+}
+
+
+/* ── Trigger Happy Havoc ────────────────────────────────────────────────── */
+/* Grey name strip over a dark text strip; arched cut-in with the red
+   "CASE 01" band (Monokuma's on the right); a huge faint arched watermark. */
+
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] {
+    --ts-thh-name-h: 34px;
+    --ts-thh-text-h: 128px;
+    --ts-thh-cutin-w: clamp(150px, 17vw, 240px);
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-header {
+    height: var(--ts-thh-name-h);
+    display: flex !important;
+    align-items: center;
+    justify-content: flex-start !important;
+    padding: 0 24px 0 calc(var(--ts-thh-cutin-w) + 18px) !important;
+    background: linear-gradient(180deg, rgba(232, 232, 232, 0.92), rgba(196, 196, 196, 0.88));
+    border-top: 1px solid rgba(255, 255, 255, 0.7);
+    box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+body.dangan-trial-active.dangan-ts-on.dangan-ts-right[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-header {
+    justify-content: flex-end !important;
+    padding: 0 calc(var(--ts-thh-cutin-w) + 18px) 0 24px !important;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-nameplate {
+    font: 800 19px/1 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
+    letter-spacing: 0.02em !important;
+    color: #1d1d1d !important;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-text-wrap {
+    height: var(--ts-thh-text-h);
+    padding: 16px 6vw 14px 4vw !important;
+    background: linear-gradient(180deg, rgba(26, 26, 30, 0.8), rgba(14, 14, 18, 0.88));
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-text {
+    font: 600 clamp(15px, 1.75vw, 25px)/1.5 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
+    letter-spacing: 0.01em;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #send_form {
+    background: rgba(14, 14, 18, 0.92) !important;
+}
+
+#dangan-trial-skin.ts-thh .ts-watermark {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 78vh;
+}
+#dangan-trial-skin.ts-thh .ts-watermark svg {
+    width: 100%;
+    height: 100%;
+}
+#dangan-trial-skin.ts-thh .ts-watermark text {
+    font: 800 124px "M PLUS Rounded 1c", "Noto Sans", sans-serif;
+    letter-spacing: 8px;
+    fill: rgba(255, 255, 255, 0.1);
+    stroke: rgba(255, 255, 255, 0.08);
+    stroke-width: 2px;
+}
+#dangan-trial-skin.ts-thh .ts-cutin {
+    position: absolute;
+    left: 0;
+    bottom: calc(var(--dgn-input-height, 44px) + var(--ts-thh-name-h, 34px) + var(--ts-thh-text-h, 128px));
+    width: var(--ts-thh-cutin-w, 220px);
+    height: calc(var(--ts-thh-cutin-w, 220px) * 1.28);
+}
+body.dangan-ts-right #dangan-trial-skin.ts-thh .ts-cutin {
+    left: auto;
+    right: 0;
+    transform: scaleX(-1);
+}
+body.dangan-ts-right #dangan-trial-skin.ts-thh .ts-cutin-face img,
+body.dangan-ts-right #dangan-trial-skin.ts-thh .ts-cutin-case {
+    transform: scaleX(-1);
+}
+#dangan-trial-skin.ts-thh .ts-cutin-arc {
+    position: absolute;
+    inset: 0;
+    border-top: 30px solid #ec4b1d;
+    border-right: 30px solid #ec4b1d;
+    border-radius: 0 62% 0 0 / 0 44% 0 0;
+    box-shadow: inset -3px 3px 0 rgba(0, 0, 0, 0.25), 2px -2px 0 rgba(255, 140, 90, 0.5);
+}
+#dangan-trial-skin.ts-thh .ts-cutin-case {
+    position: absolute;
+    top: -26px;
+    right: 4px;
+    display: inline-block;
+    transform-origin: right top;
+    font: 800 20px/1 "M PLUS Rounded 1c", "Noto Sans", sans-serif;
+    letter-spacing: 0.06em;
+    color: #fff;
+    rotate: 48deg;
+    translate: -14% 40%;
+}
+#dangan-trial-skin.ts-thh .ts-cutin-face {
+    position: absolute;
+    inset: 30px 30px 0 0;
+    overflow: hidden;
+    border-radius: 0 58% 0 0 / 0 40% 0 0;
+    background: #3a3a3e;
+    box-shadow: inset 0 0 0 6px #2a2a2e;
+}
+
+
+/* ── Goodbye Despair ────────────────────────────────────────────────────── */
+/* "CASE | 01" tab, a square cut-in on red speed-stripes, the hollow
+   "CLASS TRIAL" banner scrolling along the top, a red→orange name bar with
+   cream and pink lines under it, and a checkered text area. */
+
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] {
+    --ts-sdr2-name-h: 42px;
+    --ts-sdr2-text-h: 140px;
+    --ts-sdr2-cutin-w: clamp(150px, 18vw, 245px);
+    --ts-sdr2-tab-h: 54px;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-overlay .dangan-vn-header {
+    height: var(--ts-sdr2-name-h);
+    display: flex !important;
+    align-items: center;
+    padding: 0 0 0 24px !important;
+    margin-bottom: 10px !important;
+    background: linear-gradient(90deg, #b5101b 0%, #e2431e 48%, rgba(226, 67, 30, 0.6) 66%, rgba(226, 67, 30, 0) 80%);
+    box-shadow: 0 4px 0 #efe7d2, 0 10px 0 #ff2f80;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-overlay .dangan-vn-nameplate {
+    font: 800 24px/1 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
+    letter-spacing: 0.05em !important;
+    color: #fff !important;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-overlay .dangan-vn-text-wrap {
+    height: var(--ts-sdr2-text-h);
+    padding: 16px 5vw 14px 4vw !important;
+    background-color: rgba(14, 10, 16, 0.9);
+    background-image: repeating-conic-gradient(rgba(255, 255, 255, 0.045) 0 25%, transparent 0 50%);
+    background-size: 128px 128px;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-overlay .dangan-vn-text {
+    font: 700 clamp(15px, 1.65vw, 24px)/1.5 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #send_form {
+    background: rgba(14, 10, 16, 0.94) !important;
+}
+
+#dangan-trial-skin.ts-sdr2 .ts-case-tab {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--ts-sdr2-cutin-w, 220px);
+    height: var(--ts-sdr2-tab-h, 54px);
+    display: flex;
+    align-items: stretch;
+    font: 900 clamp(22px, 2.4vw, 34px)/1 "Orbitron", "Rajdhani", sans-serif;
+    letter-spacing: 0.06em;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+}
+#dangan-trial-skin.ts-sdr2 .ts-case-word {
+    flex: 1.5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(180deg, #4a4a4a, #2e2e2e);
+    color: #f4f4f4;
+    clip-path: polygon(0 0, 100% 0, 84% 100%, 0 100%);
+    margin-right: -14px;
+}
+#dangan-trial-skin.ts-sdr2 .ts-case-num {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #141414;
+    color: #ff2b2b;
+    text-shadow: 0 0 8px rgba(255, 40, 40, 0.45);
+}
+#dangan-trial-skin.ts-sdr2 .ts-marquee {
+    position: absolute;
+    top: 0;
+    left: var(--ts-sdr2-cutin-w, 220px);
+    right: 0;
+    height: var(--ts-sdr2-tab-h, 54px);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+}
+#dangan-trial-skin.ts-sdr2 .ts-marquee-track {
+    font: 900 clamp(32px, 3.6vw, 50px)/1 "Orbitron", "Rajdhani", sans-serif;
+    letter-spacing: 0.04em;
+    color: rgba(255, 255, 255, 0.08);
+    -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.62);
+    animation-duration: 34s;
+}
+#dangan-trial-skin.ts-sdr2 .ts-cutin {
+    position: absolute;
+    left: 0;
+    top: var(--ts-sdr2-tab-h, 54px);
+    width: var(--ts-sdr2-cutin-w, 220px);
+    bottom: calc(var(--dgn-input-height, 44px) + var(--ts-sdr2-name-h, 42px) + 10px + var(--ts-sdr2-text-h, 140px));
+    max-height: calc(var(--ts-sdr2-cutin-w, 220px) * 1.9);
+}
+#dangan-trial-skin.ts-sdr2 .ts-cutin-face {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: repeating-linear-gradient(118deg, #c00f1a 0 15px, #e6242b 15px 30px);
+    box-shadow: inset 0 0 0 4px #fff, 0 0 0 3px #141414;
+}
+
+
+/* ── Killing Harmony ────────────────────────────────────────────────────── */
+/* Magenta neon frame lines, the chapter plate ("1" in brush + CLASS TRIAL),
+   a slanted cut-in with the two-line name under it, a dark text strip with
+   a neon edge, and big outlined "CLASS TRIAL" drifting across the room. */
+
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="v3"] {
+    --ts-v3-col-w: clamp(170px, 19vw, 270px);
+    --ts-v3-text-h: 136px;
+    --ts-v3-neon: #ef4dff;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn-header {
+    display: none !important;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn-text-wrap {
+    height: var(--ts-v3-text-h);
+    padding: 20px 5vw 14px calc(var(--ts-v3-col-w) + 24px) !important;
+    background: linear-gradient(0deg, rgba(4, 2, 14, 0.94), rgba(12, 4, 30, 0.78));
+    border-top: 2px solid var(--ts-v3-neon);
+    box-shadow: 0 -2px 14px rgba(239, 77, 255, 0.55);
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn-text {
+    font: 500 clamp(16px, 1.95vw, 28px)/1.45 "Noto Sans", sans-serif !important;
+    letter-spacing: 0.01em;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="v3"] #send_form {
+    background: rgba(4, 2, 14, 0.95) !important;
+    border-top: 1px solid rgba(239, 77, 255, 0.5) !important;
+}
+
+#dangan-trial-skin.ts-v3::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(4, 0, 16, 0.55) 100%);
+}
+#dangan-trial-skin.ts-v3 .ts-frame-lines {
+    position: absolute;
+    inset: 0;
+}
+#dangan-trial-skin.ts-v3 .ts-frame-lines svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+#dangan-trial-skin.ts-v3 .ts-frame-lines polyline {
+    fill: none;
+    stroke: var(--ts-v3-neon, #ef4dff);
+    stroke-width: 2.2px;
+    vector-effect: non-scaling-stroke;
+    filter: drop-shadow(0 0 4px #ef4dff) drop-shadow(0 0 10px rgba(239, 77, 255, 0.7));
+}
+#dangan-trial-skin.ts-v3 .ts-chapter {
+    position: absolute;
+    left: 14px;
+    top: 7vh;
+    width: calc(var(--ts-v3-col-w, 230px) - 40px);
+    height: 13vh;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    box-sizing: border-box;
+    background: linear-gradient(160deg, rgba(40, 8, 60, 0.85), rgba(14, 4, 28, 0.85));
+    clip-path: polygon(10% 0, 100% 0, 90% 100%, 0 100%);
+    border-left: 3px solid var(--ts-v3-neon, #ef4dff);
+}
+#dangan-trial-skin.ts-v3 .ts-chapter-num {
+    font: 400 min(11vh, 92px)/1 "DanganTrialBrush", "DanganNsdBrush", cursive;
+    color: #ff3fd2;
+    text-shadow: 0 0 10px rgba(255, 63, 210, 0.8);
+}
+#dangan-trial-skin.ts-v3 .ts-chapter-label {
+    font: 700 min(3.2vh, 26px)/1.05 "Orbitron", "Rajdhani", sans-serif;
+    letter-spacing: 0.08em;
+    color: #ff6fe6;
+    text-shadow: 0 0 8px rgba(255, 80, 230, 0.7);
+}
+#dangan-trial-skin.ts-v3 .ts-cutin {
+    position: absolute;
+    left: 10px;
+    top: 22vh;
+    width: var(--ts-v3-col-w, 230px);
+    height: 36vh;
+    filter: drop-shadow(0 0 6px #ef4dff) drop-shadow(0 0 14px rgba(239, 77, 255, 0.6));
+}
+#dangan-trial-skin.ts-v3 .ts-cutin-face {
+    position: absolute;
+    inset: 0;
+    padding: 3px;
+    background: var(--ts-v3-neon, #ef4dff);
+    clip-path: polygon(16% 0, 100% 0, 84% 100%, 0 100%);
+}
+#dangan-trial-skin.ts-v3 .ts-cutin-face img {
+    clip-path: polygon(16% 0, 100% 0, 84% 100%, 0 100%);
+    background: #1a0b2c;
+}
+#dangan-trial-skin.ts-v3 .ts-name {
+    position: absolute;
+    left: 30px;
+    top: calc(22vh + 36vh + 10px);
+    width: var(--ts-v3-col-w, 230px);
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    font: 700 clamp(24px, 3.6vh, 38px)/1.02 "Barlow Condensed", "Rajdhani", sans-serif;
+    letter-spacing: 0.02em;
+    color: #fff;
+    text-shadow: 0 0 6px rgba(0, 0, 0, 0.8), 0 2px 0 rgba(30, 0, 50, 0.9);
+}
+#dangan-trial-skin.ts-v3 .ts-name > span {
+    display: block;
+}
+#dangan-trial-skin.ts-v3 .ts-name > span:last-child {
+    padding-left: 18px;
+}
+#dangan-trial-skin.ts-v3 .ts-name .ts-cap {
+    display: inline;
+    padding: 0;
+    color: #3fe6ff;
+    text-shadow: 0 0 8px rgba(63, 230, 255, 0.8);
+}
+
+/* Behind the 2D cast (the carousel stage is z-index 5); above the 3D room,
+   where it can't get behind the cast, so it is fainter there. */
+#dangan-trial-skin-back {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: 30vh;
+    height: 20vh;
+    z-index: 3;
+    overflow: hidden;
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    opacity: 0.6;
+}
+body.dangan-court3d #dangan-trial-skin-back {
+    opacity: 0.28;
+}
+#dangan-trial-skin-back .ts-marquee-track {
+    font: 900 italic 17vh/1 "Orbitron", "Rajdhani", sans-serif;
+    letter-spacing: 0.06em;
+    color: transparent;
+    -webkit-text-stroke: 2.5px #2fe6ff;
+    filter: drop-shadow(0 0 6px rgba(47, 230, 255, 0.75));
+    animation-duration: 46s;
+}
+
+
+/* ── Phones: smaller bars and cut-ins ───────────────────────────────────── */
+@media (max-width: 700px) {
+    body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] { --ts-thh-text-h: 110px; --ts-thh-cutin-w: 118px; }
+    body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] { --ts-sdr2-text-h: 116px; --ts-sdr2-cutin-w: 112px; --ts-sdr2-tab-h: 40px; }
+    body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="v3"] { --ts-v3-col-w: 120px; --ts-v3-text-h: 120px; }
+    #dangan-trial-skin.ts-thh .ts-watermark text { font-size: 150px; }
+    #dangan-trial-skin.ts-v3 .ts-chapter { width: 112px; padding: 0 8px; gap: 6px; }
+    #dangan-trial-skin.ts-v3 .ts-chapter-num { font-size: 54px; }
+    #dangan-trial-skin.ts-v3 .ts-chapter-label { font-size: 12px; }
+    #dangan-trial-skin.ts-v3 .ts-name { font-size: 20px; }
+}
