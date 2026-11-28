@@ -150,7 +150,9 @@ export function normalizeScenario(raw, { opponent = "" } = {}) {
     });
     lines2.push(makeLine(weakParts.find(hasWeak) || weakParts[weakParts.length - 1], { weak: true }));
 
-    return { opponent: String(raw.opponent || opponent || ""), phase1: lines1, phase2: lines2 };
+    // Danganronpa-like rules: the Truth Blade that cuts the weak point, if named.
+    const blade = clean(asText(raw.blade ?? raw.truthBlade ?? raw.answer ?? ""));
+    return { opponent: String(raw.opponent || opponent || ""), phase1: lines1, phase2: lines2, bladeTitle: blade || null };
 }
 
 // Pull a scenario out of an AI reply: a JSON object (possibly fenced or
@@ -163,7 +165,7 @@ export function parseScenarioText(text) {
             const obj = JSON.parse(s.slice(start, end + 1));
             const p1 = obj.phase1 || obj.attack || obj.phaseOne;
             const p2 = obj.phase2 || obj.comeback || obj.phaseTwo;
-            if (Array.isArray(p1)) return { phase1: p1, phase2: Array.isArray(p2) ? p2 : [] };
+            if (Array.isArray(p1)) return { phase1: p1, phase2: Array.isArray(p2) ? p2 : [], blade: obj.blade ?? obj.truthBlade ?? obj.answer ?? null };
         } catch { /* fall through */ }
     }
     const p1 = [], p2 = [];
@@ -368,4 +370,5 @@ export const BUILTIN_SCENARIO = Object.freeze({
         "I never even knew where it was kept...",
         "I had [[no reason to go to the library]] that night!",
     ],
+    blade: "Monokuma File",
 });

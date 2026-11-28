@@ -2539,3 +2539,24 @@ body.dangan-nsd-aside #dangan-trial-reticle {
 
 /* V-Points: see vpoint.css (vfx/vPointMarker.js). */
 
+
+/* Danganronpa-like rules: a shot that isn't the answer bounces off. */
+.dangan-not-it {
+    position: fixed;
+    z-index: 2147483646;
+    pointer-events: none;
+    transform: translate(-50%, -120%) rotate(-6deg);
+    font-family: "DanganNsdBrush", "Spell of Asia", cursive;
+    font-size: clamp(26px, 5vh, 52px);
+    color: #fff;
+    -webkit-text-stroke: 2px #3a0010;
+    text-shadow: 0 0 14px rgba(255, 40, 80, .9), 3px 3px 0 rgba(30, 0, 10, .8);
+    white-space: nowrap;
+    animation: danganNotIt .9s ease-out forwards;
+}
+@keyframes danganNotIt {
+    0%   { opacity: 0; transform: translate(-50%, -120%) rotate(-6deg) scale(1.6); }
+    18%  { opacity: 1; transform: translate(-50%, -120%) rotate(-6deg) scale(1); }
+    75%  { opacity: 1; transform: translate(-50%, -150%) rotate(-6deg) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -170%) rotate(-6deg) scale(.95); }
+}

@@ -134,6 +134,12 @@ export function createRebuttalShowdownController(deps = {}) {
         const scenario = normalizeScenario(opts.scenario || (opts.phaseOneLines ? { phaseOneLines: opts.phaseOneLines } : null), { opponent: opponentName })
             || normalizeScenario(BUILTIN_SCENARIO, { opponent: opponentName });
         const startPhase = Number(opts.startPhase) === 2 ? 2 : 1;
+        // Danganronpa-like rules: only this blade cuts the weak point.
+        const answer = opts.answer && (opts.answer.bladeTitle || opts.answer.bladeId != null) ? opts.answer : null;
+        const normTitle = (t) => String(t ?? "").toLowerCase().replace(/['‘’]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+        const isAnswer = (b) => !answer || (answer.bladeId != null && b?.id != null
+            ? String(b.id) === String(answer.bladeId)
+            : normTitle(b?.title) === normTitle(answer.bladeTitle));
         const skipIntro = !!opts.skipIntro;
         const blades = (() => {
             const list = (typeof getTruthBullets === "function" ? getTruthBullets() || [] : [])
@@ -144,7 +150,12 @@ export function createRebuttalShowdownController(deps = {}) {
                 { id: "s2", title: "Witness Account", description: "What was seen that night." },
                 { id: "s3", title: "Crime Scene Photo", description: "A photo of the scene." },
             ];
-            return opts.maxBullets ? out.slice(0, opts.maxBullets) : out;
+            let list2 = opts.maxBullets ? out.slice(0, opts.maxBullets) : out;
+            if (answer && !list2.some(isAnswer)) {
+                const hit = out.find(isAnswer);
+                if (hit) list2 = [...list2.slice(0, Math.max(0, list2.length - 1)), hit];
+            }
+            return list2;
         })();
 
         // ── State ───────────────────────────────────────────────────────
@@ -199,7 +210,6 @@ export function createRebuttalShowdownController(deps = {}) {
                     <div class="rs-hp-gauge"><div class="rs-hp-bg"></div><div class="rs-hp-fg-wrap"><div class="rs-hp-fg"></div></div></div>
                     <div class="rs-stars-gauge"><div class="rs-stars-bg"></div><div class="rs-stars-fg-wrap"><div class="rs-stars-fg"></div></div></div>
                 </div>
-                <div class="rs-two-icon" hidden><b>2</b>SLASH</div>
                 <div class="rs-timer">00:00:000</div>
                 <div class="rs-blade">${medallion("blue")}<div class="rs-blade-tag"></div></div>
             </div>
@@ -448,7 +458,6 @@ export function createRebuttalShowdownController(deps = {}) {
             S.lines.push(line);
             positionLine(line);
             sfx("highlight-truth-sword.wav", 0.25);
-            $(".rs-two-icon").hidden = !S.lines.some((l) => l.state === "live" && l.data.hits === 2);
             return line;
         }
         function positionLine(line) {
@@ -464,7 +473,6 @@ export function createRebuttalShowdownController(deps = {}) {
             if (line.state === "dead") return;
             line.state = "dead";
             S.lines = S.lines.filter((l) => l !== line);
-            $(".rs-two-icon").hidden = !S.lines.some((l) => l.state === "live" && l.data.hits === 2);
             line.resolve(how);
         }
         // Glyphs fly off the cut, away from the beam.
@@ -657,11 +665,25 @@ export function createRebuttalShowdownController(deps = {}) {
                     const hit = rects.filter((r) => r && segmentHitsRect(seg[0], seg[1], seg[2], seg[3], r, 4));
                     const cx = hit.reduce((s, r) => s + (r.left + r.right) / 2, 0) / hit.length;
                     const cy = hit.reduce((s, r) => s + (r.top + r.bottom) / 2, 0) / hit.length;
+                    if (!isAnswer(blades[S.blade])) { wrongBlade(weak, cx, cy); return; }
                     win(weak, seg, cx, cy, vPointHit(seg, vMarker.point, 28));
                     return;
                 }
             }
             cut(seg);
+        }
+        // Danganronpa-like rules, wrong blade: it bounces off the weak point.
+        function wrongBlade(line, x, y) {
+            void ensureBrushFont();
+            starburst(x, y, 1.1, "#ffd36a");
+            sfx("sword-clash.wav", 0.9);
+            sfx("assets/monokuma/incorrect-answer.wav", 0.8);
+            line.el.animate([{ translate: "0 0" }, { translate: "-12px 0" }, { translate: "9px 0" }, { translate: "-5px 0" }, { translate: "0 0" }], { duration: 300 });
+            const n = el("div", "rs-not-it rs-brush", root, "That's not it!");
+            n.style.left = `${x}px`;
+            n.style.top = `${y}px`;
+            setTimeout(() => n.remove(), 900);
+            takeDamage();
         }
         // The wide sweep of a drawn Truth Blade along the ray.
         function bladeSweep(seg) {
@@ -914,7 +936,7 @@ export function createRebuttalShowdownController(deps = {}) {
             awardMonocoins?.(8, "rebuttal showdown clear");
             teardown();
             resolveRun(true);
-            try { onWin?.({ blade: { id: blade.id, title: blade.title, description: blade.description }, weakText, opponentName, vPoint: !!isV }); }
+            try { onWin?.({ blade: { id: blade.id, title: blade.title, description: blade.description }, weakText, opponentName, vPoint: !!isV, confirmed: !!answer, reason: answer?.reason || "" }); }
             catch (err) { console.warn("[Dangan][RS] onWin failed:", err); }
         }
         endSession = beginMinigame({ abort: () => abort(), label: "Rebuttal Showdown" });
@@ -931,6 +953,7 @@ export function createRebuttalShowdownController(deps = {}) {
                     if (!playing()) return;
                 } else {
                     setTimeout(startBgm, 200);
+                    void ensureBrushFont();
                     renderBlade();
                 }
                 hud.style.opacity = "1";

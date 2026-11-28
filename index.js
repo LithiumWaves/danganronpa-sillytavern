@@ -98,7 +98,7 @@ import { createChooseCharacterController } from "./vfx/chooseCharacter.js";
 import { createIntroduceCharacterController } from "./vfx/introduceCharacter.js";
 import { createChapterEndRosterController } from "./vfx/chapterEndRoster.js";
 import { createRebuttalShowdownController } from "./vfx/rebuttalShowdown.js";
-import { BUILTIN_SCENARIO as RS_BUILTIN_SCENARIO } from "./vfx/rebuttalShowdownCore.js";
+import { BUILTIN_SCENARIO as RS_BUILTIN_SCENARIO, normalizeScenario as rsNormalizeScenario } from "./vfx/rebuttalShowdownCore.js";
 import { createInterjectionCinematicRunner } from "./vfx/interjectionCinematic.js";
 import { MPD_TEST_SCENARIOS } from "./vfx/massPanicDebate.js";
 import { createAudioVisualizerController } from "./audio/audioVisualizer.js";
@@ -12472,6 +12472,11 @@ function applySettingsTabUI() {
         nsdLineSourceSelect.value = tab.nsdLineSource || defaultSettings.nsdLineSource;
     }
 
+    const debateRulesSelect = document.getElementById("dangan_debate_rules");
+    if (debateRulesSelect) {
+        debateRulesSelect.value = tab.debateRules === "canon" ? "canon" : "explain";
+    }
+
     const mpdLineSourceSelect = document.getElementById("dangan_mpd_line_source");
     if (mpdLineSourceSelect) {
         mpdLineSourceSelect.value = tab.mpdLineSource || defaultSettings.mpdLineSource;
@@ -15323,6 +15328,10 @@ $(".monopad-icon").on("mouseenter", function () {
             mapPanelController?.handleSettingsChanged?.();
         });
 
+        $("#dangan_debate_rules").on("change", function () {
+            setMonopadSetting("debateRules", this.value === "canon" ? "canon" : "explain");
+        });
+
         $("#dangan_mpd_line_source").on("change", function () {
             const nextSource = String(this.value || "").trim();
             const normalizedSource = ["main", "openrouter", "profile"].includes(nextSource)
@@ -16619,8 +16628,9 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                         scenario = await trialManager?.buildRebuttalScenario?.({ opponentName: params?.opponentName }).catch(() => null);
                         if (!scenario) window.toastr?.warning?.("Couldn't write the rebuttal; using a built-in one.", 'Rebuttal Showdown');
                     }
+                    const answer = await rsAnswerFor(scenario, params?.phaseOneLines ? { phaseOneLines: params.phaseOneLines } : null);
                     suspendAmbientBgm();
-                    try { await rebuttalShowdownController?.run({ ...params, scenario }); }
+                    try { await rebuttalShowdownController?.run({ ...params, scenario, answer }); }
                     finally { resumeBgmAfterHG(); }
                     trialManager?.resumeAfterActivity?.();
                 })().catch((err) => console.warn('[Dangan] Rebuttal Showdown failed:', err));
@@ -21830,9 +21840,10 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
             window.toastr?.info?.('Preparing the rebuttal…', 'Rebuttal Showdown', { timeOut: 4000 });
             scenario = await trialManager?.buildRebuttalScenario?.({ opponentName }).catch(() => null);
         }
+        const answer = await rsAnswerFor(scenario);
         suspendAmbientBgm();
         try {
-            await rebuttalShowdownController?.run({ opponentName, playerName: getActivePersonaName?.() || null, scenario });
+            await rebuttalShowdownController?.run({ opponentName, playerName: getActivePersonaName?.() || null, scenario, answer });
         } finally {
             resumeBgmAfterHG();
         }
@@ -21844,6 +21855,16 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
     helpString: 'Starts a V3 Rebuttal Showdown. The opponent\'s lines are written by the AI from the trial so far (built-in lines if that fails; /rebuttalshowdown-test always uses them). Aim with the mouse and left-click to cut lines before they hit you; push the gold border all the way to Advance, type your counter-argument, then cut the gold weak point with a Truth Blade slash (right-click or E). Hold Shift to Concentrate and switch blades. In a trial, winning moves on to explaining your blade in chat.',
 }));
 
+// Danganronpa-like rules: the one Truth Blade that cuts a showdown's weak
+// point. A generated scenario already carries it; for built-in or slash
+// lines the answer key is asked (null under the default rules).
+async function rsAnswerFor(scenario, raw) {
+    if (scenario?.answer !== undefined) return scenario.answer;
+    if (!trialManager?.isCanonDebateRules?.()) return null;
+    const sc = rsNormalizeScenario(raw || scenario || RS_BUILTIN_SCENARIO);
+    return await trialManager?.resolveRebuttalAnswer?.(sc).catch(() => null) ?? null;
+}
+
 // Test run with the built-in lines: no AI call.
 SlashCommandParser.addCommandObject(SlashCommand.fromProps({
     name: 'rebuttalshowdown-test',
@@ -21854,6 +21875,15 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         const opponentName = String(args?.opponent || last?.name || 'Kokichi').trim();
         const startPhase = String(args?.phase || '1').trim() === '2' ? 2 : 1;
         const skipIntro = /^(off|false|no|0)$/i.test(String(args?.intro ?? 'on').trim());
+        // answer=<blade> tries Danganronpa-like rules; without it they apply only
+        // when the setting is on, with the built-in answer if you hold that bullet.
+        const answerArg = String(args?.answer || '').trim();
+        let answer = answerArg ? { bladeTitle: answerArg } : null;
+        if (!answer && trialManager?.isCanonDebateRules?.()) {
+            const want = String(RS_BUILTIN_SCENARIO.blade || '').toLowerCase();
+            const have = (getTruthBulletsSnapshot?.() || []).find(b => String(b?.title || '').toLowerCase() === want);
+            if (have) answer = { bladeId: have.id ?? null, bladeTitle: have.title };
+        }
         suspendAmbientBgm();
         try {
             await rebuttalShowdownController?.run({
@@ -21862,6 +21892,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
                 scenario: RS_BUILTIN_SCENARIO,
                 startPhase,
                 skipIntro,
+                answer,
             });
         } finally {
             resumeBgmAfterHG();
@@ -21872,8 +21903,9 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         SlashCommandNamedArgument.fromProps({ name: 'opponent', description: 'Who challenges you (default: the last character to speak)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
         SlashCommandNamedArgument.fromProps({ name: 'phase', description: '1 = from the attack (default), 2 = straight to the comeback and the weak point', typeList: [ARGUMENT_TYPE.STRING], enumList: ['1', '2'], isRequired: false }),
         SlashCommandNamedArgument.fromProps({ name: 'intro', description: 'on (default) or off: skip the title card and loadout', typeList: [ARGUMENT_TYPE.STRING], enumList: ['on', 'off'], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'answer', description: 'Danganronpa-like rules: the only Truth Blade title that cuts the weak point (wrong blades bounce off and cost a heart)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
     ],
-    helpString: 'Test a Rebuttal Showdown with built-in lines (no AI). Aim with the mouse: your blade rides the edge of your side and its dotted ray runs through the pointer. Left-click cuts; cuts push the gold border back, whiffs and lines that hit you lose ground. Push it all the way to Advance. The gold weak point only yields to a Truth Blade slash (right-click or E); hit where the red beams cross for a V-Point. Hold Shift to Concentrate and use Up/Down to switch blades.',
+    helpString: 'Test a Rebuttal Showdown with built-in lines (no AI). answer=<Truth Blade title> tries the Danganronpa-like rules. Aim with the mouse: your blade rides the edge of your side and its dotted ray runs through the pointer. Left-click cuts; cuts push the gold border back, whiffs and lines that hit you lose ground. Push it all the way to Advance. The gold weak point only yields to a Truth Blade slash (right-click or E); hit where the red beams cross for a V-Point. Hold Shift to Concentrate and use Up/Down to switch blades.',
 }));
 
 // ── Interject command ────────────────────────────────────────────────────────
@@ -22037,6 +22069,7 @@ for (const cfg of Object.values(RS_SIZES)) {
                 window.toastr?.info?.('Preparing the rebuttal…', 'Rebuttal Showdown', { timeOut: 4000 });
                 scenario = await trialManager?.buildRebuttalScenario?.({ opponentName }).catch(() => null);
             }
+            const answer = await rsAnswerFor(scenario, phaseOneLines?.length ? { phaseOneLines } : null);
             suspendAmbientBgm();
             try {
                 await rebuttalShowdownController?.run({
@@ -22044,6 +22077,7 @@ for (const cfg of Object.values(RS_SIZES)) {
                     playerName,
                     phaseOneLines: phaseOneLines?.length ? phaseOneLines : undefined,
                     scenario,
+                    answer,
                     initialTimeMs: cfg.initialTimeMs,
                     maxBullets: cfg.maxBullets,
                 });

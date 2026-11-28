@@ -183,4 +183,13 @@ assert(markDefaultWeak("Prove it!") === "[[Prove it]]!", markDefaultWeak("Prove 
     assert(!vPointHit([0, 100, 500, 100], null), "no V-Point");
 }
 
+// The answer blade survives parsing and normalising.
+{
+    const raw = parseScenarioText('{"phase1":["a b c"],"phase2":["x [[y]]"],"blade":"Iron Cage"}');
+    const sc = normalizeScenario(raw);
+    assert(sc.bladeTitle === "Iron Cage", "blade kept");
+    assert(normalizeScenario({ phase1: ["a"], phase2: ["[[b]]"] }).bladeTitle === null, "no blade");
+    assert(normalizeScenario(BUILTIN_SCENARIO).bladeTitle === "Monokuma File", "built-in answer");
+}
+
 console.log("rebuttalShowdownCore tests passed");

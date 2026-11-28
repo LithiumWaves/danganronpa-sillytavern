@@ -150,6 +150,7 @@ export const defaultSettings = {
     whiteNoiseLineSource: "main",
     nsdLineSource: "main",
     mpdLineSource: "main",
+    debateRules: "explain",          // "explain" | "canon" (AI picks the one right weak point + bullet)
     hangmansGambitLineSource: "main",
     questionTimeLineSource: "main",
     questionTruthLineSource: "main",
