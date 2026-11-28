@@ -1,20 +1,28 @@
 // vfx/rebuttalShowdown.js
 //
-// Rebuttal Showdown, rebuilt after DRV3 (reference: "All Rebuttal Showdowns").
+// Rebuttal Showdown, after DRV3 (reference: "All Rebuttal Showdowns", and the
+// wiki: "you must now manually aim your blade, and your range of motion is
+// limited by how much of an advantage your opponent has").
 //
-//   Title → START → Truth Blade loadout → phase 1 (the opponent's attack:
-//   slash every line before it strikes you) → Advance! (you type your
-//   counter-argument; it plays back as green text) → phase 2 (the comeback,
-//   faster, some lines need two slashes, then the weak point in gold) →
-//   cut the gold words → V cross-slash → Counter → Break.
+//   Title → START → Truth Blade loadout → phase 1 (the opponent's attack) →
+//   Advance! (you type your counter-argument; it plays back in green) →
+//   phase 2 (the comeback, ending on the gold weak point) → Truth Blade
+//   slash on the weak point → Counter → Break.
+//
+// Aiming: the blade rides the edge of your side of the split (top, right or
+// bottom), opposite the pointer, and a dotted ray runs from it through the
+// pointer. Left-click cuts along the ray; the beam slices the text it crosses
+// and the smaller piece it cuts off shatters, so lines are whittled down.
+// Cuts push the gold border toward the opponent (more room); whiffs and lines
+// you let through push it back. Push it all the way and you Advance. The gold
+// weak point only yields to a Truth Blade slash (right-click or E); striking
+// its V-Point (the crossing red beams) is a V-Refute.
 //
 // Any Truth Blade can cut the weak point; the caller then hands off to the
 // trial's explanation step, where the player says why it refutes the claim.
 //
-// Layout: the opponent on the left (warm), the protagonist on the right
-// (cool), a gold border between them. With the 3D courtroom on, the halves
-// are two live camera views (courtroom3d.setPanels with two panels);
-// otherwise they're 2D sprites. Pure logic lives in rebuttalShowdownCore.js.
+// The HUD is the trial's shared one: the speaker plate, the Status hearts /
+// concentration stars, and the green ALERT rows while Concentrating.
 //
 // createRebuttalShowdownController(deps).run(opts) resolves true (won),
 // false (lost) or null (aborted with Escape).
@@ -22,17 +30,23 @@
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { ensureBrushFont } from "./nsdRefute.js";
+import { createVPointMarker } from "./vPointMarker.js";
 import {
-    normalizeScenario, BUILTIN_SCENARIO, slashHits, flickSegment, lineHoldMs, lineGapMs, splitCounterText, layoutRows,
+    normalizeScenario, BUILTIN_SCENARIO, lineHoldMs, lineGapMs, splitCounterText, layoutRows,
+    zoneRect, bladeAnchor, beamSegment, sliceGlyphs, lineBroken, applyAdvantage, advanceReady,
+    ADV_START, vPointHit, segmentHitsRect,
 } from "./rebuttalShowdownCore.js";
 
 const ROOT_ID = "dangan-rs";
-const HEARTS = 5;
+const MAX_HP = 3;                         // the Status bar's three hearts
+const HP_TO_GAUGE = [0, 35, 75, 100];     // as the Nonstop Debate's hearts gauge
 const DEFAULT_TIME_MS = 180000;
 const FOCUS_SLOW = 0.35;
 const FOCUS_DRAIN_MS = 4000;
 const FOCUS_RECHARGE_MS = 8000;
-const SPLIT = 0.42;
+const DRIFT_PX_S = [0, 34, 52];           // by phase
+const SLASH_COOLDOWN_MS = 170;
+const TRUTH_COOLDOWN_MS = 450;
 const UI_SELECTORS = ['#top-bar', '#top-settings-holder', '#sheld', '#right-nav-panel', '#dangan-vn-overlay', '#dangan-group-chat-stage',
     '#dangan-trial-pre-debate-notif', '#dangan_monopad_button', '#dangan-level-bar', '#dangan-bgm-display', '#dangan-chapter-label', '#dangan-trial-context-panel'];
 
@@ -72,6 +86,14 @@ function swordTag(name, cls = "") {
     return `<div class="rs-sword ${cls}"><div class="rs-sword-name">${esc(name)}</div><div class="rs-sword-tsuba"></div><div class="rs-sword-hilt"></div></div>`;
 }
 
+// Distance from a point to a segment.
+function distToSeg(seg, x, y) {
+    const [x1, y1, x2, y2] = seg;
+    const dx = x2 - x1, dy = y2 - y1;
+    const t = clamp01(((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1));
+    return Math.hypot(x1 + dx * t - x, y1 + dy * t - y);
+}
+
 export function createRebuttalShowdownController(deps = {}) {
     const {
         extensionFolderPath = "",
@@ -86,13 +108,16 @@ export function createRebuttalShowdownController(deps = {}) {
         getCourtroom3d,
         playRefute,
         onWin,
+        onVPoint,
     } = deps;
-    const base = String(extensionFolderPath || "").replace(/\\/g, "/");
+    const base = String(extensionFolderPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    // Asset URL (absolute, as the other minigames build them).
+    const asset = (p) => `${base.startsWith("/") ? "" : "/"}${base}/${p}`;
     let active = false;
 
     function sfx(name, volume = 0.9) {
         try {
-            const a = new Audio(name.includes("/") ? `${base}/${name}` : `${base}/assets/sfx/rebuttal/${name}`);
+            const a = new Audio(asset(name.includes("/") ? name : `assets/sfx/rebuttal/${name}`));
             a.volume = volume;
             a.play().catch(() => {});
             return a;
@@ -108,6 +133,8 @@ export function createRebuttalShowdownController(deps = {}) {
         const playerName = String(opts.playerName || "").trim();
         const scenario = normalizeScenario(opts.scenario || (opts.phaseOneLines ? { phaseOneLines: opts.phaseOneLines } : null), { opponent: opponentName })
             || normalizeScenario(BUILTIN_SCENARIO, { opponent: opponentName });
+        const startPhase = Number(opts.startPhase) === 2 ? 2 : 1;
+        const skipIntro = !!opts.skipIntro;
         const blades = (() => {
             const list = (typeof getTruthBullets === "function" ? getTruthBullets() || [] : [])
                 .map((b, i) => ({ id: b.id ?? i, title: String(b.title || "").trim(), description: String(b.description || ""), image: b.image || null }))
@@ -124,8 +151,9 @@ export function createRebuttalShowdownController(deps = {}) {
         let W = window.innerWidth, H = window.innerHeight;
         const S = {
             state: "intro",           // intro | loadout | play | advance | win | lose | done
+            phase: startPhase,
             blade: 0,
-            hearts: HEARTS,
+            hp: MAX_HP,
             timeMs: Number(opts.initialTimeMs) > 0 ? Number(opts.initialTimeMs) : DEFAULT_TIME_MS,
             gameTime: 0,
             focus: 1,
@@ -133,52 +161,71 @@ export function createRebuttalShowdownController(deps = {}) {
             clockRunning: false,
             lines: [],
             waiters: [],
-            slotIdx: 0,
-            mouse: { x: W * 0.7, y: H * 0.5, vx: 0, vy: 0, t: 0 },
+            mouse: { x: W * 0.62, y: H * 0.45 },
+            anchor: null,
+            border: ADV_START[startPhase - 1],
+            borderShown: ADV_START[startPhase - 1],
             outcome: undefined,
             listUntil: 0,
+            lastSlash: 0,
+            lastTruth: 0,
         };
         let resolveRun;
         const done = new Promise((r) => { resolveRun = r; });
 
         // ── DOM ─────────────────────────────────────────────────────────
+        const alertBox = `<div class="hg-alert-box"><div class="hg-alert-word">ALERT</div><div class="hg-alert-concentrating">CONCENTRATING</div></div>`;
         const root = el("div", "", document.body);
         root.id = ROOT_ID;
-        root.style.setProperty("--rs-split", `${SPLIT * 100}%`);
+        root.style.setProperty("--rs-split", `${S.border * 100}%`);
         root.innerHTML = `
             <div class="rs-half rs-left"></div>
             <div class="rs-half rs-right"></div>
             <div class="rs-border"></div>
-            <div class="rs-focus-text"></div>
-            <div class="rs-focus"></div>
+            <div class="rs-bt-vfx"></div>
+            <div class="rs-alert">${Array.from({ length: 14 }, (_, i) =>
+                `<div class="hg-alert-row hg-alert-row-${i % 2 === 0 ? "l" : "r"}">${alertBox.repeat(36)}</div>`).join("")}</div>
             <div class="rs-layer rs-lines"></div>
+            <svg class="rs-svg rs-aim"><line class="rs-ray"/></svg>
             <svg class="rs-svg rs-fx"></svg>
             <div class="rs-hud">
-                <div class="rs-name"><span class="rs-name-text"></span><div class="rs-dots"></div></div>
-                <div class="rs-status"><div class="rs-status-label">Status</div><div class="rs-hearts"></div><div class="rs-stars"><div class="rs-stars-fill"></div></div></div>
+                <div class="rs-left-hud">
+                    <img class="rs-left-hud-bar" src="${esc(asset("assets/classtrial/speaker-scenario-bar.png"))}" alt="" draggable="false"/>
+                    <div class="rs-speaker"></div>
+                    <div class="rs-round-dots"></div>
+                </div>
+                <div class="rs-status-frame">
+                    <img class="rs-status-bar-img" src="${esc(asset("assets/classtrial/status-bar.png"))}" alt="" draggable="false"/>
+                    <div class="rs-hp-gauge"><div class="rs-hp-bg"></div><div class="rs-hp-fg-wrap"><div class="rs-hp-fg"></div></div></div>
+                    <div class="rs-stars-gauge"><div class="rs-stars-bg"></div><div class="rs-stars-fg-wrap"><div class="rs-stars-fg"></div></div></div>
+                </div>
+                <div class="rs-two-icon" hidden><b>2</b>SLASH</div>
                 <div class="rs-timer">00:00:000</div>
                 <div class="rs-blade">${medallion("blue")}<div class="rs-blade-tag"></div></div>
             </div>
             <div class="rs-bladelist"></div>
             <div class="rs-card" hidden></div>
+            <div class="rs-damage-flash"></div>
             <div class="rs-cursor">${medallion("blue")}<div class="rs-katana"></div></div>`;
         const $ = (s) => root.querySelector(s);
         const leftHalf = $(".rs-left"), rightHalf = $(".rs-right");
         const linesLayer = $(".rs-lines"), fx = $(".rs-fx"), hud = $(".rs-hud");
         const cursor = $(".rs-cursor"), card = $(".rs-card"), listEl = $(".rs-bladelist");
-        $(".rs-name-text").textContent = (opponentName || "???").split(/\s+/)[0];
-        $(".rs-hearts").innerHTML = Array.from({ length: HEARTS }, () => "<i></i>").join("");
+        const ray = $(".rs-ray"), aimSvg = $(".rs-aim");
+        const hpGauge = $(".rs-hp-gauge"), starsGauge = $(".rs-stars-gauge");
+        for (const [sel, file] of [[".rs-hp-bg", "hearts.svg"], [".rs-hp-fg", "hearts.svg"], [".rs-stars-bg", "stars.svg"], [".rs-stars-fg", "stars.svg"]]) {
+            const n = $(sel);
+            const url = `url("${asset(`assets/classtrial/${file}`)}")`;
+            n.style.webkitMaskImage = url;
+            n.style.maskImage = url;
+        }
+        $(".rs-speaker").textContent = (opponentName || "???").split(/[\s,_-]+/)[0].toUpperCase();
         hud.style.opacity = "0";
         cursor.style.display = "none";
+        aimSvg.style.display = "none";
 
-        // Focus background text.
-        const ft = $(".rs-focus-text");
-        for (let i = 0; i < 9; i++) {
-            const row = el("div", "", ft, Array(12).fill("ALERT").join("  "));
-            row.style.top = `${i * 11.5}%`;
-            row.animate([{ transform: `translateX(${i % 2 ? -40 : 0}%)` }, { transform: `translateX(${i % 2 ? 0 : -40}%)` }],
-                { duration: 9000, iterations: Infinity });
-        }
+        // The V-Point marker (shared with the Nonstop Debate).
+        const vMarker = createVPointMarker({ parent: root, zIndex: 18 });
 
         // Hide the chat UI while the game is up.
         const hidden = new Map();
@@ -197,22 +244,20 @@ export function createRebuttalShowdownController(deps = {}) {
 
         // ── The halves: 3D views or 2D sprites ──────────────────────────
         let court = null, oppActor = null, plyActor = null;
+        const panelSpec = (border, wide) => ({
+            lines: { slash1: [border, 0, border, 1] },
+            panels: [{ focus: [0.2, 0.42], scale: 1.3 }, wide ? { focus: [0.71, 0.52], scale: 0.75 } : { focus: [0.71, 0.55], scale: 0.85 }],
+            border: 0,
+        });
         try {
             const c3 = typeof getCourtroom3d === "function" ? getCourtroom3d() : null;
-            if (c3?.court?.setPanels) {
-                const ok = c3.court.setPanels({
-                    lines: { slash1: [SPLIT, 0, SPLIT, 1] },
-                    panels: [{ focus: [0.2, 0.42], scale: 1.3 }, { focus: [0.71, 0.55], scale: 0.85 }],
-                    border: 0,
-                });
-                if (ok) {
-                    court = c3.court;
-                    oppActor = c3.actorName?.(opponentName) || null;
-                    plyActor = c3.actorName?.(playerName) || c3.playerActor?.() || null;
-                    if (oppActor) court.panelCut(0, oppActor);
-                    if (plyActor) court.panelCut(1, plyActor);
-                    root.classList.add("rs-3d");
-                }
+            if (c3?.court?.setPanels && c3.court.setPanels(panelSpec(S.border, startPhase === 2))) {
+                court = c3.court;
+                oppActor = c3.actorName?.(opponentName) || null;
+                plyActor = c3.actorName?.(playerName) || c3.playerActor?.() || null;
+                if (oppActor) court.panelCut(0, oppActor);
+                if (plyActor) court.panelCut(1, plyActor);
+                root.classList.add("rs-3d");
             }
         } catch (err) { console.warn("[Dangan][RS] 3D split unavailable:", err); court = null; }
 
@@ -242,7 +287,7 @@ export function createRebuttalShowdownController(deps = {}) {
         }
 
         // ── Audio ───────────────────────────────────────────────────────
-        let bgm = null;
+        let bgm = null, slowmo = null;
         function startBgm() {
             if (bgm) return;
             const tracks = (typeof getRebuttalTracks === "function" ? getRebuttalTracks() : null) || [];
@@ -263,10 +308,11 @@ export function createRebuttalShowdownController(deps = {}) {
             node.classList.toggle("urgent", t < 15000);
         }
         function renderHearts() {
-            [...root.querySelectorAll(".rs-hearts i")].forEach((h, i) => h.classList.toggle("lost", i >= S.hearts));
+            hpGauge.style.setProperty("--hp-pct", `${HP_TO_GAUGE[Math.max(0, Math.min(MAX_HP, S.hp))]}%`);
         }
         function renderDots(total, current) {
-            $(".rs-dots").innerHTML = Array.from({ length: total }, (_, i) => `<i class="${i <= current ? "on" : ""}"></i>`).join("");
+            $(".rs-round-dots").innerHTML = Array.from({ length: total }, (_, i) =>
+                `<span class="dangan-section-dot${i === current ? " dangan-section-dot-active" : ""}"></span>`).join("");
         }
         function renderBlade() {
             $(".rs-blade-tag").innerHTML = swordTag(blades[S.blade].title);
@@ -277,7 +323,34 @@ export function createRebuttalShowdownController(deps = {}) {
             const b = blades[S.blade];
             card.innerHTML = b.image ? `<img src="${esc(b.image)}" alt="">` : `<div>${esc(b.description || b.title)}</div>`;
         }
-        function setFocusGauge() { $(".rs-stars-fill").style.setProperty("--focus", `${(S.focus * 100).toFixed(1)}%`); }
+        function renderFocusGauge() {
+            starsGauge.style.setProperty("--conc-pct", `${(S.focus * 100).toFixed(1)}%`);
+            starsGauge.classList.toggle("rs-conc-depleted", S.focus <= 0.01);
+            starsGauge.classList.toggle("rs-conc-active", S.focusing);
+        }
+        renderHearts();
+        renderFocusGauge();
+
+        // ── Concentration ───────────────────────────────────────────────
+        function setFocusing(on) {
+            if (S.focusing === on) return;
+            S.focusing = on;
+            root.classList.toggle("rs-focusing", on);
+            // The scene's green grade (3D room included), as in the Nonstop Debate.
+            document.body.classList.toggle("dangan-nsd-concentrating", on);
+            if (on) {
+                if (!slowmo) {
+                    slowmo = new Audio(asset("assets/sfx/minigames/slowmo.wav"));
+                    slowmo.loop = true;
+                    slowmo.volume = 0.6;
+                }
+                slowmo.currentTime = 0;
+                slowmo.play().catch(() => {});
+            } else {
+                slowmo?.pause();
+            }
+            renderFocusGauge();
+        }
 
         // ── Clock and waits ─────────────────────────────────────────────
         function timeScale() { return S.focusing ? FOCUS_SLOW : 1; }
@@ -286,209 +359,347 @@ export function createRebuttalShowdownController(deps = {}) {
             return new Promise((r) => S.waiters.push({ at: S.gameTime + ms, r }));
         }
 
+        // ── The advantage border ────────────────────────────────────────
+        function zone() { return zoneRect(S.borderShown, W, H, 0); }
+        function pushBorder(event, extra = 0) {
+            const before = S.border;
+            S.border = applyAdvantage(S.border, event, { extra });
+            if (S.border < before) {
+                const b = $(".rs-border");
+                b.classList.remove("rs-push");
+                void b.offsetWidth;
+                b.classList.add("rs-push");
+            }
+            if (S.phase === 1 && S.state === "play" && advanceReady(S.border)) {
+                // All the way over: the rest of the attack breaks apart.
+                for (const l of [...S.lines]) breakLine(l, null);
+            }
+        }
+        let court3dLineAt = 0;
+        function stepBorder(raw) {
+            const k = 1 - Math.pow(0.001, raw / 1000 / 0.35);   // ~0.35s to settle
+            const prev = S.borderShown;
+            S.borderShown += (S.border - S.borderShown) * k;
+            if (Math.abs(S.border - S.borderShown) < 0.0005) S.borderShown = S.border;
+            if (S.borderShown !== prev) {
+                root.style.setProperty("--rs-split", `${(S.borderShown * 100).toFixed(2)}%`);
+                const now = performance.now();
+                if (court && now - court3dLineAt > 40) {
+                    court3dLineAt = now;
+                    try { court.setPanelLine?.("slash1", [S.borderShown, 0, S.borderShown, 1]); } catch { /* ignore */ }
+                }
+            }
+        }
+
         // ── Statements ──────────────────────────────────────────────────
-        const SLOTS = [[0.46, 0.07], [0.6, 0.27], [0.47, 0.42], [0.63, 0.08], [0.52, 0.56]];
+        // Phase 1: a stacked word column. Phase 2: one or two horizontal rows.
+        function rowsFor(data, phase) {
+            if (phase === 1) return data.rows;
+            const words = data.rows.flat();
+            const chars = words.reduce((n, w) => n + w.text.length + 1, 0);
+            if (chars <= 30) return [words];
+            let acc = 0, cut = words.length;
+            for (let i = 0; i < words.length; i++) {
+                acc += words[i].text.length + 1;
+                if (acc >= chars / 2) { cut = i + 1; break; }
+            }
+            return [words.slice(0, cut), words.slice(cut)].filter((r) => r.length);
+        }
         function spawnLine(data, phase) {
-            const node = el("div", "rs-line", linesLayer);
-            data.rows.forEach((row) => {
+            const node = el("div", `rs-line ${phase === 2 ? "rows" : "stack"}${data.weak ? " weakline" : ""}`, linesLayer);
+            const glyphs = [];
+            for (const row of rowsFor(data, phase)) {
                 const r = el("div", "rs-row", node);
-                row.forEach((w) => {
-                    const s = el("span", `rs-w t${w.tier}${w.weak ? " weak" : ""}`, r);
-                    s.textContent = w.text;
-                });
-            });
-            if (data.hits === 2) el("div", "rs-two", node, "<b>2</b>SLASH");
-            const [fx0, fy0] = SLOTS[S.slotIdx++ % SLOTS.length];
+                for (const w of row) {
+                    const word = el("span", `rs-w t${w.tier}${w.weak ? " weak" : ""}`, r);
+                    for (const ch of [...w.text]) {
+                        const g = el("span", "rs-g", word);
+                        g.textContent = ch;
+                        glyphs.push({ el: g, weak: !!w.weak, alive: true });
+                    }
+                }
+            }
+            // Place it in the player's zone, away from the other lines.
+            // Near the border side of the zone (as in V3), clear of the Status frame.
+            const z = zone();
+            const r0 = node.getBoundingClientRect();
+            const lw = r0.width, lh = r0.height;
+            const statusRect = $(".rs-status-frame").getBoundingClientRect();
+            const zw = z.right - z.left;
+            const minX = z.left + Math.max(60, zw * 0.12), maxX = Math.max(minX, Math.min(z.left + zw * 0.55, W - lw - W * 0.04));
+            const yRange = phase === 1 ? [H * 0.08, H * 0.52] : [H * 0.22, H * 0.56];
+            let x = 0, y = 0;
+            for (let tries = 0; tries < 12; tries++) {
+                x = data.weak ? Math.min(W - lw - W * 0.06, z.left + zw * 0.3) : rand(minX, maxX);
+                y = data.weak ? H * 0.38 : rand(yRange[0], Math.max(yRange[0], yRange[1] - lh * 0.5));
+                const underStatus = x + lw > statusRect.left - 10 && y < statusRect.bottom + 10;
+                const clash = S.lines.some((o) => o.state === "live" && Math.abs(o.x - x) < lw * 0.8 && Math.abs(o.y - y) < lh);
+                if (!underStatus && !clash) break;
+                if (underStatus) y = Math.max(y, statusRect.bottom + 14);
+            }
             const line = {
-                data, el: node, phase, born: S.gameTime, hold: lineHoldMs(data, phase),
-                hitsLeft: data.hits, x: fx0 * W, y: fy0 * H, tx: 0, ty: 0, s: 1, state: "live", resolve: null,
+                data, el: node, phase, glyphs, total: glyphs.length, alive: glyphs.length, strokes: 0,
+                born: S.gameTime, hold: lineHoldMs(data, phase), x, y, dx: 0,
+                drift: data.weak ? 0 : DRIFT_PX_S[phase] * rand(0.8, 1.2), state: "live", resolve: null,
             };
             line.done = new Promise((r) => { line.resolve = r; });
-            node.style.left = `${line.x}px`;
-            node.style.top = `${line.y}px`;
+            node.style.left = `${x}px`;
+            node.style.top = `${y}px`;
             S.lines.push(line);
             positionLine(line);
+            sfx("highlight-truth-sword.wav", 0.25);
+            $(".rs-two-icon").hidden = !S.lines.some((l) => l.state === "live" && l.data.hits === 2);
             return line;
         }
         function positionLine(line) {
             const age = S.gameTime - line.born;
-            const e = easeOut(clamp01(age / 260));
-            const p = clamp01(age / line.hold);
-            line.tx = -W * 0.1 * (1 - e) + W * 0.03 * p;
-            line.ty = H * 0.05 * p;
-            line.s = (0.55 + 0.45 * e) * (1 + 0.12 * p);
-            line.el.style.transform = `translate(${line.tx.toFixed(1)}px,${line.ty.toFixed(1)}px) scale(${line.s.toFixed(3)})`;
-            line.el.style.opacity = String(e);
+            const e = easeOut(clamp01(age / 280));
+            line.dx = -line.drift * (age / 1000);
+            const tx = line.dx + 40 * (1 - e);
+            const s = 1.25 - 0.25 * e;
+            line.el.style.transform = `translate(${tx.toFixed(1)}px,0) scale(${s.toFixed(3)})`;
+            line.el.style.opacity = String(Math.min(1, e * 1.4));
         }
         function finishLine(line, how) {
             if (line.state === "dead") return;
             line.state = "dead";
             S.lines = S.lines.filter((l) => l !== line);
+            $(".rs-two-icon").hidden = !S.lines.some((l) => l.state === "live" && l.data.hits === 2);
             line.resolve(how);
+        }
+        // Glyphs fly off the cut, away from the beam.
+        function shatterGlyphs(line, idxs, seg) {
+            const nx = -(seg[3] - seg[1]), ny = seg[2] - seg[0];
+            const nl = Math.hypot(nx, ny) || 1;
+            for (const i of idxs) {
+                const g = line.glyphs[i];
+                if (!g.alive) continue;
+                g.alive = false;
+                line.alive--;
+                const r = g.el.getBoundingClientRect();
+                const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+                const side = Math.sign((seg[2] - seg[0]) * (cy - seg[1]) - (seg[3] - seg[1]) * (cx - seg[0])) || 1;
+                const d = rand(40, 120);
+                g.el.animate([
+                    { transform: "none", opacity: 1, filter: "brightness(2)" },
+                    { transform: `translate(${(nx / nl) * side * d + rand(-30, 30)}px,${(ny / nl) * side * d + rand(-20, 40)}px) rotate(${rand(-200, 200)}deg) scale(.5)`, opacity: 0 },
+                ], { duration: rand(380, 620), easing: "cubic-bezier(.2,.7,.4,1)", fill: "forwards" });
+                if (Math.random() < 0.5) shard(cx, cy, nx / nl * side, ny / nl * side);
+            }
+        }
+        function shard(x, y, ux, uy, tint = "#bfefff") {
+            const f = el("div", "", root);
+            f.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${rand(5, 11)}px;height:${rand(10, 20)}px;background:#fff;pointer-events:none;z-index:13;
+                clip-path:polygon(50% 0,100% 100%,0 80%);box-shadow:0 0 6px ${tint};`;
+            const d = rand(60, 160);
+            f.animate([{ transform: "translate(0,0) rotate(0deg)", opacity: 1 },
+                { transform: `translate(${ux * d + rand(-40, 40)}px,${uy * d + rand(-40, 40)}px) rotate(${rand(-300, 300)}deg)`, opacity: 0 }],
+            { duration: rand(320, 520), easing: "ease-out", fill: "forwards" }).finished.then(() => f.remove()).catch(() => {});
+        }
+        // Everything left of a line shatters (broken, or swept away at Advance).
+        function breakLine(line, seg) {
+            if (line.state !== "live") return;
+            const s = seg || [W, 0, 0, H];
+            const rest = line.glyphs.map((g, i) => (g.alive ? i : -1)).filter((i) => i >= 0);
+            const r = line.el.getBoundingClientRect();
+            starburst((r.left + r.right) / 2, (r.top + r.bottom) / 2, 1.2);
+            shatterGlyphs(line, rest, s);
+            sfx("word-break.wav", 0.7);
+            finishLine(line, "cut");
+            setTimeout(() => line.el.remove(), 700);
         }
         // Not cut in time: the line strikes the protagonist.
         function strike(line) {
             line.state = "striking";
             const r = line.el.getBoundingClientRect();
-            const toX = W * 0.71 - (r.left + r.width / 2), toY = H * 0.55 - (r.top + r.height / 2);
+            const z = zone();
+            const toX = (z.left + z.right) / 2 - (r.left + r.width / 2), toY = H * 0.55 - (r.top + r.height / 2);
             line.el.animate([
-                { transform: line.el.style.transform, opacity: 1 },
-                { transform: `${line.el.style.transform} translate(${toX / line.s}px,${toY / line.s}px) scale(.3)`, opacity: 0 },
-            ], { duration: 200, easing: "ease-in", fill: "forwards" }).finished.catch(() => {}).then(() => {
+                { translate: "0 0", opacity: 1 },
+                { translate: `${toX}px ${toY}px`, opacity: 0, scale: ".35" },
+            ], { duration: 220, easing: "ease-in", fill: "forwards" }).finished.catch(() => {}).then(() => {
                 line.el.remove();
                 takeDamage();
+                pushBorder("strike");
                 finishLine(line, "struck");
             });
         }
+        // The trial's damage feedback: the white-noise hit, a red flash, the shake.
         function takeDamage() {
-            S.hearts = Math.max(0, S.hearts - 1);
+            S.hp = Math.max(0, S.hp - 1);
             renderHearts();
-            sfx("sword-clash.wav", 0.7);
-            // Blue-white burst over the protagonist, border flash, shake.
+            sfx("assets/sfx/trial/damage-white-noise.wav", 0.9);
+            const flash = $(".rs-damage-flash");
+            flash.classList.remove("flash");
+            requestAnimationFrame(() => {
+                flash.classList.add("flash");
+                setTimeout(() => flash.classList.remove("flash"), 200);
+            });
+            document.body.classList.remove("dangan-nsd-shaking");
+            void document.body.offsetWidth;
+            document.body.classList.add("dangan-nsd-shaking");
+            setTimeout(() => document.body.classList.remove("dangan-nsd-shaking"), 1000);
+            // Blue-white burst over the protagonist's side.
+            const z = zone();
             const burst = el("div", "", root);
-            burst.style.cssText = `position:absolute;left:${W * 0.71}px;top:${H * 0.5}px;width:${H * 0.9}px;height:${H * 0.9}px;margin:${-H * 0.45}px 0 0 ${-H * 0.45}px;
+            const d = H * 0.9;
+            burst.style.cssText = `position:absolute;left:${(z.left + z.right) / 2 - d / 2}px;top:${H * 0.5 - d / 2}px;width:${d}px;height:${d}px;
                 border-radius:50%;pointer-events:none;z-index:12;mix-blend-mode:screen;
                 background:radial-gradient(circle, #fff 0, rgba(190,235,255,.95) 18%, rgba(80,170,255,.6) 42%, rgba(40,90,255,0) 70%);`;
             burst.animate([{ transform: "scale(.2)", opacity: 1 }, { transform: "scale(1)", opacity: .9, offset: .4 }, { transform: "scale(1.15)", opacity: 0 }],
                 { duration: 520, easing: "ease-out", fill: "forwards" }).finished.then(() => burst.remove()).catch(() => {});
-            root.classList.add("rs-hit-flash");
-            setTimeout(() => root.classList.remove("rs-hit-flash"), 220);
-            root.animate([{ translate: "0 0" }, { translate: "-10px 6px" }, { translate: "8px -5px" }, { translate: "-4px 3px" }, { translate: "0 0" }], { duration: 220 });
-            if (S.hearts <= 0) lose();
+            if (S.hp <= 0) lose();
         }
 
         // ── Slashing ────────────────────────────────────────────────────
-        function drawSlash(seg, { color = "#bff8ff", glow = "#2ec8ff", width = 3, life = 260 } = {}) {
-            const [x1, y1, x2, y2] = seg;
-            const dx = x2 - x1, dy = y2 - y1;
-            const k = 0.25;
-            const line = document.createElementNS(NS, "line");
-            line.setAttribute("x1", x1 - dx * k); line.setAttribute("y1", y1 - dy * k);
-            line.setAttribute("x2", x2 + dx * k); line.setAttribute("y2", y2 + dy * k);
-            line.setAttribute("stroke", color);
-            line.setAttribute("stroke-width", width);
-            line.setAttribute("stroke-linecap", "round");
-            line.style.filter = `drop-shadow(0 0 4px ${glow}) drop-shadow(0 0 10px ${glow})`;
-            fx.appendChild(line);
-            line.animate([{ opacity: 1, strokeWidth: width * 1.6 }, { opacity: 0, strokeWidth: 0.5 }], { duration: life, easing: "ease-out", fill: "forwards" })
-                .finished.then(() => line.remove()).catch(() => {});
+        function drawBeam(seg, { color = "#e9fdff", glow = "#2ec8ff", width = 4, life = 280 } = {}) {
+            const ln = document.createElementNS(NS, "line");
+            ln.setAttribute("x1", seg[0]); ln.setAttribute("y1", seg[1]);
+            ln.setAttribute("x2", seg[2]); ln.setAttribute("y2", seg[3]);
+            ln.setAttribute("stroke", color);
+            ln.setAttribute("stroke-width", width);
+            ln.setAttribute("stroke-linecap", "round");
+            ln.style.filter = `drop-shadow(0 0 4px ${glow}) drop-shadow(0 0 12px ${glow})`;
+            fx.appendChild(ln);
+            ln.animate([{ opacity: 1, strokeWidth: width * 1.8 }, { opacity: .9, strokeWidth: width, offset: .3 }, { opacity: 0, strokeWidth: 0.5 }],
+                { duration: life, easing: "ease-out", fill: "forwards" }).finished.then(() => ln.remove()).catch(() => {});
         }
-        function spark(x, y, size = 1, tint = "#9fe8ff") {
-            const n = el("div", "", root);
-            const d = 120 * size;
-            n.style.cssText = `position:absolute;left:${x - d / 2}px;top:${y - d / 2}px;width:${d}px;height:${d}px;pointer-events:none;z-index:13;mix-blend-mode:screen;
-                background:radial-gradient(circle,#fff 0,${tint} 25%,transparent 65%);`;
-            n.animate([{ transform: "scale(.3) rotate(0deg)", opacity: 1 }, { transform: "scale(1.2) rotate(40deg)", opacity: 0 }], { duration: 300, fill: "forwards" })
+        function starburst(x, y, size = 1, tint = "#9fe8ff") {
+            const n = el("div", "rs-starburst", root);
+            const d = 150 * size;
+            n.style.cssText = `left:${x - d / 2}px;top:${y - d / 2}px;width:${d}px;height:${d}px;--tint:${tint};`;
+            n.animate([{ transform: "scale(.3) rotate(0deg)", opacity: 1 }, { transform: "scale(1.25) rotate(25deg)", opacity: 0 }], { duration: 340, fill: "forwards" })
                 .finished.then(() => n.remove()).catch(() => {});
-            for (let i = 0; i < 8; i++) {
-                const f = el("div", "", root);
-                const a = rand(0, Math.PI * 2), dist = rand(30, 90) * size;
-                f.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${rand(4, 9)}px;height:${rand(8, 16)}px;background:#fff;pointer-events:none;z-index:13;
-                    clip-path:polygon(50% 0,100% 100%,0 80%);box-shadow:0 0 6px ${tint};`;
-                f.animate([{ transform: "translate(0,0) rotate(0deg)", opacity: 1 },
-                    { transform: `translate(${Math.cos(a) * dist}px,${Math.sin(a) * dist}px) rotate(${rand(-300, 300)}deg)`, opacity: 0 }],
-                { duration: rand(260, 420), easing: "ease-out", fill: "forwards" }).finished.then(() => f.remove()).catch(() => {});
-            }
+            for (let i = 0; i < 8; i++) { const a = rand(0, Math.PI * 2); shard(x, y, Math.cos(a), Math.sin(a), tint); }
         }
-        // Where the slash crosses the line's words (centre of the crossed ones).
-        function hitCentre(rects, idx) {
-            const xs = idx.map((i) => (rects[i].left + rects[i].right) / 2), ys = idx.map((i) => (rects[i].top + rects[i].bottom) / 2);
-            return [xs.reduce((a, b) => a + b, 0) / xs.length, ys.reduce((a, b) => a + b, 0) / ys.length];
+        function bonusLabel(x, y) {
+            const b = el("div", "rs-bonus", root, "+0.2 sec.");
+            b.style.left = `${x + 16}px`;
+            b.style.top = `${y + 10}px`;
+            b.animate([{ transform: "translateY(0)", opacity: 1 }, { opacity: 1, offset: .6 }, { transform: "translateY(-26px)", opacity: 0 }], { duration: 900, fill: "forwards" })
+                .finished.then(() => b.remove()).catch(() => {});
         }
-        // The text splits along the slash: two clipped copies fly apart.
-        function cutApart(line, seg) {
-            const node = line.el;
-            const left = parseFloat(node.style.left), top = parseFloat(node.style.top);
-            const toLocal = (vx, vy) => [(vx - left - line.tx) / line.s, (vy - top - line.ty) / line.s];
-            const p = toLocal(seg[0], seg[1]), q = toLocal(seg[2], seg[3]);
-            let dx = q[0] - p[0], dy = q[1] - p[1];
-            const len = Math.hypot(dx, dy) || 1;
-            dx /= len; dy /= len;
-            const nx = -dy, ny = dx, F = 4000;
-            const a = [p[0] - dx * F, p[1] - dy * F], b = [p[0] + dx * F, p[1] + dy * F];
-            const side = (s) => `polygon(${[a, b, [b[0] + nx * F * s, b[1] + ny * F * s], [a[0] + nx * F * s, a[1] + ny * F * s]].map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(",")})`;
-            for (const s of [1, -1]) {
-                const piece = node.cloneNode(true);
-                piece.classList.add("rs-half-piece");
-                piece.style.clipPath = side(s);
-                piece.style.opacity = "1";
-                linesLayer.appendChild(piece);
-                const mx = nx * s * rand(30, 60) + dx * rand(-20, 20), my = ny * s * rand(30, 60) + dy * rand(-20, 20);
-                piece.animate([
-                    { transform: node.style.transform, opacity: 1 },
-                    { transform: `${node.style.transform} translate(${mx}px,${my}px) rotate(${s * rand(4, 10)}deg)`, opacity: 0 },
-                ], { duration: 460, easing: "cubic-bezier(.2,.7,.4,1)", fill: "forwards" }).finished.then(() => piece.remove()).catch(() => {});
-            }
-            node.remove();
+        function aliveRects(line, which = () => true) {
+            return line.glyphs.map((g) => (g.alive && which(g) ? g.el.getBoundingClientRect() : null));
         }
-        function slash(seg) {
-            drawSlash(seg);
-            if (S.state !== "play") { sfx("sword-swing.wav", 0.5); return; }
-            let any = false;
+        // A normal cut along the aim ray. Returns true if it touched anything.
+        function cut(seg) {
+            let phrases = 0, deflected = false;
             for (const line of [...S.lines]) {
                 if (line.state !== "live") continue;
-                const spans = [...line.el.querySelectorAll(".rs-w")];
-                const rects = spans.map((s) => s.getBoundingClientRect());
-                const idx = slashHits(seg, rects, 6);
-                if (!idx.length) continue;
-                any = true;
-                const [cx, cy] = hitCentre(rects, idx);
-                if (line.data.weak && idx.some((i) => spans[i].classList.contains("weak"))) {
-                    win(line, seg, cx, cy);
+                if (line.data.weak) {
+                    // Only a Truth Blade gets through the weak point's line.
+                    if (aliveRects(line).some((r) => r && segmentHitsRect(seg[0], seg[1], seg[2], seg[3], r, 2))) {
+                        deflected = true;
+                        const r = line.el.getBoundingClientRect();
+                        starburst((r.left + r.right) / 2, (r.top + r.bottom) / 2, 0.7, "#ffd36a");
+                        sfx("sword-clash.wav", 0.8);
+                    }
+                    continue;
+                }
+                let killed = sliceGlyphs(aliveRects(line), seg, 3);
+                if (!killed.length) continue;
+                // A 2-slash line can't fall to its first cut.
+                if (line.data.hits === 2 && line.strokes === 0 && killed.length > line.alive * 0.6) {
+                    const rects = aliveRects(line);
+                    killed = killed
+                        .map((i) => ({ i, d: distToSeg(seg, (rects[i].left + rects[i].right) / 2, (rects[i].top + rects[i].bottom) / 2) }))
+                        .sort((a, b) => a.d - b.d)
+                        .slice(0, Math.max(1, Math.floor(line.alive * 0.6)))
+                        .map((k) => k.i);
+                }
+                const rects = aliveRects(line);
+                const hit = killed.filter((i) => rects[i]);
+                const hx = hit.reduce((s, i) => s + (rects[i].left + rects[i].right) / 2, 0) / hit.length;
+                const hy = hit.reduce((s, i) => s + (rects[i].top + rects[i].bottom) / 2, 0) / hit.length;
+                phrases++;
+                line.strokes++;
+                shatterGlyphs(line, killed, seg);
+                starburst(hx, hy, 0.9);
+                sfx("sword-hit.wav", 0.8);
+                S.timeMs += 200;
+                bonusLabel(hx, hy);
+                if (line.strokes >= line.data.hits && lineBroken(line.alive, line.total)) breakLine(line, seg);
+            }
+            if (phrases) pushBorder("cut", phrases - 1);
+            else if (!deflected) { pushBorder("whiff"); sfx("sword-swing.wav", 0.5); }
+            return phrases > 0 || deflected;
+        }
+        function slash() {
+            const now = performance.now();
+            if (S.state !== "play" || now - S.lastSlash < SLASH_COOLDOWN_MS || !S.anchor) return;
+            S.lastSlash = now;
+            const seg = beamSegment(S.anchor, W, H);
+            drawBeam(seg);
+            swingKatana();
+            cut(seg);
+        }
+        // The Truth Blade: the loaded blade is drawn and cuts along the ray.
+        // The only thing that gets through the gold weak point.
+        function truthSlash() {
+            const now = performance.now();
+            if (S.state !== "play" || now - S.lastTruth < TRUTH_COOLDOWN_MS || !S.anchor) return;
+            S.lastTruth = now;
+            S.lastSlash = now;
+            const seg = beamSegment(S.anchor, W, H);
+            const blade = $(".rs-blade");
+            blade.classList.remove("rs-draw");
+            void blade.offsetWidth;
+            blade.classList.add("rs-draw");
+            drawBeam(seg, { color: "#f4fff8", glow: "#4dffb0", width: 9, life: 420 });
+            bladeSweep(seg);
+            swingKatana();
+            sfx("sword-swing.wav", 0.9);
+            const weak = S.lines.find((l) => l.state === "live" && l.data.weak);
+            if (weak) {
+                const rects = aliveRects(weak, (g) => g.weak);
+                if (rects.some((r) => r && segmentHitsRect(seg[0], seg[1], seg[2], seg[3], r, 4))) {
+                    const hit = rects.filter((r) => r && segmentHitsRect(seg[0], seg[1], seg[2], seg[3], r, 4));
+                    const cx = hit.reduce((s, r) => s + (r.left + r.right) / 2, 0) / hit.length;
+                    const cy = hit.reduce((s, r) => s + (r.top + r.bottom) / 2, 0) / hit.length;
+                    win(weak, seg, cx, cy, vPointHit(seg, vMarker.point, 28));
                     return;
                 }
-                line.hitsLeft--;
-                spark(cx, cy);
-                sfx("sword-hit.wav", 0.8);
-                if (line.hitsLeft > 0) {
-                    line.el.classList.add("rs-damaged");
-                    setTimeout(() => line.el.classList.remove("rs-damaged"), 160);
-                    S.timeMs += 200;
-                    const bonus = el("div", "rs-bonus", root, "+0.2 sec.");
-                    bonus.style.left = `${cx + 20}px`;
-                    bonus.style.top = `${cy - 20}px`;
-                    bonus.animate([{ transform: "translateY(0)", opacity: 1 }, { transform: "translateY(-30px)", opacity: 0 }], { duration: 700, fill: "forwards" })
-                        .finished.then(() => bonus.remove()).catch(() => {});
-                } else {
-                    sfx("word-break.wav", 0.7);
-                    cutApart(line, seg);
-                    finishLine(line, "cut");
-                }
             }
-            if (!any) sfx("sword-swing.wav", 0.5);
+            cut(seg);
+        }
+        // The wide sweep of a drawn Truth Blade along the ray.
+        function bladeSweep(seg) {
+            const ang = Math.atan2(seg[3] - seg[1], seg[2] - seg[0]);
+            const len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
+            const n = el("div", "rs-sweep", root);
+            n.style.cssText = `left:${seg[0]}px;top:${seg[1]}px;width:${len}px;transform:rotate(${ang}rad);`;
+            n.animate([{ clipPath: "inset(0 100% 0 0)", opacity: 1 }, { clipPath: "inset(0 0 0 0)", opacity: 1, offset: .45 }, { clipPath: "inset(0 0 0 100%)", opacity: .2 }],
+                { duration: 380, easing: "cubic-bezier(.3,.7,.2,1)", fill: "forwards" }).finished.then(() => n.remove()).catch(() => {});
+        }
+        function swingKatana() {
+            const k = cursor.querySelector(".rs-katana");
+            k.animate([{ scale: "1" }, { scale: "1.35" }, { scale: "1" }], { duration: 160 });
+        }
+
+        // ── Aim ─────────────────────────────────────────────────────────
+        function updateAim() {
+            const a = bladeAnchor(zone(), S.mouse.x, S.mouse.y);
+            S.anchor = a;
+            cursor.style.transform = `translate(${a.x.toFixed(1)}px,${a.y.toFixed(1)}px)`;
+            cursor.querySelector(".rs-katana").style.rotate = `${Math.atan2(a.dirY, a.dirX)}rad`;
+            const seg = beamSegment(a, W, H);
+            ray.setAttribute("x1", a.x.toFixed(1)); ray.setAttribute("y1", a.y.toFixed(1));
+            ray.setAttribute("x2", seg[2].toFixed(1)); ray.setAttribute("y2", seg[3].toFixed(1));
         }
 
         // ── Input ───────────────────────────────────────────────────────
-        let down = null, lastSlashAt = 0;
-        const moves = [];
         function onMove(e) {
-            const now = performance.now();
-            moves.push({ x: e.clientX, y: e.clientY, t: now });
-            while (moves.length && now - moves[0].t > 90) moves.shift();
             S.mouse.x = e.clientX;
             S.mouse.y = e.clientY;
-            cursor.style.transform = `translate(${e.clientX}px,${e.clientY}px)`;
-            cursor.style.left = cursor.style.top = "0";
         }
         function onDown(e) {
-            if (e.button !== 0 || S.state === "advance") return;
-            down = { x: e.clientX, y: e.clientY, t: performance.now() };
-        }
-        function onUp(e) {
-            if (e.button !== 0 || !down) return;
-            const now = performance.now();
-            if (now - lastSlashAt < 140) { down = null; return; }
-            lastSlashAt = now;
-            const dx = e.clientX - down.x, dy = e.clientY - down.y;
-            let seg;
-            if (Math.hypot(dx, dy) > 30) seg = [down.x, down.y, e.clientX, e.clientY];
-            else {
-                const first = moves[0] || { x: e.clientX, y: e.clientY };
-                seg = flickSegment(e.clientX, e.clientY, e.clientX - first.x, e.clientY - first.y, Math.min(W, H) * 0.32);
-            }
-            down = null;
-            if (S.state === "loadout") return;
-            slash(seg);
+            if (S.state !== "play") return;
+            S.mouse.x = e.clientX;
+            S.mouse.y = e.clientY;
+            updateAim();
+            if (e.button === 0) slash();
+            else if (e.button === 2) truthSlash();
         }
         function cycleBlade(d) {
             S.blade = (S.blade + d + blades.length) % blades.length;
@@ -498,27 +709,24 @@ export function createRebuttalShowdownController(deps = {}) {
         }
         function onKeyDown(e) {
             if (S.state === "advance") return; // typing
-            if (e.key === "Shift" && !S.focusing && S.focus > 0.05 && S.state === "play") {
-                S.focusing = true;
-                root.classList.add("rs-focusing");
-                sfx("assets/sfx/minigames/slowmo.wav", 0.6);
-            }
-            if ((e.key === "ArrowUp" || e.key === "ArrowDown") && (S.state === "play" || S.state === "loadout")) {
+            if (S.state !== "play") return;
+            if (e.key === "Shift" && !S.focusing && S.focus > 0.05) setFocusing(true);
+            else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
                 e.preventDefault();
-                if (S.state === "play") cycleBlade(e.key === "ArrowUp" ? -1 : 1);
+                cycleBlade(e.key === "ArrowUp" ? -1 : 1);
+            } else if ((e.key === "e" || e.key === "E") && !e.repeat) {
+                e.preventDefault();
+                updateAim();
+                truthSlash();
             }
         }
         function onKeyUp(e) {
-            if (e.key === "Shift" && S.focusing) {
-                S.focusing = false;
-                root.classList.remove("rs-focusing");
-            }
+            if (e.key === "Shift") setFocusing(false);
         }
         function onResize() { W = window.innerWidth; H = window.innerHeight; }
         const blockMenu = (e) => e.preventDefault();
         root.addEventListener("pointermove", onMove);
         root.addEventListener("pointerdown", onDown);
-        root.addEventListener("pointerup", onUp);
         root.addEventListener("contextmenu", blockMenu);
         window.addEventListener("keydown", onKeyDown, true);
         window.addEventListener("keyup", onKeyUp, true);
@@ -531,6 +739,7 @@ export function createRebuttalShowdownController(deps = {}) {
             const raw = Math.min(100, now - last);
             last = now;
             const dt = raw * timeScale();
+            stepBorder(raw);
             if (S.state === "play" || S.state === "advance") {
                 S.gameTime += dt;
                 if (S.clockRunning && S.state === "play") {
@@ -539,25 +748,39 @@ export function createRebuttalShowdownController(deps = {}) {
                     if (S.timeMs <= 0) { S.timeMs = 0; renderTimer(); lose(); }
                 }
             }
-            // Focus gauge.
+            // Concentration gauge.
             if (S.focusing) {
                 S.focus = Math.max(0, S.focus - raw / FOCUS_DRAIN_MS);
-                if (S.focus <= 0) { S.focusing = false; root.classList.remove("rs-focusing"); }
+                if (S.focus <= 0) setFocusing(false);
             } else {
                 S.focus = Math.min(1, S.focus + raw / FOCUS_RECHARGE_MS);
             }
-            setFocusGauge();
-            root.classList.toggle("rs-list-open", S.state === "play" && (S.focusing || now < S.listUntil));
-            card.hidden = !(S.state === "loadout" || (S.state === "play" && (S.focusing || now < S.listUntil)));
+            renderFocusGauge();
+            const listOpen = S.state === "play" && (S.focusing || now < S.listUntil);
+            root.classList.toggle("rs-list-open", listOpen);
+            card.hidden = !(S.state === "loadout" || listOpen);
             for (let i = S.waiters.length - 1; i >= 0; i--) {
                 if (S.gameTime >= S.waiters[i].at) { S.waiters[i].r(); S.waiters.splice(i, 1); }
             }
             if (S.state === "play") {
+                updateAim();
+                const zl = S.borderShown * W;
                 for (const line of [...S.lines]) {
                     if (line.state !== "live") continue;
                     positionLine(line);
-                    if (S.gameTime - line.born >= line.hold) strike(line);
+                    if (line.data.weak) continue;
+                    const reached = line.x + line.dx <= zl + 6;
+                    if (S.gameTime - line.born >= line.hold || reached) strike(line);
                 }
+                // The V-Point follows the first live gold glyph.
+                const weak = S.lines.find((l) => l.state === "live" && l.data.weak);
+                const g = weak?.glyphs.find((x) => x.weak && x.alive);
+                if (g && S.gameTime - weak.born > 450) {
+                    const r = g.el.getBoundingClientRect();
+                    const px = r.left + r.width * 0.5, py = (r.top + r.bottom) / 2;
+                    if (!vMarker.visible) vMarker.show(px, py);
+                    else vMarker.move(px, py);
+                } else if (vMarker.visible) vMarker.hide();
             }
         }
         raf = requestAnimationFrame(frame);
@@ -567,9 +790,11 @@ export function createRebuttalShowdownController(deps = {}) {
         function stopEverything() {
             cancelAnimationFrame(raf);
             stopBgm();
+            setFocusing(false);
+            slowmo = null;
+            vMarker.hide();
             root.removeEventListener("pointermove", onMove);
             root.removeEventListener("pointerdown", onDown);
-            root.removeEventListener("pointerup", onUp);
             root.removeEventListener("contextmenu", blockMenu);
             window.removeEventListener("keydown", onKeyDown, true);
             window.removeEventListener("keyup", onKeyUp, true);
@@ -580,8 +805,9 @@ export function createRebuttalShowdownController(deps = {}) {
         }
         function teardown() {
             try { court?.setPanels(null); } catch { /* ignore */ }
+            vMarker.destroy();
             root.remove();
-            document.body.classList.remove("dangan-minigame-active", "dangan-rs-active");
+            document.body.classList.remove("dangan-minigame-active", "dangan-rs-active", "dangan-nsd-concentrating", "dangan-nsd-shaking");
             for (const [n, st] of hidden) {
                 n.style.opacity = st.opacity;
                 n.style.pointerEvents = st.pe;
@@ -596,13 +822,16 @@ export function createRebuttalShowdownController(deps = {}) {
             endSession?.();
             return true;
         }
+        function hidePlayUi() {
+            root.classList.remove("rs-list-open");
+            card.hidden = true;
+            aimSvg.style.display = "none";
+        }
         async function lose() {
             if (!settle(false)) return;
             S.state = "lose";
-            S.focusing = false;
-            root.classList.remove("rs-focusing", "rs-list-open");
-            card.hidden = true;
             stopEverything();
+            hidePlayUi();
             deductMonocoins?.(8, "rebuttal showdown failed");
             sfx("assets/monokuma/incorrect-answer.wav", 0.9);
             el("div", "rs-result", root, `<span class="rs-brush">Rebuttal Failed</span>`);
@@ -621,21 +850,18 @@ export function createRebuttalShowdownController(deps = {}) {
             teardown();
             resolveRun(null);
         }
-        async function win(line, seg, cx, cy) {
+        async function win(line, seg, cx, cy, isV) {
             if (!settle(true)) return;
             S.state = "win";
-            S.focusing = false;
-            root.classList.remove("rs-focusing", "rs-list-open");
-            card.hidden = true;
             stopEverything();
+            hidePlayUi();
             const blade = blades[S.blade];
             const weakText = line.data.rows.flat().filter((w) => w.weak).map((w) => w.text).join(" ");
-            // Hit-stop, then the big slashing arc and the V cross-slash.
+            // Hit-stop and the Truth Blade's slashing arc.
             const flash = el("div", "", root);
             flash.style.cssText = "position:absolute;inset:0;background:#fff;pointer-events:none;z-index:35;";
             flash.animate([{ opacity: .9 }, { opacity: 0 }], { duration: 180, fill: "forwards" });
             sfx("sword-hit.wav", 1);
-            drawSlash(seg, { color: "#eafff2", glow: "#3dff9a", width: 6, life: 600 });
             const arc = document.createElementNS(NS, "path");
             const r = Math.min(W, H) * 0.3;
             arc.setAttribute("d", `M ${cx - r} ${cy + r * 0.2} A ${r} ${r * 0.7} 0 0 1 ${cx + r} ${cy - r * 0.1}`);
@@ -649,20 +875,27 @@ export function createRebuttalShowdownController(deps = {}) {
             arc.style.strokeDasharray = `${al}`;
             arc.animate([{ strokeDashoffset: al, opacity: 1 }, { strokeDashoffset: 0, opacity: 1, offset: .5 }, { strokeDashoffset: 0, opacity: 0 }],
                 { duration: 700, easing: "ease-out", fill: "forwards" });
-            await ensureBrushFont();
-            const stamp = el("div", "", root);
-            stamp.style.cssText = `position:absolute;left:${cx}px;top:${cy}px;transform:translate(-50%,-50%);pointer-events:none;z-index:36;`;
-            stamp.innerHTML = `<div style="position:relative;font-family:DanganNsdBrush,'Spell of Asia',cursive;font-size:min(26vw,38vh);line-height:1;color:#ff2340;
-                text-shadow:0 0 20px rgba(255,30,60,.9),4px 4px 0 rgba(30,0,10,.8);">V</div>
-                <div style="position:absolute;left:-40%;right:-40%;top:52%;height:.9vh;min-height:6px;background:linear-gradient(90deg,transparent,#9dffc8,#3dff9a,#9dffc8,transparent);
-                transform:rotate(-28deg);box-shadow:0 0 16px #3dff9a;"></div>`;
-            stamp.animate([{ transform: "translate(-50%,-50%) scale(2.2)", opacity: 0 }, { transform: "translate(-50%,-50%) scale(1)", opacity: 1, offset: .3 },
-                { transform: "translate(-50%,-50%) scale(1.04)", opacity: 1, offset: .8 }, { transform: "translate(-50%,-50%) scale(1.1)", opacity: 0 }],
-            { duration: 1100, easing: "ease-out", fill: "forwards" });
+            // The V cross-slash only on a V-Point hit.
+            if (isV) {
+                await ensureBrushFont();
+                const vp = vMarker.point || { x: cx, y: cy };
+                const stamp = el("div", "", root);
+                stamp.style.cssText = `position:absolute;left:${vp.x}px;top:${vp.y}px;transform:translate(-50%,-50%);pointer-events:none;z-index:36;`;
+                stamp.innerHTML = `<div style="position:relative;font-family:DanganNsdBrush,'Spell of Asia',cursive;font-size:min(26vw,38vh);line-height:1;color:#ff2340;
+                    text-shadow:0 0 20px rgba(255,30,60,.9),4px 4px 0 rgba(30,0,10,.8);">V</div>
+                    <div style="position:absolute;left:-40%;right:-40%;top:52%;height:.9vh;min-height:6px;background:linear-gradient(90deg,transparent,#9dffc8,#3dff9a,#9dffc8,transparent);
+                    transform:rotate(-28deg);box-shadow:0 0 16px #3dff9a;"></div>`;
+                stamp.animate([{ transform: "translate(-50%,-50%) scale(2.2)", opacity: 0 }, { transform: "translate(-50%,-50%) scale(1)", opacity: 1, offset: .3 },
+                    { transform: "translate(-50%,-50%) scale(1.04)", opacity: 1, offset: .8 }, { transform: "translate(-50%,-50%) scale(1.1)", opacity: 0 }],
+                { duration: 1100, easing: "ease-out", fill: "forwards" });
+                try { onVPoint?.(); } catch (err) { console.warn("[Dangan][RS] onVPoint failed:", err); }
+            }
+            vMarker.hide();
             // The gold words shatter into fragments.
-            for (const s of line.el.querySelectorAll(".rs-w.weak")) {
-                const rr = s.getBoundingClientRect();
-                for (let i = 0; i < 6; i++) {
+            const gold = line.glyphs.map((g, i) => (g.weak && g.alive ? i : -1)).filter((i) => i >= 0);
+            for (const i of gold) {
+                const rr = line.glyphs[i].el.getBoundingClientRect();
+                for (let k = 0; k < 2; k++) {
                     const f = el("div", "", root);
                     f.style.cssText = `position:absolute;left:${rand(rr.left, rr.right)}px;top:${rand(rr.top, rr.bottom)}px;width:${rand(8, 18)}px;height:${rand(8, 18)}px;
                         background:linear-gradient(#ffe066,#ff9a1a);clip-path:polygon(50% 0,100% 70%,10% 100%);pointer-events:none;z-index:34;`;
@@ -671,17 +904,17 @@ export function createRebuttalShowdownController(deps = {}) {
                         { duration: rand(500, 900), easing: "ease-out", fill: "forwards" });
                 }
             }
-            cutApart(line, seg);
-            await sleep(1100);
+            shatterGlyphs(line, line.glyphs.map((g, i) => (g.alive ? i : -1)).filter((i) => i >= 0), seg);
+            await sleep(isV ? 1100 : 750);
             hud.style.opacity = "0";
             cursor.style.display = "none";
             try {
-                if (typeof playRefute === "function") await playRefute({ impactX: cx, impactY: cy, tint: "green" });
+                if (typeof playRefute === "function") await playRefute({ impactX: cx, impactY: cy, tint: "green", vStamp: !!isV });
             } catch (err) { console.warn("[Dangan][RS] refute sequence failed:", err); }
             awardMonocoins?.(8, "rebuttal showdown clear");
             teardown();
             resolveRun(true);
-            try { onWin?.({ blade: { id: blade.id, title: blade.title, description: blade.description }, weakText, opponentName }); }
+            try { onWin?.({ blade: { id: blade.id, title: blade.title, description: blade.description }, weakText, opponentName, vPoint: !!isV }); }
             catch (err) { console.warn("[Dangan][RS] onWin failed:", err); }
         }
         endSession = beginMinigame({ abort: () => abort(), label: "Rebuttal Showdown" });
@@ -691,24 +924,33 @@ export function createRebuttalShowdownController(deps = {}) {
         requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add("rs-on")));
         void (async () => {
             try {
-                await intro();
-                if (!playing()) return;
-                await loadout();
-                if (!playing()) return;
+                if (!skipIntro) {
+                    await intro();
+                    if (!playing()) return;
+                    await loadout();
+                    if (!playing()) return;
+                } else {
+                    setTimeout(startBgm, 200);
+                    renderBlade();
+                }
                 hud.style.opacity = "1";
                 hud.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
                 cursor.style.display = "";
+                aimSvg.style.display = "";
                 S.state = "play";
                 S.clockRunning = true;
                 renderTimer();
-                renderHearts();
-                await runPhase(scenario.phase1, 1);
-                if (!playing()) return;
-                await advance();
-                if (!playing()) return;
+                if (startPhase === 1) {
+                    S.phase = 1;
+                    await runAttack();
+                    if (!playing()) return;
+                    await advance();
+                    if (!playing()) return;
+                }
+                S.phase = 2;
                 S.state = "play";
-                for (;;) { // phase 2 loops until the weak point is cut
-                    await runPhase(scenario.phase2, 2);
+                for (;;) { // the comeback ends on the weak point, which stays until it's cut
+                    await runComeback();
                     if (!playing()) return;
                     await waitGame(700);
                 }
@@ -720,14 +962,27 @@ export function createRebuttalShowdownController(deps = {}) {
         return done;
 
         // ── Beats ───────────────────────────────────────────────────────
-        async function runPhase(lines, phase) {
+        // Phase 1: lines keep coming until the border is pushed all the way.
+        async function runAttack() {
+            const lines = scenario.phase1;
+            for (let i = 0; playing() && !advanceReady(S.border); i++) {
+                renderDots(lines.length, i % lines.length);
+                const line = spawnLine(lines[i % lines.length], 1);
+                await line.done;
+                if (!playing() || advanceReady(S.border)) return;
+                await waitGame(lineGapMs(1));
+            }
+        }
+        // Phase 2: the comeback, ending on the weak line.
+        async function runComeback() {
+            const lines = scenario.phase2;
             for (let i = 0; i < lines.length; i++) {
                 if (!playing()) return;
                 renderDots(lines.length, i);
-                const line = spawnLine(lines[i], phase);
+                const line = spawnLine(lines[i], 2);
                 await line.done;
                 if (!playing()) return;
-                await waitGame(lineGapMs(phase));
+                await waitGame(lineGapMs(2));
             }
         }
 
@@ -750,7 +1005,7 @@ export function createRebuttalShowdownController(deps = {}) {
             await sleep(1500);
             if (!playing()) return;
             // A blade of light cuts across; the title breaks apart.
-            drawSlash([W * 0.15, H * 0.72, W * 0.85, H * 0.26], { color: "#ffffff", glow: "#7ad8ff", width: 5, life: 500 });
+            drawBeam([W * 0.15, H * 0.72, W * 0.85, H * 0.26], { color: "#ffffff", glow: "#7ad8ff", width: 5, life: 500 });
             sfx("sword-swing.wav", 0.8);
             for (const s of [1, -1]) {
                 const piece = title.cloneNode(true);
@@ -784,7 +1039,7 @@ export function createRebuttalShowdownController(deps = {}) {
                 const a = [rand(-0.1, 1.1) * W, rand(-0.1, 1.1) * H];
                 const ang = rand(0, Math.PI);
                 const L = Math.hypot(W, H) * 0.6;
-                setTimeout(() => drawSlash([a[0] - Math.cos(ang) * L, a[1] - Math.sin(ang) * L, a[0] + Math.cos(ang) * L, a[1] + Math.sin(ang) * L],
+                setTimeout(() => drawBeam([a[0] - Math.cos(ang) * L, a[1] - Math.sin(ang) * L, a[0] + Math.cos(ang) * L, a[1] + Math.sin(ang) * L],
                     { color: cols[i % cols.length], glow: cols[i % cols.length], width: rand(3, 7), life: 420 }), i * 70);
             }
             await sleep(900);
@@ -839,8 +1094,8 @@ export function createRebuttalShowdownController(deps = {}) {
 
         async function advance() {
             S.state = "advance";
-            S.focusing = false;
-            root.classList.remove("rs-focusing");
+            setFocusing(false);
+            hidePlayUi();
             for (const l of [...S.lines]) { l.el.remove(); finishLine(l, "end"); }
             await ensureBrushFont();
             // The cyan "Advance!" streak.
@@ -854,6 +1109,7 @@ export function createRebuttalShowdownController(deps = {}) {
             // The protagonist takes the screen.
             hud.style.opacity = "0";
             cursor.style.display = "none";
+            S.border = S.borderShown = 0;
             root.style.setProperty("--rs-split", "0%");
             leftHalf.style.opacity = "0";
             $(".rs-border").style.opacity = "0";
@@ -889,12 +1145,13 @@ export function createRebuttalShowdownController(deps = {}) {
                 await greenLine(lines[i], i);
             }
             strip.remove();
-            // Back to the split for the comeback.
-            root.style.setProperty("--rs-split", `${SPLIT * 100}%`);
+            // Back to the split for the comeback, the opponent's ground regained.
+            S.border = S.borderShown = ADV_START[1];
+            root.style.setProperty("--rs-split", `${S.border * 100}%`);
             leftHalf.style.opacity = "";
             $(".rs-border").style.opacity = "";
             if (court) {
-                try { court.setPanels({ lines: { slash1: [SPLIT, 0, SPLIT, 1] }, panels: [{ focus: [0.2, 0.42], scale: 1.3 }, { focus: [0.71, 0.52], scale: 0.75 }], border: 0 });
+                try { court.setPanels(panelSpec(S.border, true));
                     if (oppActor) court.panelCut(0, oppActor); if (plyActor) court.panelCut(1, plyActor); } catch { /* ignore */ }
             } else {
                 plyImg.style.left = "";
@@ -903,7 +1160,7 @@ export function createRebuttalShowdownController(deps = {}) {
             }
             hud.style.opacity = "1";
             cursor.style.display = "";
-            S.slotIdx = 0;
+            aimSvg.style.display = "";
         }
 
         // One line of the protagonist's rebuttal, word by word, in green.
@@ -932,3 +1189,4 @@ export function createRebuttalShowdownController(deps = {}) {
 
     return { run };
 }
+

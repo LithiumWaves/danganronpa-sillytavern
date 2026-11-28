@@ -7,6 +7,7 @@ import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
 import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdRefute.js";
 import { playMpdTitle } from "../vfx/mpdTitle.js";
+import { createVPointMarker } from "../vfx/vPointMarker.js";
 import { parseScenarioText, normalizeScenario } from "../vfx/rebuttalShowdownCore.js";
 import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
@@ -285,8 +286,7 @@ export function createTrialManager(deps) {
     let trialSkin = null;            // per-game trial chrome (trial/trialSkin.js)
     let gcp3dPortraitObserver = null; // mirrors the debate portrait onto the 3D speaker
     let vPointRaf = 0;               // V-Points: reveal loop, dot, lines, last shown spot, hits
-    let vPointDot = null;
-    let vPointLines = null;
+    let vPointMarker = null;         // vfx/vPointMarker.js
     let vPointShown = null;          // { el, x, y } while visible
     let vPointHits = 0;
 
@@ -6570,35 +6570,14 @@ ${historyText}
     }
 
     function showVPoint(target, pos) {
-        if (!vPointDot) {
-            vPointDot = document.createElement('div');
-            vPointDot.id = 'dangan-vpoint-dot';
-            document.body.appendChild(vPointDot);
-        }
-        if (!vPointLines) {
-            const ns = 'http://www.w3.org/2000/svg';
-            vPointLines = document.createElementNS(ns, 'svg');
-            vPointLines.id = 'dangan-vpoint-lines';
-            for (let i = 0; i < 3; i++) vPointLines.appendChild(document.createElementNS(ns, 'line'));
-            document.body.appendChild(vPointLines);
-        }
-        if (vPointShown?.el !== target) {
-            // New target: lines come in from three fresh edge points.
-            const W = window.innerWidth, H = window.innerHeight;
-            const starts = [[0, H * (0.1 + Math.random() * 0.3)], [W, H * (0.6 + Math.random() * 0.35)], [W * (0.55 + Math.random() * 0.35), 0]];
-            [...vPointLines.children].forEach((ln, i) => { ln.setAttribute('x1', starts[i][0]); ln.setAttribute('y1', starts[i][1]); });
-            vPointLines.classList.remove('vp-in'); void vPointLines.getBoundingClientRect(); vPointLines.classList.add('vp-in');
-        }
-        vPointDot.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px)`;
-        for (const ln of vPointLines.children) { ln.setAttribute('x2', pos.x.toFixed(1)); ln.setAttribute('y2', pos.y.toFixed(1)); }
-        vPointDot.classList.add('vp-on');
-        vPointLines.classList.add('vp-on');
+        if (!vPointMarker) vPointMarker = createVPointMarker({ zIndex: 2147483640 });
+        if (vPointShown?.el !== target) vPointMarker.show(pos.x, pos.y);   // new target: beams sweep in
+        else vPointMarker.move(pos.x, pos.y);
         vPointShown = { el: target, x: pos.x, y: pos.y };
     }
 
     function hideVPoint() {
-        vPointDot?.classList.remove('vp-on');
-        vPointLines?.classList.remove('vp-on', 'vp-in');
+        vPointMarker?.hide();
         vPointShown = null;
     }
 
@@ -6627,6 +6606,8 @@ ${historyText}
         return !!(snapshot && hitEl && snapshot.el === hitEl
             && Math.hypot(x - snapshot.x, y - snapshot.y) <= VPOINT_HIT_RADIUS);
     }
+
+    function awardVPointForMinigame(label = 'V-Refute') { awardVPoint(label); }
 
     function awardVPoint(label) {
         vPointHits++;
@@ -10121,6 +10102,7 @@ JUDGMENT RULES:
         playRefuteForMinigame,
         buildRebuttalScenario,
         beginTruthBladeExplanation,
+        awardVPointForMinigame,
         getGcpInfo: async () => ({
             characters: await Promise.all(gcpSlots.map(async s => ({
                 name:     s.name,

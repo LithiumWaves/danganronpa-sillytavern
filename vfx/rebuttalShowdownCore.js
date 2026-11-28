@@ -228,19 +228,128 @@ export function flickSegment(x, y, vx, vy, len) {
     return [x - ux * len / 2, y - uy * len / 2, x + ux * len / 2, y + uy * len / 2];
 }
 
+// ── V3 aiming: the blade rides the edge of the player's zone ────────────────
+// The zone runs from the advantage border (a fraction of the width) to the
+// right edge. The blade sits on its top, right or bottom edge, on the far
+// side from the pointer, and aims a ray through the pointer.
+
+export const ADV_MIN = 0.12;      // border pushed all the way: "Advance!"
+export const ADV_MAX = 0.55;      // cornered
+export const ADV_START = [0.5, 0.4];   // phase 1, phase 2
+
+export function zoneRect(border, W, H, inset = 0) {
+    return { left: border * W + inset, top: inset, right: W - inset, bottom: H - inset };
+}
+
+// Where the ray (ox,oy)+t(dx,dy), t>0, leaves the rectangle; null if parallel/outside.
+function rayExit(ox, oy, dx, dy, r) {
+    let best = Infinity, edge = null;
+    const tryT = (t, e) => { if (t > 1e-6 && t < best) { best = t; edge = e; } };
+    if (dx > 0) tryT((r.right - ox) / dx, "right");
+    if (dx < 0) tryT((r.left - ox) / dx, "left");
+    if (dy > 0) tryT((r.bottom - oy) / dy, "bottom");
+    if (dy < 0) tryT((r.top - oy) / dy, "top");
+    if (!edge) return null;
+    return { x: ox + dx * best, y: oy + dy * best, edge };
+}
+
+// The blade's spot for pointer (px, py): cast from the pointer away from the
+// zone centre and take where that leaves the zone. The border side is never
+// used — a ray that would end there is pushed onto the top or bottom edge.
+export function bladeAnchor(zone, px, py) {
+    const cx = (zone.left + zone.right) / 2, cy = (zone.top + zone.bottom) / 2;
+    const x = Math.min(zone.right - 1, Math.max(zone.left + 1, px));
+    const y = Math.min(zone.bottom - 1, Math.max(zone.top + 1, py));
+    let dx = x - cx, dy = y - cy;
+    if (Math.hypot(dx, dy) < 1) { dx = -1; dy = 0; }        // centre: blade on the right edge, aiming left
+    let hit = rayExit(x, y, -dx, -dy, zone);
+    if (!hit) hit = { x: zone.right, y: cy, edge: "right" };
+    if (hit.edge === "left") {
+        // Slide onto the nearer of top/bottom, at the zone's left end.
+        const top = y < cy;
+        hit = { x: zone.left + Math.min(24, (zone.right - zone.left) * 0.1), y: top ? zone.top : zone.bottom, edge: top ? "top" : "bottom" };
+    }
+    hit.x = Math.min(zone.right, Math.max(zone.left, hit.x));
+    hit.y = Math.min(zone.bottom, Math.max(zone.top, hit.y));
+    let ax = x - hit.x, ay = y - hit.y;
+    let m = Math.hypot(ax, ay);
+    if (m < 1e-3) { ax = cx - hit.x; ay = cy - hit.y; m = Math.hypot(ax, ay) || 1; }
+    return { x: hit.x, y: hit.y, dirX: ax / m, dirY: ay / m, edge: hit.edge };
+}
+
+// The beam: from the blade across the whole screen along its aim.
+export function beamSegment(anchor, W, H) {
+    const end = rayExit(anchor.x, anchor.y, anchor.dirX, anchor.dirY, { left: 0, top: 0, right: W, bottom: H });
+    return [anchor.x, anchor.y, end ? end.x : anchor.x + anchor.dirX * (W + H), end ? end.y : anchor.y + anchor.dirY * (W + H)];
+}
+
+// Which side of the beam a point is on (+1 / -1).
+function sideOf(seg, x, y) {
+    return Math.sign((seg[2] - seg[0]) * (y - seg[1]) - (seg[3] - seg[1]) * (x - seg[0])) || 1;
+}
+
+// A beam slices a line: the glyphs it crosses die, and so does the smaller
+// chunk the beam cuts off (so lines are whittled down a piece at a time).
+// `rects` holds the alive glyph rects (null = already gone). Returns killed indices.
+export function sliceGlyphs(rects, seg, pad = 2) {
+    const crossed = new Set(slashHits(seg, rects, pad));
+    if (!crossed.size) return [];
+    const sides = { 1: [], [-1]: [] };
+    rects.forEach((r, i) => {
+        if (!r || crossed.has(i)) return;
+        sides[sideOf(seg, (r.left + r.right) / 2, (r.top + r.bottom) / 2)].push(i);
+    });
+    const a = sides[1], b = sides[-1];
+    const smaller = a.length && b.length ? (a.length <= b.length ? a : b) : [];
+    return [...crossed, ...smaller].sort((x, y) => x - y);
+}
+
+// A line is broken once only a scrap is left.
+export function lineBroken(alive, total) {
+    return alive <= 3 || alive / Math.max(1, total) < 0.3;
+}
+
+// The advantage border after an event: cuts push it toward the opponent,
+// whiffs and strikes push it back.
+export function applyAdvantage(border, event, { extra = 0 } = {}) {
+    const d = event === "cut" ? -0.06 - 0.03 * Math.max(0, extra)
+        : event === "whiff" ? 0.03
+        : event === "strike" ? 0.08 : 0;
+    return Math.min(ADV_MAX, Math.max(ADV_MIN, border + d));
+}
+
+export function advanceReady(border) {
+    return border <= ADV_MIN + 0.01;
+}
+
+// Cutting several phrases in one stroke buys time.
+export function timeBonusMs(phrases) {
+    return Math.max(0, phrases) * 200;
+}
+
+// Did the beam pass over the V-Point?
+export function vPointHit(seg, vp, radius = 26) {
+    if (!vp) return false;
+    const [x1, y1, x2, y2] = seg;
+    const dx = x2 - x1, dy = y2 - y1;
+    const len2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((vp.x - x1) * dx + (vp.y - y1) * dy) / len2));
+    return Math.hypot(x1 + dx * t - vp.x, y1 + dy * t - vp.y) <= radius;
+}
+
 // ── Timing ──────────────────────────────────────────────────────────────────
 
 // How long a line stays before it strikes, in ms: longer lines get more
 // reading time; phase 2 is faster.
 export function lineHoldMs(line, phase) {
     const words = line.rows.reduce((n, r) => n + r.length, 0);
-    const base = phase === 2 ? 2300 : 2900;
-    return base + words * (phase === 2 ? 110 : 140) + (line.hits === 2 ? 600 : 0) + (line.weak ? 900 : 0);
+    const base = phase === 2 ? 3200 : 4200;
+    return base + words * (phase === 2 ? 140 : 180) + (line.hits === 2 ? 900 : 0);
 }
 
 // Gap before the next line appears.
 export function lineGapMs(phase) {
-    return phase === 2 ? 350 : 550;
+    return phase === 2 ? 700 : 900;
 }
 
 // ── Fallback content ────────────────────────────────────────────────────────

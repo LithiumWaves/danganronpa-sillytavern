@@ -877,6 +877,14 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
 
         // ── Split screen (Mass Panic Debate) ──
         setPanels(spec) { return setSplit(spec); },
+        // Move a split line without rebuilding the panels (Rebuttal Showdown's advantage border).
+        setPanelLine(name, coords) {
+            const u = split?.mat?.uniforms?.[name === 'slash2' ? 'l2' : 'l1'];
+            if (!u || !Array.isArray(coords) || coords.length !== 4) return false;
+            u.value.set(...coords);
+            render();
+            return true;
+        },
         panelsActive() { return !!split; },
         // A copy of what's on screen right now (split screen included), as a
         // 2D canvas. Rendered and copied in the same task, so the drawing

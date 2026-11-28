@@ -184,11 +184,21 @@ const GAMES = {
         t.mark("start");
         let shots = 0;
         await forAbout(7000, async () => {
-            const c = await t.centerOf(".aa-cell-active");
-            if (!c) { await t.sleep(150); return; }
-            await t.clickAt(c.x, c.y, 260);
-            shots++;
-            if (shots % 5 === 0) { await t.sleep(200); await t.page.keyboard.press("r"); }
+            // Aim the blade's ray through a glyph of the newest line, then cut.
+            const p = await t.page.evaluate(() => {
+                const lines = [...document.querySelectorAll(".rs-line:not(.weakline)")];
+                for (const el of lines.reverse()) {
+                    const gs = [...el.querySelectorAll(".rs-g")].filter((g) => +getComputedStyle(g).opacity > 0.5);
+                    if (!gs.length) continue;
+                    const r = gs[Math.floor(gs.length * 0.6)].getBoundingClientRect();
+                    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                }
+                return null;
+            });
+            if (!p) { await t.sleep(150); return; }
+            await t.glide(p.x, p.y, 220);
+            await t.page.mouse.down();
+            await t.page.mouse.up();
             await t.sleep(380);
         });
         t.mark("end");

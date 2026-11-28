@@ -102,29 +102,34 @@
 #dangan-rs .rs-row { display: flex; gap: .26em; align-items: baseline; white-space: nowrap; }
 #dangan-rs .rs-w.t0 { font-size: .62em; }
 #dangan-rs .rs-w.t2 { font-size: 1.5em; }
-#dangan-rs .rs-w.weak {
-    background: linear-gradient(180deg, #ffe066, #ff9a1a);
+#dangan-rs .rs-w { display: inline-flex; white-space: nowrap; }
+#dangan-rs .rs-g { display: inline-block; white-space: pre; will-change: transform, opacity; }
+/* Phase 2: one or two horizontal rows in a condensed face. */
+#dangan-rs .rs-line.rows {
+    font-family: "Roboto Condensed", "Arial Narrow", "Noto Sans", sans-serif;
+    font-stretch: condensed;
+    font-weight: 700;
+    font-size: clamp(20px, 4.6vh, 48px);
+    line-height: 1.08;
+    align-items: center;
+    letter-spacing: -.01em;
+}
+#dangan-rs .rs-line.rows .rs-row { gap: .24em; transform: scaleX(.84); transform-origin: 0 50%; margin-right: -16%; }
+#dangan-rs .rs-line.rows .rs-row + .rs-row { margin-left: 1.6em; }
+#dangan-rs .rs-line.rows .rs-w.t0 { font-size: .8em; }
+#dangan-rs .rs-line.rows .rs-w.t2 { font-size: 1.15em; }
+/* The weak point: gold, embossed, dark outline. */
+#dangan-rs .rs-w.weak .rs-g {
+    background: linear-gradient(180deg, #fff3a0 0%, #ffd040 38%, #ff9a1a 62%, #ffb23a 100%);
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;
     text-shadow: none;
-    filter: drop-shadow(0 0 1.5px #3a1500) drop-shadow(0 0 10px rgba(255, 170, 20, .8));
+    -webkit-text-stroke: .5px #3a1500;
+    filter: drop-shadow(1px 1px 0 #5a2200) drop-shadow(0 0 1.5px #2a0e00) drop-shadow(0 0 10px rgba(255, 170, 20, .7));
 }
-#dangan-rs .rs-two {
-    position: absolute;
-    right: -2.4em;
-    top: -.2em;
-    font-family: "Orbitron", sans-serif;
-    font-size: .55em;
-    line-height: .9;
-    color: var(--rs-cyan);
-    text-align: center;
-    text-shadow: 0 0 8px #2aa8ff;
-    -webkit-text-fill-color: currentColor;
-}
-#dangan-rs .rs-two b { display: block; font-size: 2.2em; }
-#dangan-rs .rs-line.rs-damaged { filter: brightness(1.6) drop-shadow(0 0 10px #8fe8ff); }
-#dangan-rs .rs-half-piece { position: absolute; pointer-events: none; will-change: transform, opacity; }
+#dangan-rs .rs-line.weakline { animation: rsWeakFlicker 2.4s steps(1, end) infinite; }
+@keyframes rsWeakFlicker { 0%, 92% { opacity: 1; } 94% { opacity: .55; } 96% { opacity: 1; } 98% { opacity: .7; } }
 #dangan-rs .rs-bonus {
     position: absolute;
     font-family: "Orbitron", sans-serif;
@@ -137,59 +142,6 @@
 
 /* ── HUD ─────────────────────────────────────────────────────────────── */
 #dangan-rs .rs-hud { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
-#dangan-rs .rs-name {
-    position: absolute;
-    top: 2.4vh;
-    left: 2vw;
-    min-width: 22vw;
-    padding: .35em 2.4em .45em 1em;
-    font-family: "Orbitron", sans-serif;
-    font-style: italic;
-    font-size: clamp(12px, 2vh, 20px);
-    letter-spacing: .12em;
-    color: #e8ecff;
-    background: linear-gradient(90deg, rgba(10, 14, 40, .85), rgba(10, 14, 40, .45) 80%, transparent);
-    clip-path: polygon(0 0, 100% 0, 92% 100%, 0 100%);
-}
-#dangan-rs .rs-dots { display: flex; gap: 5px; margin-top: 4px; }
-#dangan-rs .rs-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, .3); }
-#dangan-rs .rs-dots i.on { background: #ffcf5a; box-shadow: 0 0 6px #ffb000; }
-
-#dangan-rs .rs-status {
-    position: absolute;
-    top: 2.2vh;
-    right: 1.6vw;
-    width: 20vw;
-    min-width: 200px;
-    padding: .5em 1em .6em 2.2em;
-    background: linear-gradient(100deg, transparent, rgba(8, 10, 30, .85) 18%);
-    clip-path: polygon(10% 0, 100% 0, 100% 100%, 0 100%);
-    transform: rotate(-6deg);
-}
-#dangan-rs .rs-status-label {
-    font-family: "Orbitron", sans-serif;
-    font-style: italic;
-    font-size: 11px;
-    letter-spacing: .2em;
-    color: #cfd7ff;
-}
-#dangan-rs .rs-hearts, #dangan-rs .rs-stars { display: flex; gap: 2px; margin-top: 2px; }
-#dangan-rs .rs-hearts i {
-    width: 22px; height: 20px;
-    background: #ff4fb0;
-    clip-path: path("M11 19 C-4 9 2 0 11 5 C20 0 26 9 11 19 Z");
-    filter: drop-shadow(0 0 4px #ff2fa0);
-    transition: opacity .2s, transform .2s;
-}
-#dangan-rs .rs-hearts i.lost { opacity: .18; transform: scale(.8); }
-#dangan-rs .rs-stars { height: 16px; position: relative; }
-#dangan-rs .rs-stars-fill {
-    position: absolute; inset: 0;
-    background: repeating-linear-gradient(90deg, #6dffb0 0 14px, transparent 14px 17px);
-    clip-path: polygon(0 0, var(--focus, 100%) 0, var(--focus, 100%) 100%, 0 100%);
-    filter: drop-shadow(0 0 4px #3dff9a);
-}
-
 #dangan-rs .rs-timer {
     position: absolute;
     right: 2vw;
@@ -254,9 +206,11 @@
 /* The cursor: an orange katana in a blue flower ring. */
 #dangan-rs .rs-cursor {
     position: absolute;
-    width: 56px;
-    height: 56px;
-    margin: -28px 0 0 -28px;
+    left: 0;
+    top: 0;
+    width: 66px;
+    height: 66px;
+    margin: -33px 0 0 -33px;
     pointer-events: none;
     z-index: 30;
 }
@@ -264,11 +218,11 @@
 #dangan-rs .rs-cursor .rs-katana {
     position: absolute;
     left: 50%; top: 50%;
-    width: 60px; height: 6px;
-    margin: -3px 0 0 -30px;
+    width: 74px; height: 7px;
+    margin: -3.5px 0 0 -37px;
     background: linear-gradient(90deg, #5a1a08 0 22%, #ffb020 22% 26%, #fff2c0 26% 30%, #ffa020 30% 100%);
     clip-path: polygon(0 20%, 100% 0, 100% 100%, 0 80%);
-    transform: rotate(-35deg);
+    transform-origin: 50% 50%;
     filter: drop-shadow(0 0 4px #ff8a00);
 }
 
@@ -308,10 +262,10 @@
 
 #dangan-rs .rs-card {
     position: absolute;
-    right: 9vw;
-    bottom: 12vh;
-    width: 30vw;
-    max-width: 420px;
+    right: 6vw;
+    bottom: 9vh;
+    width: 24vw;
+    max-width: 340px;
     aspect-ratio: 4 / 3;
     padding: 10px;
     background: #fff;
@@ -414,38 +368,6 @@
 #dangan-rs .rs-green-line .t0 { font-size: .62em; }
 #dangan-rs .rs-green-line .t2 { font-size: 1.45em; }
 
-/* Focus: green grade, scrolling ALERT, slowed time. */
-#dangan-rs .rs-focus {
-    position: absolute;
-    inset: 0;
-    z-index: 15;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity .18s ease;
-    background: rgba(20, 170, 140, .35);
-    mix-blend-mode: hard-light;
-}
-#dangan-rs.rs-focusing .rs-focus { opacity: 1; }
-#dangan-rs .rs-focus-text {
-    position: absolute;
-    inset: 0;
-    z-index: 14;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity .18s ease;
-    overflow: hidden;
-}
-#dangan-rs.rs-focusing .rs-focus-text { opacity: 1; }
-#dangan-rs .rs-focus-text div {
-    position: absolute;
-    left: 0;
-    white-space: nowrap;
-    font-family: "Orbitron", sans-serif;
-    font-weight: 700;
-    font-size: 6vh;
-    letter-spacing: .3em;
-    color: rgba(160, 255, 230, .16);
-}
 #dangan-rs .rs-bladelist { position: absolute; left: 2vw; top: 14vh; z-index: 26; display: none; }
 #dangan-rs.rs-list-open .rs-bladelist { display: block; }
 
@@ -460,4 +382,161 @@
 }
 #dangan-rs .rs-result span { font-size: min(9vw, 12vh); color: #ff4a5a; -webkit-text-stroke: 2px #200; text-shadow: 0 0 24px rgba(255, 40, 60, .8); }
 #dangan-rs [hidden] { display: none !important; }
-#dangan-rs .rs-left, #dangan-rs .rs-right { transition: clip-path .35s ease, opacity .3s ease; }
+
+/* ── The aim: dotted ray from the blade through the pointer ─────────────── */
+#dangan-rs svg.rs-aim { z-index: 16; }
+#dangan-rs .rs-ray {
+    stroke: #bff4ff;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-dasharray: 1 7;
+    opacity: .85;
+    filter: drop-shadow(0 0 3px #2ec8ff);
+}
+#dangan-rs svg.rs-fx { z-index: 17; }
+#dangan-rs .rs-starburst {
+    position: absolute;
+    pointer-events: none;
+    z-index: 14;
+    mix-blend-mode: screen;
+    background:
+        radial-gradient(circle, #fff 0 8%, var(--tint) 22%, transparent 60%),
+        repeating-conic-gradient(from 0deg, rgba(255,255,255,.95) 0 3deg, transparent 3deg 22deg);
+    -webkit-mask: radial-gradient(circle, #000 30%, transparent 70%);
+            mask: radial-gradient(circle, #000 30%, transparent 70%);
+}
+/* A drawn Truth Blade sweeping along the ray. */
+#dangan-rs .rs-sweep {
+    position: absolute;
+    height: 34px;
+    margin-top: -17px;
+    transform-origin: 0 50%;
+    pointer-events: none;
+    z-index: 17;
+    background: linear-gradient(180deg, transparent, rgba(160, 255, 210, .55) 30%, #fff 48%, #fff 52%, rgba(160, 255, 210, .55) 70%, transparent);
+    filter: drop-shadow(0 0 12px #3dff9a);
+}
+#dangan-rs .rs-blade.rs-draw .rs-sword-hilt { animation: rsDraw .45s ease-out; }
+#dangan-rs .rs-blade.rs-draw .rs-sword-name { animation: rsDrawGlow .45s ease-out; }
+@keyframes rsDraw { 0% { transform: none; } 35% { transform: translateX(26px); } 100% { transform: none; } }
+@keyframes rsDrawGlow { 0% { box-shadow: 0 0 0 #fff; } 30% { box-shadow: 0 0 22px #9dffc8, inset 0 0 12px #fff; } 100% { box-shadow: inset 0 1px 0 rgba(255,255,255,.35); } }
+
+/* The advantage border flashes blue when pushed toward the opponent. */
+#dangan-rs .rs-border.rs-push { animation: rsBorderPush .45s ease-out; }
+@keyframes rsBorderPush {
+    0% { filter: drop-shadow(0 0 4px rgba(255, 220, 120, .6)); }
+    25% { filter: drop-shadow(0 0 16px #9ff4ff) drop-shadow(0 0 36px #3cb8ff) brightness(1.8); }
+    100% { filter: drop-shadow(0 0 4px rgba(255, 220, 120, .6)); }
+}
+
+#dangan-rs .rs-bonus {
+    z-index: 19;
+    font-family: "Orbitron", sans-serif;
+    font-style: italic;
+}
+#dangan-rs .rs-two-icon {
+    position: absolute;
+    right: 3vw;
+    top: calc(10px + clamp(260px, 26vw, 320px) * 442 / 770 + 2vh);
+    font-family: "Orbitron", sans-serif;
+    font-weight: 900;
+    font-style: italic;
+    font-size: clamp(14px, 2.6vh, 26px);
+    line-height: .85;
+    text-align: center;
+    color: #5ff0ff;
+    text-shadow: 0 0 10px #2aa8ff, 2px 2px 0 #06204a;
+}
+#dangan-rs .rs-two-icon b { display: block; font-size: 2.4em; }
+
+/* ── Shared trial HUD (same assets and look as the Nonstop Debate / Scrum) ── */
+/* Speaker plate, top-left. */
+#dangan-rs .rs-left-hud {
+    position: absolute; top: 0; left: 0; z-index: 2;
+    display: flex; flex-direction: column; align-items: flex-start;
+    gap: 4px; pointer-events: none;
+    padding: 16px 28px;
+    isolation: isolate;
+}
+#dangan-rs .rs-left-hud-bar {
+    position: absolute; top: 0; left: 0;
+    width: 500px; height: 108px;
+    object-fit: fill;
+    z-index: -1;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+#dangan-rs .rs-speaker {
+    font-family: "Orbitron", monospace;
+    font-size: 32px;
+    font-weight: 900;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #00ffff;
+    text-shadow: 0 0 15px rgba(0, 255, 255, 0.6), 2px 2px 0px rgba(0, 0, 0, 0.8);
+    padding: 0 20px 5px;
+}
+#dangan-rs .rs-round-dots { display: flex; gap: 6px; padding-left: 22px; }
+
+/* Status: hearts + concentration stars, top-right. */
+#dangan-rs .rs-status-frame {
+    position: absolute;
+    top: 10px; right: 10px;
+    width: clamp(260px, 26vw, 320px);
+    aspect-ratio: 770 / 442;
+    z-index: 2;
+    pointer-events: none;
+}
+#dangan-rs .rs-status-bar-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 1; user-select: none; -webkit-user-drag: none; }
+#dangan-rs .rs-hp-gauge, #dangan-rs .rs-stars-gauge { position: absolute; z-index: 2; }
+#dangan-rs .rs-hp-gauge { top: 14.7%; right: 1.875%; width: 71.875%; aspect-ratio: 420.62 / 162.12; }
+#dangan-rs .rs-stars-gauge { top: 54.5%; right: 11.25%; width: 62.5%; aspect-ratio: 831.39 / 183.14; }
+#dangan-rs .rs-hp-bg, #dangan-rs .rs-hp-fg-wrap, #dangan-rs .rs-hp-fg,
+#dangan-rs .rs-stars-bg, #dangan-rs .rs-stars-fg-wrap, #dangan-rs .rs-stars-fg { position: absolute; inset: 0; }
+#dangan-rs .rs-hp-bg, #dangan-rs .rs-hp-fg, #dangan-rs .rs-stars-bg, #dangan-rs .rs-stars-fg {
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+    -webkit-mask-position: center; mask-position: center;
+    -webkit-mask-size: contain; mask-size: contain;
+}
+#dangan-rs .rs-hp-bg, #dangan-rs .rs-stars-bg { background: #000; }
+#dangan-rs .rs-hp-fg-wrap { filter: drop-shadow(0 0 6px rgba(255, 55, 196, .9)) drop-shadow(0 0 14px rgba(255, 55, 196, .55)); }
+#dangan-rs .rs-hp-fg { background: #ff37c4; clip-path: inset(0 calc(100% - var(--hp-pct, 100%)) 0 0); transition: clip-path 180ms ease; }
+#dangan-rs .rs-stars-fg-wrap { filter: drop-shadow(0 0 6px rgba(43, 209, 79, .9)) drop-shadow(0 0 14px rgba(43, 209, 79, .55)); }
+#dangan-rs .rs-stars-fg { background: #2bd14f; clip-path: inset(0 calc(100% - var(--conc-pct, 100%)) 0 0); transition: clip-path 80ms linear; }
+#dangan-rs .rs-stars-gauge.rs-conc-depleted .rs-stars-fg-wrap { filter: none; }
+#dangan-rs .rs-stars-gauge.rs-conc-active .rs-stars-fg-wrap { animation: rsConcPulse .38s ease-in-out infinite; }
+@keyframes rsConcPulse {
+    0%, 100% { filter: drop-shadow(0 0 6px rgba(43, 209, 79, .9)) drop-shadow(0 0 14px rgba(43, 209, 79, .55)); }
+    50% { filter: drop-shadow(0 0 18px rgba(80, 255, 120, .95)) drop-shadow(0 0 30px rgba(43, 209, 79, .6)); }
+}
+
+/* Damage: the Nonstop Debate's red flash (the shake is body.dangan-nsd-shaking). */
+#dangan-rs .rs-damage-flash {
+    position: absolute; inset: 0; z-index: 39; pointer-events: none;
+    background: rgba(255, 0, 0, .38);
+    opacity: 0;
+    transition: opacity .08s;
+}
+#dangan-rs .rs-damage-flash.flash { opacity: 1; }
+
+/* Concentrating: the trial's green tint and scrolling ALERT rows
+   (.hg-alert-* from trial.css), plus the scene's green grade. */
+#dangan-rs .rs-bt-vfx {
+    position: absolute; inset: 0; z-index: 9; pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(0,160,30,0.12) 0%, rgba(0,90,15,0.28) 100%);
+    mix-blend-mode: screen;
+    opacity: 0; transition: opacity 180ms ease;
+}
+#dangan-rs .rs-alert {
+    position: absolute; inset: 0; z-index: 8; pointer-events: none;
+    overflow: hidden;
+    display: flex; flex-direction: column; justify-content: space-evenly;
+    opacity: 0; transition: opacity 80ms ease;
+}
+#dangan-rs.rs-focusing .rs-bt-vfx { opacity: 1; }
+#dangan-rs.rs-focusing .rs-alert { opacity: .2; }
+#dangan-rs.rs-focusing .rs-half { filter: sepia(1) hue-rotate(60deg) saturate(2.2) brightness(.95); }
+#dangan-rs.rs-focusing .rs-left { filter: sepia(1) hue-rotate(10deg) saturate(1.8) brightness(.9); }
+#dangan-rs .rs-half { transition: opacity .3s ease, filter .22s ease; }
+#dangan-rs .rs-lines { z-index: 10; }

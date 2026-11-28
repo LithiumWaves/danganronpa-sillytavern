@@ -98,6 +98,7 @@ import { createChooseCharacterController } from "./vfx/chooseCharacter.js";
 import { createIntroduceCharacterController } from "./vfx/introduceCharacter.js";
 import { createChapterEndRosterController } from "./vfx/chapterEndRoster.js";
 import { createRebuttalShowdownController } from "./vfx/rebuttalShowdown.js";
+import { BUILTIN_SCENARIO as RS_BUILTIN_SCENARIO } from "./vfx/rebuttalShowdownCore.js";
 import { createInterjectionCinematicRunner } from "./vfx/interjectionCinematic.js";
 import { MPD_TEST_SCENARIOS } from "./vfx/massPanicDebate.js";
 import { createAudioVisualizerController } from "./audio/audioVisualizer.js";
@@ -17519,6 +17520,7 @@ STATEMENT: <third statement>`;
         getCourtroom3d: () => trialManager?.getRebuttalCourtroom3d?.() ?? null,
         playRefute: (opts) => trialManager?.playRefuteForMinigame?.(opts),
         onWin: (result) => trialManager?.beginTruthBladeExplanation?.(result),
+        onVPoint: () => trialManager?.awardVPointForMinigame?.('V-Refute'),
     });
     interjectionRunner = createInterjectionCinematicRunner({ extensionFolderPath, getSpriteUrl });
     chooseCharacterController    = createChooseCharacterController({ extensionFolderPath, getLecternUrl, getSpriteUrl, getPlayerSpriteUrl, playSfx, getSfx: () => sfx });
@@ -21839,7 +21841,39 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
     namedArguments: [
         SlashCommandNamedArgument.fromProps({ name: 'opponent', description: 'Who challenges you (default: the last character to speak)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
     ],
-    helpString: 'Starts a V3 Rebuttal Showdown. The opponent\'s lines are written by the AI from the trial so far (built-in lines if that fails). Drag or flick to slash lines before they strike, type your counter-argument at "Advance!", then slash the gold weak point. Hold Shift to Focus and switch Truth Blades. In a trial, winning moves on to explaining your blade in chat.',
+    helpString: 'Starts a V3 Rebuttal Showdown. The opponent\'s lines are written by the AI from the trial so far (built-in lines if that fails; /rebuttalshowdown-test always uses them). Aim with the mouse and left-click to cut lines before they hit you; push the gold border all the way to Advance, type your counter-argument, then cut the gold weak point with a Truth Blade slash (right-click or E). Hold Shift to Concentrate and switch blades. In a trial, winning moves on to explaining your blade in chat.',
+}));
+
+// Test run with the built-in lines: no AI call.
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'rebuttalshowdown-test',
+    callback: async (args) => {
+        const ctx = window.SillyTavern?.getContext?.();
+        const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+        const last = [...chat].reverse().find(m => !m.is_user && !m.is_system && m.name);
+        const opponentName = String(args?.opponent || last?.name || 'Kokichi').trim();
+        const startPhase = String(args?.phase || '1').trim() === '2' ? 2 : 1;
+        const skipIntro = /^(off|false|no|0)$/i.test(String(args?.intro ?? 'on').trim());
+        suspendAmbientBgm();
+        try {
+            await rebuttalShowdownController?.run({
+                opponentName,
+                playerName: getActivePersonaName?.() || null,
+                scenario: RS_BUILTIN_SCENARIO,
+                startPhase,
+                skipIntro,
+            });
+        } finally {
+            resumeBgmAfterHG();
+        }
+        return '';
+    },
+    namedArguments: [
+        SlashCommandNamedArgument.fromProps({ name: 'opponent', description: 'Who challenges you (default: the last character to speak)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'phase', description: '1 = from the attack (default), 2 = straight to the comeback and the weak point', typeList: [ARGUMENT_TYPE.STRING], enumList: ['1', '2'], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'intro', description: 'on (default) or off: skip the title card and loadout', typeList: [ARGUMENT_TYPE.STRING], enumList: ['on', 'off'], isRequired: false }),
+    ],
+    helpString: 'Test a Rebuttal Showdown with built-in lines (no AI). Aim with the mouse: your blade rides the edge of your side and its dotted ray runs through the pointer. Left-click cuts; cuts push the gold border back, whiffs and lines that hit you lose ground. Push it all the way to Advance. The gold weak point only yields to a Truth Blade slash (right-click or E); hit where the red beams cross for a V-Point. Hold Shift to Concentrate and use Up/Down to switch blades.',
 }));
 
 // ── Interject command ────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 import {
     normalizeScenario, parseScenarioText, splitCounterText, splitLongLine, markDefaultWeak, layoutRows,
     segmentHitsRect, slashHits, flickSegment, lineHoldMs, BUILTIN_SCENARIO, MAX_WORDS, ROW_CHARS,
+    zoneRect, bladeAnchor, beamSegment, sliceGlyphs, lineBroken, applyAdvantage, advanceReady, ADV_MIN, ADV_MAX, timeBonusMs, vPointHit,
 } from "./rebuttalShowdownCore.js";
 
 function assert(cond, msg) {
@@ -117,6 +118,69 @@ assert(markDefaultWeak("Prove it!") === "[[Prove it]]!", markDefaultWeak("Prove 
     assert(lineHoldMs(l, 2) < lineHoldMs(l, 1), "phase 2 faster");
     const two = s.phase2.find((x) => x.hits === 2);
     assert(lineHoldMs(two, 2) > lineHoldMs({ ...two, hits: 1 }, 2), "2-slash lines last longer");
+}
+
+// Aiming: the blade rides the top/right/bottom edge, never the border side,
+// and its ray runs through the pointer.
+{
+    const W = 1000, H = 600;
+    const z = zoneRect(0.4, W, H);
+    assert(z.left === 400 && z.right === 1000, "zone from the border");
+    const through = (a, px, py) => {
+        const cross = a.dirX * (py - a.y) - a.dirY * (px - a.x);
+        const dot = a.dirX * (px - a.x) + a.dirY * (py - a.y);
+        return Math.abs(cross) < 1e-6 && dot > 0;
+    };
+    const left = bladeAnchor(z, 450, 300);
+    assert(left.edge === "right" && left.x === 1000, `pointer near the border → blade on the right (${left.edge})`);
+    assert(through(left, 450, 300), "ray through the pointer");
+    const up = bladeAnchor(z, 700, 40);
+    assert(up.edge === "bottom" && up.y === 600 && through(up, 700, 40), "pointer high → blade on the bottom");
+    const low = bladeAnchor(z, 720, 580);
+    assert(low.edge === "top" && through(low, 720, 580), "pointer low → blade on the top");
+    for (let i = 0; i < 200; i++) {
+        const a = bladeAnchor(z, Math.random() * W, Math.random() * H);
+        assert(a.edge !== "left" && a.x >= z.left && a.x <= z.right && a.y >= 0 && a.y <= H, "never off the zone or on the border");
+        assert(Math.abs(Math.hypot(a.dirX, a.dirY) - 1) < 1e-6, "unit aim");
+    }
+    const c = bladeAnchor(z, 700, 300);
+    assert(c.edge === "right" && c.dirX < 0, "centre falls back to the right edge, aiming left");
+    const seg = beamSegment(left, W, H);
+    assert(Math.abs(seg[2]) < 1e-6 && Math.abs(seg[3] - 300) < 1e-6, "beam reaches the screen edge");
+}
+
+// Slicing: crossed glyphs plus the smaller cut-off chunk.
+{
+    const g = (x, y) => ({ left: x, top: y, right: x + 10, bottom: y + 20 });
+    const rects = [g(0, 0), g(12, 0), g(24, 0), g(36, 0), g(48, 0), g(60, 0)];
+    const vertical = [53, -50, 53, 100];         // through glyph 4
+    assert(sliceGlyphs(rects, vertical, 0).join() === "4,5", "cuts glyph 4 and the tail beyond it");
+    assert(sliceGlyphs(rects, [5, -50, 5, 100], 0).join() === "0", "cut at the head: only that glyph (no smaller side)");
+    assert(sliceGlyphs(rects, [-50, 200, 200, 200]).length === 0, "a miss kills nothing");
+    const holes = rects.map((r, i) => (i === 5 ? null : r));
+    assert(!sliceGlyphs(holes, vertical, 0).includes(5), "dead glyphs stay dead");
+    assert(lineBroken(3, 30) && lineBroken(8, 30) && !lineBroken(12, 30), "broken below 30%");
+}
+
+// Advantage.
+{
+    let b = 0.5;
+    b = applyAdvantage(b, "cut");
+    assert(Math.abs(b - 0.44) < 1e-9, "a cut pushes toward the opponent");
+    assert(applyAdvantage(b, "cut", { extra: 2 }) < applyAdvantage(b, "cut"), "multi-phrase strokes push further");
+    assert(applyAdvantage(b, "whiff") > b && applyAdvantage(b, "strike") > applyAdvantage(b, "whiff"), "whiffs and strikes push back");
+    let x = 0.5; for (let i = 0; i < 30; i++) x = applyAdvantage(x, "cut");
+    assert(x === ADV_MIN && advanceReady(x), "clamped, then Advance");
+    let y = 0.5; for (let i = 0; i < 30; i++) y = applyAdvantage(y, "strike");
+    assert(y === ADV_MAX && !advanceReady(y), "cornered");
+    assert(timeBonusMs(3) === 600 && timeBonusMs(0) === 0, "time bonus");
+}
+
+// V-Point: the beam has to pass over it.
+{
+    assert(vPointHit([0, 100, 500, 100], { x: 250, y: 110 }), "close pass");
+    assert(!vPointHit([0, 100, 500, 100], { x: 250, y: 160 }), "too far");
+    assert(!vPointHit([0, 100, 500, 100], null), "no V-Point");
 }
 
 console.log("rebuttalShowdownCore tests passed");
