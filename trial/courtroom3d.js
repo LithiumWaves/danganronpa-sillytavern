@@ -21,6 +21,7 @@
 // 180deg, r~5.6.
 
 import { INTRO_SEQUENCES, CAMERA_MOVES } from './cameraShots.js';
+import { compiledMove } from './cameraMoves.js';
 
 const ROOM_RADIUS = 10;
 const PODIUMS = 16;
@@ -592,6 +593,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         if (animating()) rafId = requestAnimationFrame(tick);
     }
 
+    let currentMove = null;   // { id, target } of the last playMove (cleared by any other shot)
     function wake() {
         if (rafId || disposed) return;
         lastNow = 0;
@@ -599,6 +601,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
     }
 
     function chSetShot(ch, rigAt, duration = 0, loop = false) {
+        if (ch === main) currentMove = null;
         ch.shot = { rigAt, t: 0, duration, loop };
         wake();
         if (!duration && !loop) render();
@@ -656,6 +659,37 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         if (typeof target === 'number') return seatAngle(target);
         const a = actors.get(String(target || ''));
         return a ? actorAngle(a) : 0;
+    }
+
+    // Context for a keyframed move (trial/cameraMoves.js) framed on `target`.
+    function moveCtx(target) {
+        const unit = UNITS_PER_170CM * cfg.charScale;
+        const room = {
+            ringR: cfg.charDistance,
+            chestY: cfg.spriteBase + unit * REF_LOOK_FRAC,
+            unit,
+            dir: cfg.direction || 1,
+        };
+        const frameOf = (std, ang, r) => ({
+            ang, r, lookY: std.look.y, camY: std.pos.y,
+            d0: Math.max(0.2, Math.hypot(std.pos.x - std.look.x, std.pos.z - std.look.z)),
+        });
+        const thr = throneRig();
+        const throne = frameOf(thr, podiumAngle(PODIUMS / 2), THRONE_RADIUS);
+        let std, ang, r;
+        const a = typeof target === 'number' ? null : actors.get(String(target || ''));
+        if (a && a.seat === 'throne') {
+            return { ...room, targetAng: throne.ang, targetR: throne.r, lookY: throne.lookY, camY: throne.camY, d0: throne.d0, fov0: thr.fov, throne };
+        }
+        if (a) { std = rigForActor(a); ang = actorAngle(a); r = actorRadius(a); }
+        else {
+            const idx = typeof target === 'number' ? target : 0;
+            std = resolveTarget(idx) || rigForSeat(idx);
+            ang = angleOfTarget(idx);
+            r = Math.hypot(std.look.x, std.look.z) || cfg.charDistance;
+        }
+        const f = frameOf(std, ang, r);
+        return { ...room, targetAng: f.ang, targetR: f.r, lookY: f.lookY, camY: f.camY, d0: f.d0, fov0: std.fov, throne };
     }
 
     // Plain-array rig (cameraShots.js) -> Vector3 rig.
@@ -843,6 +877,37 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             main.drift = null;
             return true;
         },
+        // Keyframed move (trial/cameraMoves.js spec) framed on `target`.
+        // A hard cut by default; `blend` (ms) eases in from the current shot.
+        // Returns a handle: { id, duration, seek(t) } (seek freezes the shot
+        // at time t: the editor's scrubber), or null.
+        playMove(spec, { target = 0, blend = 0, rand = Math.random } = {}) {
+            if (!spec) return null;
+            let seq;
+            try { seq = compiledMove(spec)(moveCtx(target), rand); } catch (err) { console.warn('[Dangan][3D] bad camera move:', err); return null; }
+            const rigAt = (t) => toRig(seq.rigAt(t));
+            const loop = spec.end === 'loop';
+            main.drift = null;
+            if (reducedMotion) { const r = rigAt(0); setShot(() => r); }
+            else if (blend > 0) {
+                const from = currentRig();
+                setShot((t) => (t < blend ? lerpRig(from, rigAt(t), easeOut(t / blend)) : rigAt(t)), Math.max(seq.duration, blend), loop);
+            } else setShot(rigAt, seq.duration, loop);
+            currentMove = { id: spec.id || '', target };
+            const shot = main.shot;
+            return {
+                id: spec.id || '',
+                duration: seq.duration,
+                seek(t) {
+                    if (main.shot !== shot) return;
+                    shot.loop = false;
+                    shot.duration = Math.max(0, t);
+                    shot.t = Math.max(0, t);
+                    render();
+                },
+            };
+        },
+        currentMove() { return main.shot && currentMove ? { ...currentMove } : null; },
         // Opening move for a debate (trial/cameraShots.js INTRO_SEQUENCES):
         // each opens differently, then turns smoothly across the cast. Loops
         // until another shot replaces it. Returns the intro's name.
