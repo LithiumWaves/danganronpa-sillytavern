@@ -287,7 +287,7 @@ export function createRebuttalShowdownController(deps = {}) {
         if (dynBgm instanceof HTMLAudioElement && !dynBgm.paused) dynBgm.pause();
 
         // ── The halves: 3D views or 2D sprites ──────────────────────────
-        let court = null, oppActor = null, plyActor = null;
+        let court = null, oppActor = null, plyActor = null, courtSceneCut = null;
         const panelSpec = (border, wide) => ({
             lines: { slash1: [border, 0, border, 1] },
             panels: [{ focus: [0.2, 0.42], scale: 1.3 }, wide ? { focus: [0.71, 0.52], scale: 0.75 } : { focus: [0.71, 0.55], scale: 0.85 }],
@@ -299,6 +299,7 @@ export function createRebuttalShowdownController(deps = {}) {
                 court = c3.court;
                 oppActor = c3.actorName?.(opponentName) || null;
                 plyActor = c3.actorName?.(playerName) || c3.playerActor?.() || null;
+                courtSceneCut = typeof c3.sceneCut === "function" ? c3.sceneCut : null;
                 if (oppActor) court.panelCut(0, oppActor);
                 if (plyActor) court.panelCut(1, plyActor);
                 root.classList.add("rs-3d");
@@ -816,8 +817,10 @@ export function createRebuttalShowdownController(deps = {}) {
                     weakText: words.filter((w) => w.weak).map((w) => w.text).join(" "),
                     bladeTitle: blades[S.blade]?.title || "",
                     onHurt: () => { takeDamage(); return S.hp > 0; },
+                    focus: sceneFocus,
                 });
             } catch (err) { console.warn("[Dangan][RS] wrong-blade scene failed:", err); }
+            endSceneView();
             if (!playing()) return;
             // The comeback starts over from its first line.
             S.restartComeback = true;
@@ -825,6 +828,42 @@ export function createRebuttalShowdownController(deps = {}) {
             S.state = "play";
             aimSvg.style.display = "";
         }
+        // Scenes (silence, wrong blade): the split, tints, border and HUD go;
+        // the camera takes your opponent, then you, with moving angles (2D:
+        // one big sprite at a time), and the play view comes back after.
+        let sceneView = false;
+        async function sceneFocus(who, actorHint) {
+            if (!sceneView) {
+                sceneView = true;
+                root.classList.add("rs-scene");
+                if (court) { try { court.setPanels(null); } catch { /* ignore */ } }
+            }
+            root.dataset.scene = who;
+            const target = who === "opponent" ? (oppActor || actorHint) : (plyActor || actorHint);
+            if (court && target) {
+                if (!courtSceneCut?.(target)) { try { court.cut(target, { drift: true }); } catch { /* ignore */ } }
+            } else {
+                const img = who === "opponent" ? oppImg : plyImg;
+                img.animate([{ transform: "translateX(-50%) scale(1.12) rotate(-2deg)" }, { transform: "translateX(-50%) scale(1.02) rotate(.6deg)" }],
+                    { duration: 2600, easing: "ease-out", fill: "forwards" });
+            }
+            await sleep(280);
+        }
+        function endSceneView() {
+            if (!sceneView) return;
+            sceneView = false;
+            root.classList.remove("rs-scene");
+            delete root.dataset.scene;
+            for (const img of [oppImg, plyImg]) img.getAnimations().forEach((a) => a.cancel());
+            if (court) {
+                try {
+                    court.setPanels(panelSpec(S.borderShown, S.phase === 2));
+                    if (oppActor) court.panelCut(0, oppActor);
+                    if (plyActor) court.panelCut(1, plyActor);
+                } catch { /* ignore */ }
+            }
+        }
+
         // The weak point reached you uncut: your opponent needles your silence,
         // your character thinks it over (a heart goes), and the showdown goes
         // back to its first stage.
@@ -842,10 +881,11 @@ export function createRebuttalShowdownController(deps = {}) {
                 { duration: 260, easing: "ease-in", fill: "forwards" });
             try {
                 const scene = { opponentName, statement: words.map((w) => w.text).join(" "), weakText: words.filter((w) => w.weak).map((w) => w.text).join(" "),
-                    onHurt: () => { takeDamage(); return S.hp > 0; } };
+                    onHurt: () => { takeDamage(); return S.hp > 0; }, focus: sceneFocus };
                 if (typeof onSilence === "function") await onSilence(scene);
                 else scene.onHurt();
             } catch (err) { console.warn("[Dangan][RS] silence scene failed:", err); }
+            endSceneView();
             if (!playing()) return;
             S.backToStart = true;
             for (const l of [...S.lines]) { l.el.remove(); finishLine(l, "restart"); }

@@ -2544,13 +2544,15 @@ body.dangan-nsd-aside #dangan-trial-reticle {
 /* Scripted lines during a debate (wrong-shot scene, loop-end aside): the
    talk-phase text box comes back over the debate, the statements, white
    noise and reticle step aside, and the Status bar stays up. */
-body.dangan-trial-cutscene #dangan-vn-overlay {
+/* (html + body to outrank trial-aesthetic.css's z-index: 9996 !important,
+   which loads later and kept the box under the debate.) */
+html body.dangan-trial-cutscene #dangan-vn-overlay {
     display: flex !important;
     opacity: 1 !important;
     visibility: visible !important;
     z-index: 2147483645 !important;
 }
-body.dangan-trial-cutscene #dangan-vn-overlay .dangan-vn-frame { pointer-events: auto !important; }
+html body.dangan-trial-cutscene #dangan-vn-overlay .dangan-vn-frame { pointer-events: auto !important; }
 body.dangan-trial-cutscene .dangan-floating-statement,
 body.dangan-trial-cutscene .dangan-white-noise,
 body.dangan-trial-cutscene #dangan-trial-reticle,

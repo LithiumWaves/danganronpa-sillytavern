@@ -12896,20 +12896,26 @@ function attachDraggablePositioning(element, { storageKey, handleSelector, suppr
         pointerId = event.pointerId;
         dragging = true;
         moved = false;
-        // Capture right away: pointermove only reaches the element while the
-        // cursor is over it, and an ordinary drag leaves a 48px button on its
-        // first move, so waiting for the 8px threshold lost every drag.
-        try { element.setPointerCapture?.(pointerId); } catch { /* ignore */ }
+        // Follow the pointer from the window until it's a real drag: capturing
+        // on pointerdown retargeted the click to the container, so buttons
+        // inside (the DEBUG toggle) never got their click. Capture once the
+        // 8px threshold is passed, so a fast drag can't leave the element.
+        window.addEventListener("pointermove", onMove, true);
+        window.addEventListener("pointerup", finishDrag, true);
+        window.addEventListener("pointercancel", finishDrag, true);
     });
 
-    element.addEventListener("pointermove", event => {
+    function onMove(event) {
         if (!dragging || event.pointerId !== pointerId) return;
 
         const nextLeft = originLeft + (event.clientX - startX);
         const nextTop = originTop + (event.clientY - startY);
         const { left, top } = clampUiPosition(element, nextLeft, nextTop);
 
-        if (Math.abs(event.clientX - startX) > 8 || Math.abs(event.clientY - startY) > 8) moved = true;
+        if (!moved && (Math.abs(event.clientX - startX) > 8 || Math.abs(event.clientY - startY) > 8)) {
+            moved = true;
+            try { element.setPointerCapture?.(pointerId); } catch { /* ignore */ }
+        }
         // Below the threshold it's still a click; don't nudge the element.
         if (!moved) return;
 
@@ -12918,12 +12924,15 @@ function attachDraggablePositioning(element, { storageKey, handleSelector, suppr
         element.style.setProperty("right", "auto", "important");
         element.style.setProperty("bottom", "auto", "important");
         element.dataset.customPosition = "true";
-    });
+    }
 
     const finishDrag = event => {
         if (!dragging || event.pointerId !== pointerId) return;
 
-        element.releasePointerCapture?.(pointerId);
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", finishDrag, true);
+        window.removeEventListener("pointercancel", finishDrag, true);
+        try { element.releasePointerCapture?.(pointerId); } catch { /* ignore */ }
         dragging = false;
 
         if (moved) {
@@ -12945,8 +12954,6 @@ function attachDraggablePositioning(element, { storageKey, handleSelector, suppr
         pointerId = null;
     };
 
-    element.addEventListener("pointerup", finishDrag);
-    element.addEventListener("pointercancel", finishDrag);
 }
 
 

@@ -575,3 +575,29 @@
             mask: radial-gradient(circle, transparent 58%, #000 60%);
     pointer-events: none;
 }
+
+/* Scenes (silence / wrong blade): no split, tints, border or HUD; one view
+   at a time (3D: the camera; 2D: a single big sprite). */
+#dangan-rs.rs-scene .rs-border,
+#dangan-rs.rs-scene .rs-hud,
+#dangan-rs.rs-scene .rs-lines,
+#dangan-rs.rs-scene .rs-cursor,
+#dangan-rs.rs-scene svg.rs-aim,
+#dangan-rs.rs-scene svg.rs-fx,
+#dangan-rs.rs-scene .rs-alert,
+#dangan-rs.rs-scene .rs-bt-vfx,
+#dangan-rs.rs-scene .rs-bladelist,
+#dangan-rs.rs-scene .rs-card,
+#dangan-rs.rs-scene svg.dangan-vpoint { opacity: 0 !important; visibility: hidden !important; }
+#dangan-rs.rs-scene .rs-left::after,
+#dangan-rs.rs-scene .rs-right::after { opacity: 0; }
+#dangan-rs.rs-scene .rs-half { filter: none !important; transition: opacity .25s ease; }
+#dangan-rs.rs-scene[data-scene="opponent"] .rs-left { clip-path: none; }
+#dangan-rs.rs-scene[data-scene="opponent"] .rs-right { opacity: 0; }
+#dangan-rs.rs-scene[data-scene="player"] .rs-right { clip-path: none; }
+#dangan-rs.rs-scene[data-scene="player"] .rs-left { opacity: 0; }
+#dangan-rs.rs-scene[data-scene] .rs-sprite { left: 50%; }
+#dangan-rs.rs-scene.rs-3d .rs-half { opacity: 0; }
+#dangan-rs.rs-scene:not(.rs-3d) .rs-half {
+    background: radial-gradient(ellipse 70% 60% at 50% 30%, rgba(255, 255, 255, .08), transparent 70%), linear-gradient(180deg, #2b2742 0%, #15132a 60%, #0a0916 100%);
+}

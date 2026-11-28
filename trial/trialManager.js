@@ -158,6 +158,9 @@ export function createTrialManager(deps) {
     // camera drift and the debate timer all hold still (V3's hit-stop).
     let refuteFreeze = false;
     function debateDelta(dt) { return (refuteFreeze || nsdAsidePlaying) ? 0 : dt * speedModifier; }
+    // The 3D camera's clock: frozen for the refute, but alive during asides
+    // and the wrong-shot / silence scenes (only the debate itself is paused).
+    function cameraDelta(dt) { return refuteFreeze ? 0 : nsdAsidePlaying ? dt : dt * speedModifier; }
     let revolverAngle  = 0;
     let revolverTarget = 0;
     let revolverSpinRaf = null;
@@ -533,7 +536,32 @@ export function createTrialManager(deps) {
         return generator(prompt, options);
     }
 
+    // The AI sometimes refuses or rate-limits mid-build (e.g. Gemini's 429s).
+    // Instead of silently dropping that line, wait a little and ask again.
+    const GEN_RETRY_WAITS_MS = [2500, 6000];
     async function generateDebateWithConfiguredSource(source, prompt, options, settingKey) {
+        if (source === 'default') return null;
+        let lastErr = null;
+        for (let attempt = 0; attempt <= GEN_RETRY_WAITS_MS.length; attempt++) {
+            try {
+                const out = await generateDebateOnce(source, prompt, options, settingKey);
+                if (String(out ?? '').trim()) return out;
+                lastErr = null;
+            } catch (err) {
+                lastErr = err;
+                if (err?.name === 'AbortError') throw err;
+            }
+            if (attempt === GEN_RETRY_WAITS_MS.length) break;
+            const wait = GEN_RETRY_WAITS_MS[attempt];
+            console.warn(`[Dangan][Trial] AI gave no line${lastErr ? ` (${lastErr?.message || lastErr})` : ''}; retrying in ${wait / 1000}s.`);
+            if (attempt === 0) window.toastr?.info?.("The AI didn't answer (busy or rate-limited). Retrying…", 'Danganronpa', { timeOut: 3500 });
+            await new Promise(r => setTimeout(r, wait));
+        }
+        if (lastErr) throw lastErr;
+        return '';
+    }
+
+    async function generateDebateOnce(source, prompt, options, settingKey) {
         if (source === 'default') return null;
 
         if (source === 'profile') {
@@ -609,7 +637,7 @@ export function createTrialManager(deps) {
         const isDebate  = newState === TrialPhases.NON_STOP_DEBATE || newState === TrialPhases.MASS_PANIC_DEBATE;
         const isNsd     = newState === TrialPhases.NON_STOP_DEBATE;
         document.body.classList.toggle('dangan-nsd-running', isNsd);
-        gcp3d?.setTimeScale(isDebate ? debateDelta : null);
+        gcp3d?.setTimeScale(isDebate ? cameraDelta : null);
         if (isNsd) startVPointLoop(); else stopVPointLoop();
         if (wasDebate && !isDebate) {
             document.body.classList.remove('dangan-nsd-concentrating');
@@ -4567,10 +4595,27 @@ ${historyText}
         return getPlayerName() || ctx?.name1 || 'You';
     }
 
+    // A dialogue cut with some life in it: a framing on the speaker, then a
+    // slow push / truck / roll, never quite the same twice.
+    const SCENE_DRIFTS = [
+        { s: 1.12, x: -26, y: -6, r: 1.6 }, { s: 1.1, x: 28, y: -4, r: -1.6 },
+        { s: 0.9, x: -18, y: 8, r: 0 }, { s: 1.16, x: 0, y: -10, r: 2.2 }, { s: 1.08, x: 34, y: 6, r: -2.4 },
+    ];
+    let lastSceneDrift = -1;
+    function sceneCut(actor) {
+        if (!gcp3d || gcp3d.panelsActive?.() || !actor) return false;
+        gcp3d.cut(actor, { drift: false });
+        let i;
+        do { i = Math.floor(Math.random() * SCENE_DRIFTS.length); } while (i === lastSceneDrift);
+        lastSceneDrift = i;
+        gcp3d.drift(SCENE_DRIFTS[i], 3200);
+        return true;
+    }
+
     function cutToPlayer() {
         const playerSlot = gcpSlots.find(s => s.isPlayer);
         if (gcp3d && !gcp3d.panelsActive?.()) {
-            if (playerSlot) gcp3d.cut(playerSlot.name, { drift: false });
+            if (playerSlot) sceneCut(playerSlot.name);
             else gcp3d.wide(0);
         }
     }
@@ -4659,19 +4704,20 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
 
     // The scene itself. `onHurt` takes the heart (and may end the game);
     // returns false if the game ended.
-    async function playWrongShotScene({ speaker, statement, weakText, bulletTitle, onHurt }) {
+    async function playWrongShotScene({ speaker, statement, weakText, bulletTitle, onHurt, focus }) {
         const linesPromise = writeWrongShotLines({ speaker, statement, weakText, bulletTitle });
         await new Promise(r => setTimeout(r, 700));      // the shatter
         beginCutscene();
         try {
             // Cut to the one you tried to contradict.
             const actor = speaker ? gcp3dActorName(speaker) : null;
-            if (gcp3d && actor && !gcp3d.panelsActive?.()) gcp3d.cut(actor, { drift: false });
-            else if (speaker && !gcp3d && currentState === TrialPhases.NON_STOP_DEBATE) void updateDebatePortraits(speaker, 'anger');
+            if (typeof focus === 'function') await focus('opponent', actor);
+            else if (!sceneCut(actor) && speaker && !gcp3d && currentState === TrialPhases.NON_STOP_DEBATE) void updateDebatePortraits(speaker, 'anger');
             const lines = await linesPromise;
             for (const l of lines.reply) await sayLine(speaker || '???', l);
             // Back to you: the heart goes as you own the mistake.
-            cutToPlayer();
+            if (typeof focus === 'function') await focus('player', gcpSlots.find(s => s.isPlayer)?.name ?? null);
+            else cutToPlayer();
             const alive = onHurt ? onHurt() !== false : true;
             await sayLine(playerDisplayName(), lines.self);
             return alive;
@@ -4714,16 +4760,18 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         };
     }
 
-    async function playSilenceScene({ speaker, statement, weakText, onHurt }) {
+    async function playSilenceScene({ speaker, statement, weakText, onHurt, focus }) {
         const linesPromise = writeSilenceLines({ speaker, statement, weakText });
         await new Promise(r => setTimeout(r, 450));
         beginCutscene();
         try {
             const actor = speaker ? gcp3dActorName(speaker) : null;
-            if (gcp3d && actor && !gcp3d.panelsActive?.()) gcp3d.cut(actor, { drift: false });
+            if (typeof focus === 'function') await focus('opponent', actor);
+            else sceneCut(actor);
             const lines = await linesPromise;
             for (const l of lines.reply) await sayLine(speaker || '???', l);
-            cutToPlayer();
+            if (typeof focus === 'function') await focus('player', gcpSlots.find(s => s.isPlayer)?.name ?? null);
+            else cutToPlayer();
             const alive = onHurt ? onHurt() !== false : true;
             await sayLine(playerDisplayName(), lines.self);
             return alive;
@@ -6714,8 +6762,10 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         wnPoolRafId = wnAnimPool.length ? requestAnimationFrame(runWnPool) : null;
     }
 
+    const WHITE_NOISE_MAX = 8;   // on screen at once (each is a glowing, animated layer)
     function spawnWhiteNoise(text, nearX, nearY, fixedOffset = null) {
         if (!text || !isDebateActive()) return;
+        if (activeWhiteNoiseEls.length >= WHITE_NOISE_MAX) return;
         const el = document.createElement('div');
         el.className = 'dangan-white-noise';
         el._wnThirds = splitIntoThirds(String(text));
@@ -7749,10 +7799,9 @@ RULES:
         const speakers = pickSpeakersFromContext(context);
         const usableSpeakers = speakers.length ? speakers : [{ name: '???', weight: 1 }];
 
-        const poolSize = Math.min(
-            usableSpeakers.length,
-            Math.max(2, Math.min(5, Math.round(sectionsCount / 2)))
-        );
+        // Most of the class gets a say (V3's debates pass between many
+        // speakers, not two trading lines).
+        const poolSize = Math.min(usableSpeakers.length, Math.max(3, Math.min(7, sectionsCount)));
         const selectedSpeakers = sampleWeightedWithoutReplacement(usableSpeakers, poolSize);
         if (!selectedSpeakers.length) return null;
 
@@ -7768,8 +7817,15 @@ RULES:
         const plan = canon ? await planDebate('nsd', sectionsCount, selectedSpeakers.map(s => s.name)) : null;
         if (plan) pendingDebatePlan = { game: 'nsd', plan };
 
+        const spokenCount = new Map();
+        let lastSpeaker = null;
         for (let i = 0; i < sectionsCount; i++) {
-            const speakerName = pickSpeakerWeighted(selectedSpeakers);
+            // Weighted, but nobody twice in a row, and the quiet ones get pulled in.
+            const candidates = selectedSpeakers.filter(sp => sp.name !== lastSpeaker);
+            const speakerName = pickSpeakerWeighted((candidates.length ? candidates : selectedSpeakers)
+                .map(sp => ({ ...sp, weight: (sp.weight || 1) / (1 + 2 * (spokenCount.get(sp.name) || 0)) })));
+            spokenCount.set(speakerName, (spokenCount.get(speakerName) || 0) + 1);
+            lastSpeaker = speakerName;
             const debateSoFarText = debateSoFar.length
                 ? debateSoFar.map(line => `- ${line}`).join('\n')
                 : '';
@@ -7792,7 +7848,10 @@ RULES:
                 const bystanderNames = selectedSpeakers
                     .map(s => s.name)
                     .filter(n => n !== speakerName);
-                const whiteNoiseReactions = await generateWhiteNoiseReactions(statement, bystanderNames);
+                // White noise on about half the statements (as in the games),
+                // and always on the planned contradiction's.
+                const wantNoise = (plan && i === plan.targetIdx) || Math.random() < 0.45;
+                const whiteNoiseReactions = wantNoise ? await generateWhiteNoiseReactions(statement, bystanderNames) : null;
                 const section = { speakerName, statement, parts, whiteNoise: whiteNoiseReactions };
                 if (plan && i === plan.targetIdx) section.planRole = 'target';
                 else if (plan?.mode === 'absorb' && i === plan.absorbIdx) section.planRole = 'absorb';
@@ -9012,7 +9071,7 @@ RULES:
                 gcp3d = ctrl;
                 host.classList.add('dangan-courtroom3d-on');
                 document.body.classList.add('dangan-court3d');
-                gcp3d.setTimeScale((currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) ? debateDelta : null);
+                gcp3d.setTimeScale((currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) ? cameraDelta : null);
                 gcpSync3dCast();
                 if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
                 else gcp3d.cut(gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? Math.round(gcpCurrentFloat), { drift: false });
@@ -9405,6 +9464,7 @@ RULES:
             court: gcp3d,
             actorName: (n) => gcp3dActorName(n),
             playerActor: () => gcpSlots.find(s => s.isPlayer)?.name ?? null,
+            sceneCut: (actor) => sceneCut(actor),
         };
     }
 
@@ -10596,11 +10656,13 @@ RULES:
         buildRebuttalScenario,
         beginTruthBladeExplanation,
         resolveRebuttalAnswer,
-        playRebuttalSilenceScene: ({ opponentName, statement, weakText, onHurt } = {}) =>
-            playSilenceScene({ speaker: opponentName || '', statement, weakText, onHurt }),
+        playRebuttalSilenceScene: ({ opponentName, statement, weakText, onHurt, focus } = {}) =>
+            playSilenceScene({ speaker: opponentName || '', statement, weakText, onHurt, focus }),
         // Rebuttal Showdown wrong blade: the same scene as a debate's wrong shot.
-        playRebuttalWrongScene: ({ opponentName, statement, weakText, bladeTitle, onHurt } = {}) =>
-            playWrongShotScene({ speaker: opponentName || '', statement, weakText, bulletTitle: bladeTitle, onHurt }),
+        playRebuttalWrongScene: ({ opponentName, statement, weakText, bladeTitle, onHurt, focus } = {}) =>
+            playWrongShotScene({ speaker: opponentName || '', statement, weakText, bulletTitle: bladeTitle, onHurt, focus }),
+        // The 3D courtroom's own dialogue cut (for minigames that hand the camera back).
+        sceneCut: (actor) => sceneCut(actor),
         isCanonDebateRules: isCanonRules,
         awardVPointForMinigame,
         getGcpInfo: async () => ({
