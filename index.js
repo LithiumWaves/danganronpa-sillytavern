@@ -3987,6 +3987,8 @@ function createVnModeController() {
         const changed = renderDialogueText(chunks[chunkIndex]);
         updateNavigationState(messages);
         if (changed) pulseText();
+        // Trial talk phase: each new line gets a new camera framing.
+        if (entry?.name) trialManager?.onTalkLine?.(entry.name, `${messageIndex}:${chunkIndex}:${entry.name}`);
     }
 
     // AUTO for scripted asides (trial cut-scenes): the next bit after its reading time.

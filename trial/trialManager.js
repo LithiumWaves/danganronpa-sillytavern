@@ -15,6 +15,7 @@ import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 import { pickIntro, INTRO_NAMES, INTRO_LABELS } from "./cameraShots.js";
+import { pickMove, resolveMoveKeys, keyToTransform2d } from "./cameraMoves.js";
 import { PANEL_LINES, PANEL_LAYOUT, panelAt, panelClipPath, panelTextFrame, pickPanelSpeaker, createStatementCursor } from "../vfx/mpdPanels.js";
 
 // Where the user dragged the trial's side panels (localStorage keys).
@@ -3956,8 +3957,11 @@ ${historyText}
         }
         // 3D: he's on the throne at the back of the room (his sprite reaches
         // the billboard through the overlay img); 2D: the centred overlay.
-        if (gcp3d && trialActive) gcp3d.throne();
-        else if (trialActive) applyCamShot(overlay, gcpBgLoopEl);
+        if (gcp3d && trialActive) { if (!talkMovesOn() || !talkShot(THRONE_ACTOR, 'monokuma')) gcp3d.throne(); }
+        else if (trialActive) {
+            if (talkMovesOn()) talkShot2d([overlay, gcpBgLoopEl], 'monokuma');
+            else applyCamShot(overlay, gcpBgLoopEl);
+        }
         document.body.classList.add('dangan-mono-speaker');
     }
 
@@ -6185,6 +6189,87 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         for (const el of valid) for (const s of CAM_SHOTS) el.classList.remove(`dangan-portrait-cam-${s}`);
         void valid[0].offsetWidth;
         for (const el of valid) el.classList.add(`dangan-portrait-cam-${shot}`);
+    }
+
+    // ── Talk-phase camera (trial/cameraMoves.js) ─────────────────────────
+    // Every line gets a new framing, never the same twice running, like the
+    // V3 talk phase. User moves tagged for the slot join the built-ins.
+    function talkMovesOn() {
+        return extensionSettings?.[extensionName]?.talkCameraMoves !== false;
+    }
+    function userCameraMoves() {
+        const list = extensionSettings?.[extensionName]?.cameraMoves;
+        return Array.isArray(list) ? list : [];
+    }
+    function pickCameraMove(use, avoid) {
+        const settings = extensionSettings?.[extensionName] || {};
+        return pickMove(use, { extra: userCameraMoves(), avoid, builtins: settings.builtinCameraMoves !== false })
+            || (use === 'talkSpeaker' ? pickMove('talkLine', { extra: userCameraMoves(), avoid }) : null);
+    }
+    const lastTalkShot = { name: null, id: null, at: 0, lineKey: null };
+    function talkShot(name, use) {
+        if (!gcp3d || !name) return false;
+        const spec = pickCameraMove(use, lastTalkShot.id);
+        if (!spec) return false;
+        if (!gcp3d.playMove(spec, { target: name })) return false;
+        Object.assign(lastTalkShot, { name, id: spec.id, at: performance.now() });
+        return true;
+    }
+    // 2D stage: the same shot data as a transform animation on the stage
+    // (and, softer, on the background).
+    const talk2dAnims = new WeakMap();
+    function talkShot2d(elements, use, name = null) {
+        const spec = pickCameraMove(use, lastTalkShot.id);
+        if (!spec) { applyCamShot(...elements); return; }
+        const { keys, anchor, duration } = resolveMoveKeys(spec);
+        const dur = Math.max(400, duration || 4000);
+        const frames = [];
+        keys.forEach((k, i) => {
+            if (k.cut && i > 0) frames.push({ offset: Math.max(0, (k.t - 1) / dur), transform: keyToTransform2d(keys[i - 1], anchor), easing: 'linear' });
+            frames.push({ offset: Math.min(1, k.t / dur), transform: keyToTransform2d(k, anchor), easing: 'linear' });
+        });
+        // Easing per segment, from the key it eases into.
+        for (let i = 0; i < frames.length - 1; i++) frames[i].easing = 'linear';
+        keys.forEach((k, i) => {
+            if (i === 0) return;
+            const idx = frames.findIndex(f => Math.abs(f.offset - Math.min(1, k.t / dur)) < 1e-9);
+            if (idx > 0) frames[idx - 1].easing = ({ sine: 'ease-in-out', inOut: 'cubic-bezier(.65,0,.35,1)', out: 'cubic-bezier(.33,1,.68,1)', in: 'cubic-bezier(.32,0,.67,0)', linear: 'linear' })[k.ease] || 'ease-in-out';
+        });
+        if (frames.length === 1) frames.push({ ...frames[0], offset: 1 });
+        if (frames[frames.length - 1].offset < 1) frames.push({ ...frames[frames.length - 1], offset: 1 });
+        const valid = elements.filter(Boolean);
+        valid.forEach((el, i) => {
+            for (const s of CAM_SHOTS) el.classList.remove(`dangan-portrait-cam-${s}`);
+            try { talk2dAnims.get(el)?.cancel(); } catch { /* ignore */ }
+            // The background moves at half strength (parallax).
+            const kf = i === 0 ? frames : frames.map(f => ({ ...f, transform: f.transform.replace(/-?\d+(\.\d+)?/g, (m, _g, off, str) => {
+                const unit = str.slice(off + m.length, off + m.length + 3);
+                if (unit.startsWith('px')) return (Number(m) * 0.5).toFixed(1);
+                if (unit.startsWith('deg')) return (Number(m) * 0.5).toFixed(2);
+                return (1 + (Number(m) - 1) * 0.5).toFixed(3);
+            }) }));
+            try {
+                talk2dAnims.set(el, el.animate(kf, { duration: dur, fill: 'forwards', iterations: spec.end === 'loop' ? Infinity : 1 }));
+            } catch { /* ignore */ }
+        });
+        Object.assign(lastTalkShot, { name, id: spec.id, at: performance.now() });
+    }
+    // VN box showed a new line of a chat message (index.js renderCurrent).
+    function onTalkLine(name, lineKey) {
+        if (!trialActive || !talkMovesOn() || isDebateActive() || cutsceneDepth > 0) return;
+        if (!name || lineKey === lastTalkShot.lineKey) return;
+        lastTalkShot.lineKey = lineKey;
+        // The speaker change already gave this line its shot.
+        if (performance.now() - lastTalkShot.at < 1600) return;
+        if (isMonokuma(name)) {
+            if (gcp3d) talkShot(THRONE_ACTOR, 'monokuma');
+            else talkShot2d([document.getElementById('dangan-monokuma-overlay'), gcpBgLoopEl], 'monokuma');
+            return;
+        }
+        if (gcp3d) {
+            const actor = gcp3dActorName(name);
+            if (actor) talkShot(actor, 'talkLine');
+        } else if (gcpStage) talkShot2d([gcpStage, gcpBgLoopEl], 'talkLine', name);
     }
 
     function applyCamShot(...elements) {
@@ -10138,8 +10223,11 @@ RULES:
             gcpCurrentFloat = targetIdx;
             gcpLastCamIdx = targetIdx;
             const name = gcpSlots[targetIdx].name;
-            // Now and then open a new speaker on a wide shot across the ring.
-            if (changed && !force && Math.random() < 0.12) gcp3d.wide(name);
+            if (talkMovesOn()) {
+                // A new framing on a new speaker (or back from the throne);
+                // the same speaker keeps their shot until the next line.
+                if (changed || force || lastTalkShot.name !== name) talkShot(name, 'talkSpeaker');
+            } else if (changed && !force && Math.random() < 0.12) gcp3d.wide(name);
             else gcp3d.cut(name);
             notifyGcpSeatingListRenderers();
             return;
@@ -10208,7 +10296,8 @@ RULES:
         // responds at once rather than waiting for the animation to finish.
         if (trialActive && targetIdx !== gcpLastCamIdx) {
             gcpLastCamIdx = targetIdx;
-            applyCamShot(gcpStage, gcpBgLoopEl);
+            if (talkMovesOn()) talkShot2d([gcpStage, gcpBgLoopEl], 'talkSpeaker', gcpSlots[targetIdx]?.name);
+            else applyCamShot(gcpStage, gcpBgLoopEl);
         }
         gcpPanBackground(targetIdx, true);
         notifyGcpSeatingListRenderers();
@@ -10728,6 +10817,7 @@ RULES:
 
     return {
         getDebateStats,
+        onTalkLine,
         start: () => {
             trialActive = true;
             mountTrialAesthetic();

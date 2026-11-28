@@ -159,6 +159,9 @@ export const defaultSettings = {
     silenceReplyLines: "generic",
     silenceSelfLines: "generic",
     playerThinkingSprite: "thinking",
+    talkCameraMoves: true,          // talk phase: a new V3-style framing per line (trial/cameraMoves.js)
+    builtinCameraMoves: true,       // include the built-in shots alongside user camera moves
+    cameraMoves: [],                // user camera moves (camera move editor)
     hangmansGambitLineSource: "main",
     questionTimeLineSource: "main",
     questionTruthLineSource: "main",

@@ -289,3 +289,21 @@ export function pickMove(use, { extra = [], avoid = null, rand = Math.random, bu
 export function builtinMove(id) {
     return BUILTIN_MOVES.find((m) => m.id === id) || null;
 }
+
+// A move's keys with every field filled and ranges / mirror sampled: the 2D
+// stage camera maps these onto CSS transforms.
+export function resolveMoveKeys(spec, rand = Math.random) {
+    const n = normalizeMove(spec);
+    return { anchor: n.anchor, end: n.end, duration: n.keys[n.keys.length - 1].t, keys: resolveKeys(n, rand) };
+}
+
+// 2D approximation of a key: the stage is a flat picture, so distance
+// becomes scale, yaw/lookYaw a sideways pan, height a vertical shift and
+// roll a counter-rotation. Wide ring shots read as a pulled-back frame.
+export function keyToTransform2d(k, anchor = "target") {
+    const scale = anchor === "ring" ? 0.94 : Math.max(0.82, Math.min(1.5, 1 / Math.max(0.3, k.dist) ** 0.55));
+    const tx = -(k.yaw * 2.2 + k.lookYaw * 3.2);
+    const ty = (k.height * 70) - (k.lookHeight * 60);
+    const rot = -k.roll * 0.7;
+    return `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) rotate(${rot.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
+}
