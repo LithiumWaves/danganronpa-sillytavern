@@ -104,6 +104,8 @@
     pointer-events: none;
     z-index: 50;
 }
+/* Controls Panel → "Debate Blue Tint" off (the earlier games have none). */
+body.dangan-nsd-no-tint #dangan-nonstop-debate-overlay:not(.mpd-active)::after { display: none; }
 
 #dangan-trial-reticle {
     position: absolute;

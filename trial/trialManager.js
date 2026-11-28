@@ -1595,6 +1595,9 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             <div class="dgn-fx-focus-row" title="After each full loop of a Nonstop Debate, your character thinks out loud before the loop restarts (V3).">
                 <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-nsd-aside" class="dgn-fx-check"><span class="dgn-fx-seating-label">Debate Loop Aside</span></label>
             </div>
+            <div class="dgn-fx-focus-row" title="The blue tint over a Nonstop Debate once its intro ends (V3 has it; the earlier games don't).">
+                <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-nsd-tint" class="dgn-fx-check"><span class="dgn-fx-seating-label">Debate Blue Tint</span></label>
+            </div>
             <div class="dgn-fx-focus-row" id="dgn-fx-counter-voice" title="Your own &quot;No, that's wrong!&quot; line, played when the Counter banner appears. Without one, the default plays.">
                 <span class="dgn-fx-seating-label">Counter Voice</span>
                 <div class="dgn-fx-seating-actions">
@@ -1714,6 +1717,19 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 if (!root) return;
                 root.nsdLoopAside = asideEl.checked;
                 saveSettingsDebounced?.();
+            });
+        }
+
+        // ── Nonstop Debate blue tint toggle ──────────────────────────────
+        const tintEl = fxSection.querySelector('#dgn-fx-nsd-tint');
+        if (tintEl) {
+            tintEl.checked = isNsdTintOn();
+            tintEl.addEventListener('change', () => {
+                const root = extensionSettings?.[extensionName];
+                if (!root) return;
+                root.nsdBlueTint = tintEl.checked;
+                saveSettingsDebounced?.();
+                applyNsdTint();
             });
         }
 
@@ -4515,6 +4531,15 @@ ${historyText}
     // ── Loop-end aside ───────────────────────────────────────────────────
     // After every full loop of statements the player thinks out loud in a
     // dialogue box (V3), then the loop restarts with "START!". Toggleable.
+    // The blue tint over a Nonstop Debate (V3). Off: the earlier games' look.
+    function isNsdTintOn() {
+        return extensionSettings?.[extensionName]?.nsdBlueTint !== false;
+    }
+    function applyNsdTint() {
+        document.body.classList.toggle('dangan-nsd-no-tint', !isNsdTintOn());
+    }
+    applyNsdTint();
+
     function isNsdLoopAsideOn() {
         return extensionSettings?.[extensionName]?.nsdLoopAside !== false;
     }
