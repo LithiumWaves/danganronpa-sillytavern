@@ -103,8 +103,9 @@ const games = {
             getTruthBullets: () => truthBullets, getRebuttalTracks: () => [], getSpriteUrl: async () => null,
             getUserAvatarUrl: () => null, getPromeSpritePack: () => null,
             getCharacterHeightCm: () => 165, onWin: noop,
+            getCourtroom3d: () => null, playRefute: async () => {},
         });
-        return c.run();
+        return c.run({ opponentName: "Kokichi" });
     },
     async voting() {
         const { createVotingScreenController } = await import(`./${EXT}/vfx/votingScreen.js`);

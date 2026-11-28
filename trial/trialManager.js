@@ -7,6 +7,7 @@ import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
 import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdRefute.js";
 import { playMpdTitle } from "../vfx/mpdTitle.js";
+import { parseScenarioText, normalizeScenario } from "../vfx/rebuttalShowdownCore.js";
 import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
@@ -8953,6 +8954,89 @@ JUDGMENT RULES:
     const THRONE_ACTOR = '__throne__';
     const GCP3D_HORSE_LIFT = 0.3; // the 2D horse's 98px, in room units
 
+    // ── Rebuttal Showdown hooks ─────────────────────────────────────────
+    // The 3D courtroom (when on) for the showdown's two-view split.
+    function getRebuttalCourtroom3d() {
+        if (!gcp3d) return null;
+        return {
+            court: gcp3d,
+            actorName: (n) => gcp3dActorName(n),
+            playerActor: () => gcpSlots.find(s => s.isPlayer)?.name ?? null,
+        };
+    }
+
+    // Counter → Break for the showdown's finishing slash (green-tinted).
+    async function playRefuteForMinigame(opts = {}) {
+        document.body.classList.add('dangan-nsd-refuting');
+        try {
+            await playRefuteSequence({
+                ...opts,
+                isMpd: false,
+                playSfx: (key) => playSfx?.(key),
+                playVoice: playCounterVoice,
+                snapshot: gcp3d ? () => gcp3d.snapshot?.() ?? null : null,
+            });
+        } catch (err) {
+            console.warn('[Dangan][Trial] showdown refute failed, falling back to banner:', err);
+            await showTrialBanner('counter').catch(() => {});
+        } finally {
+            document.body.classList.remove('dangan-nsd-refuting');
+        }
+    }
+
+    // The AI writes the opponent's two rounds from the trial so far. null on failure.
+    async function buildRebuttalScenario({ opponentName } = {}) {
+        if (
+            typeof generateTrialDialogue !== 'function' &&
+            typeof generateTrialDialogueWithMainApi !== 'function' &&
+            typeof generateTrialDialogueWithOpenRouter !== 'function'
+        ) return null;
+        const opponent = opponentName || 'Opponent';
+        const contextLines = getContextMessagesForTrial()
+            .slice(-14)
+            .map(m => `${m.isUser ? 'YOU' : m.name}: ${m.text}`)
+            .join('\n');
+        const evidence = (getTruthBullets?.() || [])
+            .map(tb => tb?.title ? (tb.description ? `${tb.title} (${tb.description})` : tb.title) : '')
+            .filter(Boolean)
+            .slice(0, 12)
+            .join('; ');
+        const prompt = renderPromptTemplate(getPromptTemplate('rsPromptTemplate', 'rs'), {
+            opponentName: opponent,
+            playerName: getPlayerName() || 'You',
+            evidenceList: evidence || 'NONE',
+            contextLines: contextLines || 'NONE',
+        }).trim();
+        const source = getMpdLineSource();
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const out = String(await generateDebateWithConfiguredSource(source, prompt, {
+                    maxTokens: 600,
+                    temperature: 0.8 + attempt * 0.08,
+                }, 'mpdLineSource') || '');
+                const scenario = normalizeScenario(parseScenarioText(out), { opponent });
+                if (scenario && scenario.phase1.length >= 2 && scenario.phase2.length >= 1) return scenario;
+            } catch (err) {
+                console.warn('[Dangan][Trial] rebuttal scenario generation failed:', err);
+            }
+        }
+        return null;
+    }
+
+    // The weak point was cut: explain it in chat, the AI judges it like an NSD refute.
+    function beginTruthBladeExplanation({ blade, weakText, refutedText } = {}) {
+        const text = String(weakText ?? refutedText ?? '').trim();
+        if (!trialActive || !blade?.title || !text) {
+            window.toastr?.success?.('Rebuttal broken! (Start a trial to explain your Truth Blade in chat.)', 'Rebuttal Showdown');
+            return false;
+        }
+        lastHitBullet = { ...blade };
+        lastHitWeakPoint = text;
+        lastHitWasPerjury = false;
+        setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
+        return true;
+    }
+
     function gcp3dActorName(name) {
         if (!name) return null;
         if (isMonokuma(name)) return THRONE_ACTOR;
@@ -10017,6 +10101,8 @@ JUDGMENT RULES:
         resumeAfterActivity: () => {
             if (!trialActive) return;
             if (currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) return;
+            // A won Rebuttal Showdown hands off to the explanation step; keep it.
+            if (currentState === TrialPhases.TRUTH_BULLET_EXPLANATION) return;
             setState(TrialPhases.PRE_DEBATE);
         },
         phases: TrialPhases,
@@ -10031,6 +10117,10 @@ JUDGMENT RULES:
         setGroupChatPortraitsVisible,
         destroyGroupChatPortraits,
         showCounterBanner: () => showTrialBanner('counter'),
+        getRebuttalCourtroom3d,
+        playRefuteForMinigame,
+        buildRebuttalScenario,
+        beginTruthBladeExplanation,
         getGcpInfo: async () => ({
             characters: await Promise.all(gcpSlots.map(async s => ({
                 name:     s.name,

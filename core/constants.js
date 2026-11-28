@@ -169,6 +169,7 @@ export const defaultSettings = {
     whiteNoisePromptTemplate: "",
     nsdPromptTemplate: "",
     mpdPromptTemplate: "",
+    rsPromptTemplate: "",
     talentImagesForAnalysis: false,
     monopadButtonEnabled: true,
     welcomeSeen: false,
@@ -381,6 +382,24 @@ DEBATE SO FAR (most recent lines):
 {{debateSoFarText}}
 
 RECENT CHAT CONTEXT:
+{{contextLines}}`,
+    rs: `You are scripting a Danganronpa V3-style Rebuttal Showdown. {{opponentName}} refuses to accept {{playerName}}'s argument and challenges them one-on-one, sword against sword.
+
+OPPONENT: {{opponentName}}
+PLAYER: {{playerName}}
+EVIDENCE THE PLAYER HOLDS (Truth Blades): {{evidenceList}}
+
+Write two rounds of {{opponentName}}'s spoken lines, fully in character:
+- "phase1": 4-6 short lines attacking {{playerName}}'s latest argument - mocking, aggressive, rapid-fire.
+- "phase2": 3-5 lines of {{opponentName}}'s comeback after {{playerName}} pushes back, more desperate and pointed.
+- Every line is one spoken sentence of 4-14 words. No narration, actions, labels or quotes.
+- Exactly ONE phase2 line - the last - contains the WEAK POINT: a specific, checkable claim that one of the evidence above contradicts. Wrap only that claim in [[double brackets]].
+- No other line contains [[ or ]].
+
+Reply with ONLY this JSON:
+{"phase1": ["...", "..."], "phase2": ["...", "... [[weak point]] ..."]}
+
+RECENT TRIAL CONTEXT:
 {{contextLines}}`,
 };
 

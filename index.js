@@ -97,7 +97,8 @@ import { createMindMineController } from "./vfx/mindMine.js";
 import { createChooseCharacterController } from "./vfx/chooseCharacter.js";
 import { createIntroduceCharacterController } from "./vfx/introduceCharacter.js";
 import { createChapterEndRosterController } from "./vfx/chapterEndRoster.js";
-import { createRebuttalShowdownController, createInterjectionCinematicRunner } from "./vfx/rebuttalShowdown.js";
+import { createRebuttalShowdownController } from "./vfx/rebuttalShowdown.js";
+import { createInterjectionCinematicRunner } from "./vfx/interjectionCinematic.js";
 import { MPD_TEST_SCENARIOS } from "./vfx/massPanicDebate.js";
 import { createAudioVisualizerController } from "./audio/audioVisualizer.js";
 import { createDynamicSongsController, formatMoodScanToast } from "./audio/dynamicSongs.js";
@@ -16610,10 +16611,18 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                 // showdown's start/stop/fade lifecycle — don't double-play it here.
                 // The controller plays on its own element, so silence the ambient
                 // (phase) BGM for the duration and restore it on finish.
-                suspendAmbientBgm();
-                rebuttalShowdownController?.run(params)
-                    ?.then(() => { resumeBgmAfterHG(); trialManager?.resumeAfterActivity?.(); })
-                    ?.catch(() => resumeBgmAfterHG());
+                (async () => {
+                    let scenario = params?.scenario || null;
+                    if (!scenario && !params?.phaseOneLines) {
+                        window.toastr?.info?.('Preparing the rebuttal…', 'Rebuttal Showdown', { timeOut: 4000 });
+                        scenario = await trialManager?.buildRebuttalScenario?.({ opponentName: params?.opponentName }).catch(() => null);
+                        if (!scenario) window.toastr?.warning?.("Couldn't write the rebuttal; using a built-in one.", 'Rebuttal Showdown');
+                    }
+                    suspendAmbientBgm();
+                    try { await rebuttalShowdownController?.run({ ...params, scenario }); }
+                    finally { resumeBgmAfterHG(); }
+                    trialManager?.resumeAfterActivity?.();
+                })().catch((err) => console.warn('[Dangan] Rebuttal Showdown failed:', err));
             },
             onStartPunishmentTime: async ({ characterName } = {}) => {
                 if (!characterName) return;
@@ -17507,7 +17516,9 @@ STATEMENT: <third statement>`;
             return (prome?.enableUserSprite && prome?.userSprite) ? prome.userSprite : null;
         },
         getCharacterHeightCm,
-        onWin: () => trialManager?.showCounterBanner?.(),
+        getCourtroom3d: () => trialManager?.getRebuttalCourtroom3d?.() ?? null,
+        playRefute: (opts) => trialManager?.playRefuteForMinigame?.(opts),
+        onWin: (result) => trialManager?.beginTruthBladeExplanation?.(result),
     });
     interjectionRunner = createInterjectionCinematicRunner({ extensionFolderPath, getSpriteUrl });
     chooseCharacterController    = createChooseCharacterController({ extensionFolderPath, getLecternUrl, getSpriteUrl, getPlayerSpriteUrl, playSfx, getSfx: () => sfx });
@@ -21807,16 +21818,28 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
 
 SlashCommandParser.addCommandObject(SlashCommand.fromProps({
     name: 'rebuttalshowdown',
-    callback: async () => {
+    callback: async (args) => {
+        const ctx = window.SillyTavern?.getContext?.();
+        const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+        const last = [...chat].reverse().find(m => !m.is_user && !m.is_system && m.name);
+        const opponentName = String(args?.opponent || last?.name || '').trim() || null;
+        let scenario = null;
+        if (trialManager?.isTrialActive?.() !== false) {
+            window.toastr?.info?.('Preparing the rebuttal…', 'Rebuttal Showdown', { timeOut: 4000 });
+            scenario = await trialManager?.buildRebuttalScenario?.({ opponentName }).catch(() => null);
+        }
         suspendAmbientBgm();
         try {
-            await rebuttalShowdownController?.run();
+            await rebuttalShowdownController?.run({ opponentName, playerName: getActivePersonaName?.() || null, scenario });
         } finally {
             resumeBgmAfterHG();
         }
         return '';
     },
-    helpString: 'Starts a Rebuttal Showdown minigame with two phases: cut through scrolling statements with left-click slashes, then right-click the weak point using the correct Truth Blade.',
+    namedArguments: [
+        SlashCommandNamedArgument.fromProps({ name: 'opponent', description: 'Who challenges you (default: the last character to speak)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+    ],
+    helpString: 'Starts a V3 Rebuttal Showdown. The opponent\'s lines are written by the AI from the trial so far (built-in lines if that fails). Drag or flick to slash lines before they strike, type your counter-argument at "Advance!", then slash the gold weak point. Hold Shift to Focus and switch Truth Blades. In a trial, winning moves on to explaining your blade in chat.',
 }));
 
 // ── Interject command ────────────────────────────────────────────────────────
@@ -21962,10 +21985,10 @@ function rsBuildPhaseOneLines(args, maxLines) {
 }
 
 const RS_SIZES = {
-    small:      { suffix: 'small',      maxLines:  4, maxBullets:  3, initialTimeMs: 20000, cutTarget:  6, label: 'Small'       },
-    medium:     { suffix: 'medium',     maxLines:  6, maxBullets:  5, initialTimeMs: 30000, cutTarget:  9, label: 'Medium'      },
-    large:      { suffix: 'large',      maxLines:  8, maxBullets:  7, initialTimeMs: 45000, cutTarget: 14, label: 'Large'       },
-    extralarge: { suffix: 'extralarge', maxLines: 12, maxBullets: 10, initialTimeMs: 60000, cutTarget: 20, label: 'Extra Large' },
+    small:      { suffix: 'small',      maxLines:  4, maxBullets:  3, initialTimeMs: 20000, label: 'Small'       },
+    medium:     { suffix: 'medium',     maxLines:  6, maxBullets:  5, initialTimeMs: 30000, label: 'Medium'      },
+    large:      { suffix: 'large',      maxLines:  8, maxBullets:  7, initialTimeMs: 45000, label: 'Large'       },
+    extralarge: { suffix: 'extralarge', maxLines: 12, maxBullets: 10, initialTimeMs: 60000, label: 'Extra Large' },
 };
 
 for (const cfg of Object.values(RS_SIZES)) {
@@ -21974,14 +21997,20 @@ for (const cfg of Object.values(RS_SIZES)) {
         callback: async (args) => {
             const { opponentName, playerName } = rsGetContext(args);
             const phaseOneLines = rsBuildPhaseOneLines(args, cfg.maxLines);
+            // No statements given: the AI writes them (built-in lines if that fails).
+            let scenario = null;
+            if (!phaseOneLines?.length) {
+                window.toastr?.info?.('Preparing the rebuttal…', 'Rebuttal Showdown', { timeOut: 4000 });
+                scenario = await trialManager?.buildRebuttalScenario?.({ opponentName }).catch(() => null);
+            }
             suspendAmbientBgm();
             try {
                 await rebuttalShowdownController?.run({
                     opponentName,
                     playerName,
-                    phaseOneLines,
+                    phaseOneLines: phaseOneLines?.length ? phaseOneLines : undefined,
+                    scenario,
                     initialTimeMs: cfg.initialTimeMs,
-                    cutTarget: cfg.cutTarget,
                     maxBullets: cfg.maxBullets,
                 });
             } finally {
@@ -22000,7 +22029,7 @@ for (const cfg of Object.values(RS_SIZES)) {
                 })
             ),
         ],
-        helpString: `Starts a ${cfg.label} Rebuttal Showdown (up to ${cfg.maxLines} statements, ${cfg.initialTimeMs / 1000}s timer, ${cfg.cutTarget}-cut target).`,
+        helpString: `Starts a ${cfg.label} Rebuttal Showdown (up to ${cfg.maxLines} statements, ${cfg.initialTimeMs / 1000}s timer). Without statements, the AI writes them.`,
     }));
 }
 

@@ -455,6 +455,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         uniform vec2 res;
         uniform vec3 dim;
         uniform float bw;
+        uniform float count;
         varying vec2 vUv;
         float side(vec4 l, vec2 p) { return (l.z - l.x) * (p.y - l.y) - (l.w - l.y) * (p.x - l.x); }
         float pxDist(vec4 l, vec2 p) {
@@ -467,11 +468,11 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             vec4 c;
             float dm;
             if (s1 > 0.0) { c = texture2D(t0, vUv); dm = dim.x; }
-            else if (side(l2, p) < 0.0) { c = texture2D(t1, vUv); dm = dim.y; }
+            else if (count < 2.5 || side(l2, p) < 0.0) { c = texture2D(t1, vUv); dm = dim.y; }
             else { c = texture2D(t2, vUv); dm = dim.z; }
             c.rgb *= 1.0 - dm;
-            float d = min(pxDist(l1, p), s1 > 0.0 ? 1e5 : pxDist(l2, p));
-            float edge = 1.0 - smoothstep(bw * 0.5, bw * 0.5 + 1.0, d);
+            float d = min(pxDist(l1, p), (s1 > 0.0 || count < 2.5) ? 1e5 : pxDist(l2, p));
+            float edge = bw > 0.0 ? 1.0 - smoothstep(bw * 0.5, bw * 0.5 + 1.0, d) : 0.0;
             vec3 slash = mix(vec3(0.22, 0.0, 0.02), vec3(0.9, 0.06, 0.12), 1.0 - smoothstep(0.0, bw * 0.22, d));
             gl_FragColor = vec4(mix(c.rgb, slash, edge), 1.0);
             #include <colorspace_fragment>
@@ -510,10 +511,15 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
     }
 
     // spec: { lines: { slash1: [x0,y0,x1,y1], slash2: [...] },
-    //         panels: [{ focus: [x, y], scale }, ...3] }  or null to end.
+    //         panels: [{ focus: [x, y], scale }, ...],   2 or 3 panels
+    //         border }                                    slash width in px (default 5; 0 = none)
+    // or null to end. Three panels: slash1 splits off panel 0, slash2 splits
+    // 1 from 2 (Mass Panic). Two panels: slash1 alone, panel 0 on its
+    // positive side (Rebuttal Showdown).
     function setSplit(spec) {
         disposeSplit();
-        if (!spec || !Array.isArray(spec.panels) || spec.panels.length !== 3) { render(); return false; }
+        const count = Array.isArray(spec?.panels) ? spec.panels.length : 0;
+        if (count !== 2 && count !== 3) { render(); return false; }
         const size = splitSize();
         const from = currentRig();
         const chans = [], rts = [];
@@ -534,12 +540,13 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             uniforms: {
                 t0: { value: rts[0].texture },
                 t1: { value: rts[1].texture },
-                t2: { value: rts[2].texture },
+                t2: { value: rts[count - 1].texture },
                 l1: { value: new THREE.Vector4(...(l.slash1 || [0.5, 0, 0.22, 1])) },
                 l2: { value: new THREE.Vector4(...(l.slash2 || [0.42, 0.4, 1, 0.92])) },
                 res: { value: new THREE.Vector2(size.x, size.y) },
                 dim: { value: new THREE.Vector3(0, 0, 0) },
-                bw: { value: 5 * Math.min(window.devicePixelRatio || 1, 2) },
+                bw: { value: (spec.border ?? 5) * Math.min(window.devicePixelRatio || 1, 2) },
+                count: { value: count },
             },
             vertexShader: SPLIT_VERT,
             fragmentShader: SPLIT_FRAG,

@@ -200,7 +200,19 @@ function fullSvg(parent, W, H, css = "") {
 let uid = 0;
 
 // Colour sets: blue (Nonstop Debate) and red-orange (Mass Panic).
-function palette(isMpd) {
+function palette(isMpd, tint = null) {
+    // Rebuttal Showdown: the blue Counter band, then a green screen break.
+    if (tint === "green") {
+        return {
+            ...palette(false),
+            crack: "#3dff9a",
+            crackCore: "#d0ffe6",
+            glass: ["#04281a", "#2f9a62", "#e0ffe8"],
+            shardTint: "rgba(0,40,20,.35)",
+            brk: "#5dffa8",
+            brkGlow: "rgba(40,255,140,.8)",
+        };
+    }
     return isMpd ? {
         dim: "rgba(48,0,6,.74)",
         shard: ["#ffd21a", "#ffb000", "#1a0503"],
@@ -778,11 +790,13 @@ export async function playRefuteSequence({
     // () => canvas of the scene (the 3D courtroom), printed on the glass
     // shards when the screen breaks. Without it they're plain glass.
     snapshot = null,
+    // "green": the Rebuttal Showdown's finish (green cracks, shards, Break).
+    tint = null,
 } = {}) {
     loadBrushFont();
     const token = createSkipToken();
     const release = pushSkippable({ kind: "sequence", skip: () => token.skip() });
-    const pal = palette(isMpd);
+    const pal = palette(isMpd, tint);
     const reduce = reducedMotion();
 
     const W = window.innerWidth, H = window.innerHeight;

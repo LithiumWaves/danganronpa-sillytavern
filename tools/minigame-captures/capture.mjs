@@ -290,8 +290,8 @@ const GAMES = {
     },
 
     async rebuttalShowdown(t) {
-        await t.waitFor(".rs-intro-item");
-        await t.sleep(500);
+        await t.waitFor(".rs-loadout");
+        await t.sleep(700);
         t.mark("start");
         await t.page.keyboard.press("ArrowDown");
         await t.sleep(450);
@@ -299,22 +299,22 @@ const GAMES = {
         await t.sleep(450);
         await t.page.keyboard.press("Enter");
         await t.sleep(900);
-        await forAbout(6500, async () => {
-            const line = await t.page.evaluate(() => {
-                let best = null;
-                for (const el of document.querySelectorAll(".rs-line:not(.rs-cut)")) {
-                    const r = el.getBoundingClientRect();
-                    if (r.right < 80 || r.left > innerWidth - 80 || r.width < 4) continue;
-                    if (!best || r.right > best.right) best = { x: r.left + r.width / 2, y: r.top + r.height / 2, right: r.right };
-                }
-                return best;
+        await forAbout(7000, async () => {
+            // Drag a slash diagonally across the words of the newest line.
+            const box = await t.page.evaluate(() => {
+                const lines = [...document.querySelectorAll(".rs-line:not(.rs-half-piece)")].filter((el) => el.querySelector(".rs-w"));
+                const el = lines[lines.length - 1];
+                if (!el) return null;
+                const r = el.getBoundingClientRect();
+                return r.width > 4 ? { l: r.left, t: r.top, r: r.right, b: r.bottom } : null;
             });
-            if (!line) { await t.sleep(150); return; }
-            await t.glide(line.x, line.y, 200);
+            if (!box) { await t.sleep(150); return; }
+            await t.sleep(700);
+            await t.glide(box.l - 40, box.t + 10, 180);
             await t.page.mouse.down();
-            await t.sleep(40);
+            await t.glide(box.r + 40, box.b - 10, 140);
             await t.page.mouse.up();
-            await t.sleep(320);
+            await t.sleep(500);
         });
         t.mark("end");
     },
