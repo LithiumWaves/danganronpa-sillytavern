@@ -1371,12 +1371,62 @@
 
                     <div class="settings-item">
                         <div class="settings-text">
-                            <label class="settings-label" for="dangan_debate_rules">Debate rules</label>
-                            <div class="settings-note">Non-Stop Debates, Mass Panic Debates and Rebuttal Showdowns. Explain afterwards: any Truth Bullet on any weak point, then explain why in chat. Danganronpa-like: the AI picks the one right weak point and Truth Bullet; wrong shots cost a heart.</div>
+                            <label class="settings-label" for="dangan_nsd_rules">Non-Stop Debate rules</label>
+                            <div class="settings-note">Explain afterwards: any Truth Bullet on any weak point, then explain why in chat. Danganronpa-like: the debate is written around one answer (a Truth Bullet, or a statement you absorb); a wrong shot is answered, costs a heart and the debate starts over.</div>
                         </div>
-                        <select id="dangan_debate_rules" class="settings-select">
+                        <select id="dangan_nsd_rules" class="settings-select">
                             <option value="explain">Explain afterwards</option>
                             <option value="canon">Danganronpa-like</option>
+                        </select>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_mpd_rules">Mass Panic Debate rules</label>
+                            <div class="settings-note">As above, for Mass Panic Debates.</div>
+                        </div>
+                        <select id="dangan_mpd_rules" class="settings-select">
+                            <option value="explain">Explain afterwards</option>
+                            <option value="canon">Danganronpa-like</option>
+                        </select>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_rs_rules">Rebuttal Showdown rules</label>
+                            <div class="settings-note">As above: under Danganronpa-like rules only one Truth Blade cuts the weak point.</div>
+                        </div>
+                        <select id="dangan_rs_rules" class="settings-select">
+                            <option value="explain">Explain afterwards</option>
+                            <option value="canon">Danganronpa-like</option>
+                        </select>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_wrong_reply_lines">Reply to a wrong shot</label>
+                            <div class="settings-note">What the character you tried to contradict says back.</div>
+                        </div>
+                        <select id="dangan_wrong_reply_lines" class="settings-select">
+                            <option value="generic">Generic lines</option>
+                            <option value="ai">AI-written</option>
+                        </select>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_wrong_self_lines">Your line after a wrong shot</label>
+                            <div class="settings-note">What your character says before the debate starts over.</div>
+                        </div>
+                        <select id="dangan_wrong_self_lines" class="settings-select">
+                            <option value="generic">Generic lines</option>
+                            <option value="ai">AI-written</option>
+                        </select>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_loop_aside_lines">Your line when a debate replays</label>
+                            <div class="settings-note">What your character says when a Non-Stop Debate runs out and starts again.</div>
+                        </div>
+                        <select id="dangan_loop_aside_lines" class="settings-select">
+                            <option value="generic">Generic lines</option>
+                            <option value="ai">AI-written</option>
                         </select>
                     </div>
                 </div>

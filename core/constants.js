@@ -150,7 +150,12 @@ export const defaultSettings = {
     whiteNoiseLineSource: "main",
     nsdLineSource: "main",
     mpdLineSource: "main",
-    debateRules: "explain",          // "explain" | "canon" (AI picks the one right weak point + bullet)
+    nsdRules: "explain",             // "explain" | "canon": per game, Danganronpa-like rules
+    mpdRules: "explain",
+    rsRules: "explain",
+    wrongShotReplyLines: "generic",  // "generic" | "ai"
+    wrongShotSelfLines: "generic",
+    loopAsideLines: "generic",
     hangmansGambitLineSource: "main",
     questionTimeLineSource: "main",
     questionTruthLineSource: "main",

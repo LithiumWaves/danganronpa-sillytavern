@@ -2540,23 +2540,31 @@ body.dangan-nsd-aside #dangan-trial-reticle {
 /* V-Points: see vpoint.css (vfx/vPointMarker.js). */
 
 
-/* Danganronpa-like rules: a shot that isn't the answer bounces off. */
-.dangan-not-it {
-    position: fixed;
-    z-index: 2147483646;
-    pointer-events: none;
-    transform: translate(-50%, -120%) rotate(-6deg);
-    font-family: "DanganNsdBrush", "Spell of Asia", cursive;
-    font-size: clamp(26px, 5vh, 52px);
-    color: #fff;
-    -webkit-text-stroke: 2px #3a0010;
-    text-shadow: 0 0 14px rgba(255, 40, 80, .9), 3px 3px 0 rgba(30, 0, 10, .8);
-    white-space: nowrap;
-    animation: danganNotIt .9s ease-out forwards;
+
+/* Scripted lines during a debate (wrong-shot scene, loop-end aside): the
+   talk-phase text box comes back over the debate, the statements, white
+   noise and reticle step aside, and the Status bar stays up. */
+body.dangan-trial-cutscene #dangan-vn-overlay {
+    display: flex !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    z-index: 2147483645 !important;
 }
-@keyframes danganNotIt {
-    0%   { opacity: 0; transform: translate(-50%, -120%) rotate(-6deg) scale(1.6); }
-    18%  { opacity: 1; transform: translate(-50%, -120%) rotate(-6deg) scale(1); }
-    75%  { opacity: 1; transform: translate(-50%, -150%) rotate(-6deg) scale(1); }
-    100% { opacity: 0; transform: translate(-50%, -170%) rotate(-6deg) scale(.95); }
+body.dangan-trial-cutscene #dangan-vn-overlay .dangan-vn-frame { pointer-events: auto !important; }
+body.dangan-trial-cutscene .dangan-floating-statement,
+body.dangan-trial-cutscene .dangan-white-noise,
+body.dangan-trial-cutscene #dangan-trial-reticle,
+body.dangan-trial-cutscene .dangan-trial-bottom-left {
+    visibility: hidden !important;
+}
+body.dangan-trial-cutscene:not(.dangan-nsd-aside) #dangan-nsd-status-bar,
+body.dangan-trial-cutscene:not(.dangan-nsd-aside) #dangan-nsd-hearts,
+body.dangan-trial-cutscene:not(.dangan-nsd-aside) #dangan-concentrate-stars {
+    visibility: visible !important;
+}
+/* Above a minigame root (Rebuttal Showdown) too. */
+body.dangan-trial-cutscene #dangan-rs .rs-lines,
+body.dangan-trial-cutscene #dangan-rs .rs-cursor,
+body.dangan-trial-cutscene #dangan-rs svg.rs-aim {
+    visibility: hidden !important;
 }

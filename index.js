@@ -99,6 +99,7 @@ import { createIntroduceCharacterController } from "./vfx/introduceCharacter.js"
 import { createChapterEndRosterController } from "./vfx/chapterEndRoster.js";
 import { createRebuttalShowdownController } from "./vfx/rebuttalShowdown.js";
 import { BUILTIN_SCENARIO as RS_BUILTIN_SCENARIO, normalizeScenario as rsNormalizeScenario } from "./vfx/rebuttalShowdownCore.js";
+import { autoAdvanceMs } from "./trial/debateLines.js";
 import { createInterjectionCinematicRunner } from "./vfx/interjectionCinematic.js";
 import { MPD_TEST_SCENARIOS } from "./vfx/massPanicDebate.js";
 import { createAudioVisualizerController } from "./audio/audioVisualizer.js";
@@ -2456,6 +2457,16 @@ function rollBiasedEmotion(emotion) {
     return emotion;
 }
 
+// [select id, setting key, default value, other value]
+const DEBATE_RULE_SELECTS = [
+    ["dangan_nsd_rules", "nsdRules", "explain", "canon"],
+    ["dangan_mpd_rules", "mpdRules", "explain", "canon"],
+    ["dangan_rs_rules", "rsRules", "explain", "canon"],
+    ["dangan_wrong_reply_lines", "wrongShotReplyLines", "generic", "ai"],
+    ["dangan_wrong_self_lines", "wrongShotSelfLines", "generic", "ai"],
+    ["dangan_loop_aside_lines", "loopAsideLines", "generic", "ai"],
+];
+
 function getTruthBulletsSnapshot() {
     const bullets = extension_settings[extensionName]?.truthBullets;
     return Array.isArray(bullets) ? bullets : [];
@@ -3976,7 +3987,19 @@ function createVnModeController() {
         if (changed) pulseText();
     }
 
+    // AUTO for scripted asides (trial cut-scenes): the next bit after its reading time.
+    let asideAutoTimer = 0;
+    function armAsideAuto() {
+        clearTimeout(asideAutoTimer);
+        asideAutoTimer = 0;
+        if (!aside?.auto) return;
+        const chunk = String(aside.chunks[aside.index] || '');
+        asideAutoTimer = setTimeout(() => { if (aside) advance(); }, autoAdvanceMs(chunk) + chunk.length * 22);
+    }
+
     function endAside() {
+        clearTimeout(asideAutoTimer);
+        asideAutoTimer = 0;
         const done = aside;
         aside = null;
         document.body.classList.remove('dangan-vn-aside');
@@ -3987,7 +4010,7 @@ function createVnModeController() {
     // Returns true when it moved to another bit.
     function advance() {
         if (aside) {
-            if (aside.index + 1 < aside.chunks.length) aside.index += 1;
+            if (aside.index + 1 < aside.chunks.length) { aside.index += 1; armAsideAuto(); }
             else endAside();
             renderCurrent();
             return true;
@@ -4801,13 +4824,15 @@ function createVnModeController() {
     return {
         // Shows `text` as `name`'s line without adding it to the chat. Resolves
         // once the player reads past it; null when the VN box isn't showing.
-        showAside({ name = '', text = '' } = {}) {
+        // auto: advance on its own after the reading time (clicks still skip).
+        showAside({ name = '', text = '', auto = false } = {}) {
             if (!vnEnabled || !host.classList.contains('active')) return null;
             const chunks = splitIntoChunks(String(text).replace(/\s+/g, ' ').trim());
             if (!chunks.length) return Promise.resolve();
             aside?.resolve();
             return new Promise((resolve) => {
-                aside = { name: name || '', chunks, index: 0, resolve };
+                aside = { name: name || '', chunks, index: 0, resolve, auto: !!auto };
+                armAsideAuto();
                 // Exploration hides the box; an aside brings it back (style.css).
                 document.body.classList.add('dangan-vn-aside');
                 renderCurrent();
@@ -12472,9 +12497,15 @@ function applySettingsTabUI() {
         nsdLineSourceSelect.value = tab.nsdLineSource || defaultSettings.nsdLineSource;
     }
 
-    const debateRulesSelect = document.getElementById("dangan_debate_rules");
-    if (debateRulesSelect) {
-        debateRulesSelect.value = tab.debateRules === "canon" ? "canon" : "explain";
+    // Debate rules and scripted-line sources (per game). An old single
+    // "debateRules" setting seeds the per-game ones once.
+    if (tab.debateRules === "canon") {
+        for (const k of ["nsdRules", "mpdRules", "rsRules"]) if (tab[k] !== "canon" && tab[k] !== "explain") tab[k] = "canon";
+        delete tab.debateRules;
+    }
+    for (const [id, key, a, b] of DEBATE_RULE_SELECTS) {
+        const el = document.getElementById(id);
+        if (el) el.value = tab[key] === b ? b : a;
     }
 
     const mpdLineSourceSelect = document.getElementById("dangan_mpd_line_source");
@@ -15328,9 +15359,11 @@ $(".monopad-icon").on("mouseenter", function () {
             mapPanelController?.handleSettingsChanged?.();
         });
 
-        $("#dangan_debate_rules").on("change", function () {
-            setMonopadSetting("debateRules", this.value === "canon" ? "canon" : "explain");
-        });
+        for (const [id, key, a, b] of DEBATE_RULE_SELECTS) {
+            $(`#${id}`).on("change", function () {
+                setMonopadSetting(key, this.value === b ? b : a);
+            });
+        }
 
         $("#dangan_mpd_line_source").on("change", function () {
             const nextSource = String(this.value || "").trim();
@@ -17531,6 +17564,10 @@ STATEMENT: <third statement>`;
         playRefute: (opts) => trialManager?.playRefuteForMinigame?.(opts),
         onWin: (result) => trialManager?.beginTruthBladeExplanation?.(result),
         onVPoint: () => trialManager?.awardVPointForMinigame?.('V-Refute'),
+        onWrongBlade: async (o) => {
+            if (typeof trialManager?.playRebuttalWrongScene === 'function') return trialManager.playRebuttalWrongScene(o);
+            o?.onHurt?.();
+        },
     });
     interjectionRunner = createInterjectionCinematicRunner({ extensionFolderPath, getSpriteUrl });
     chooseCharacterController    = createChooseCharacterController({ extensionFolderPath, getLecternUrl, getSpriteUrl, getPlayerSpriteUrl, playSfx, getSfx: () => sfx });
@@ -21860,7 +21897,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
 // lines the answer key is asked (null under the default rules).
 async function rsAnswerFor(scenario, raw) {
     if (scenario?.answer !== undefined) return scenario.answer;
-    if (!trialManager?.isCanonDebateRules?.()) return null;
+    if (!trialManager?.isCanonDebateRules?.('rs')) return null;
     const sc = rsNormalizeScenario(raw || scenario || RS_BUILTIN_SCENARIO);
     return await trialManager?.resolveRebuttalAnswer?.(sc).catch(() => null) ?? null;
 }
@@ -21879,7 +21916,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         // when the setting is on, with the built-in answer if you hold that bullet.
         const answerArg = String(args?.answer || '').trim();
         let answer = answerArg ? { bladeTitle: answerArg } : null;
-        if (!answer && trialManager?.isCanonDebateRules?.()) {
+        if (!answer && trialManager?.isCanonDebateRules?.('rs')) {
             const want = String(RS_BUILTIN_SCENARIO.blade || '').toLowerCase();
             const have = (getTruthBulletsSnapshot?.() || []).find(b => String(b?.title || '').toLowerCase() === want);
             if (have) answer = { bladeId: have.id ?? null, bladeTitle: have.title };

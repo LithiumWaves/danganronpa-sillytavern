@@ -9,7 +9,8 @@ import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdR
 import { playMpdTitle } from "../vfx/mpdTitle.js";
 import { createVPointMarker } from "../vfx/vPointMarker.js";
 import { parseScenarioText, normalizeScenario } from "../vfx/rebuttalShowdownCore.js";
-import { buildSolvePrompt, parseSolution, isCorrectShot, matchBullet } from "./debateSolution.js";
+import { buildSolvePrompt, parseSolution, isCorrectShot, matchBullet, buildPlanPrompt, parsePlan } from "./debateSolution.js";
+import { WRONG_REPLY_LINES, WRONG_SELF_LINES, LOOP_ASIDE_LINES, createPicker, parseReactionLines, parseLoopAsides } from "./debateLines.js";
 import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
@@ -567,7 +568,7 @@ export function createTrialManager(deps) {
                     weakSpotColumn = Math.floor(Math.random() * texts.length);
                     texts[weakSpotColumn] = { ...texts[weakSpotColumn], isWeakPoint: true };
                 }
-                return { texts, weakSpotColumn };
+                return s.planRole ? { texts, weakSpotColumn, planRole: s.planRole } : { texts, weakSpotColumn };
             });
     }
 
@@ -917,7 +918,7 @@ export function createTrialManager(deps) {
 
         // Strip [[…]] markup to get the plain weak-point text
         const rawText  = (wpEl.textContent || '').replace(/^\[+|\]+$/g, '').trim() || 'ABSORBED TRUTH';
-        tempBullet     = { title: rawText, text: rawText, isTemporary: true };
+        tempBullet     = { title: rawText, text: rawText, isTemporary: true, sourceKey: wpEl.closest?.('[data-wp-key]')?.dataset?.wpKey ?? null };
 
         // Inject at the end of the active bullet list
         const current       = getDebateBullets();
@@ -3154,7 +3155,7 @@ ${historyText}
                 onProgress: (frac) => loadingEl?.setProgress?.(frac),
             });
             if (Array.isArray(sections) && sections.length > 0) {
-                const lines = sections.map(s => ({ text: s.statement, speaker: s.speakerName, whiteNoise: s.whiteNoise }));
+                const lines = sections.map(s => ({ text: s.statement, speaker: s.speakerName, whiteNoise: s.whiteNoise, planRole: s.planRole }));
                 // Hide the loader *before* the tutorial prompt — it uses the
                 // max z-index and would cover Yes/No until finally ran.
                 loadingEl?.hide?.();
@@ -3209,9 +3210,10 @@ ${historyText}
                     whiteNoise: normalizeWhiteNoise(l.whiteNoise),
                     // Optional explicit expression; otherwise guessed from the text.
                     emotion: String(l.emotion || '').trim().toLowerCase(),
+                    planRole: l.planRole || null,
                 };
             }
-            return { text: String(l || '').trim(), speaker: '', whiteNoise: null, emotion: '' };
+            return { text: String(l || '').trim(), speaker: '', whiteNoise: null, emotion: '', planRole: null };
         }).filter(e => e.text) : [];
         if (!list.length) return false;
 
@@ -3224,7 +3226,7 @@ ${historyText}
         persistentDebateHistory = [];
         debateSeatingPlan = null;
         currentDebateSections = Math.min(24, Math.max(1, list.length));
-        preparedDebateSections = list.slice(0, currentDebateSections).map(({ text, speaker, whiteNoise, emotion }) => {
+        preparedDebateSections = list.slice(0, currentDebateSections).map(({ text, speaker, whiteNoise, emotion, planRole }) => {
             // If an explicit speaker is dead or is Monokuma, pick a living one instead
             const speakerName = (speaker && !isCharacterDead(speaker) && !isCharacterMissing(speaker) && !isNonPlayer(speaker))
                 ? speaker
@@ -3241,10 +3243,11 @@ ${historyText}
                 ...p,
                 emotion: emotion || inferEmotionFromText(p.text),
             }));
-            return { speakerName, statement: normalized, parts, whiteNoise: whiteNoise || null };
+            return { speakerName, statement: normalized, parts, whiteNoise: whiteNoise || null, planRole: planRole || null };
         });
 
         await prepareDebateSolution('nsd');
+        void prepareLoopAsides();
         setState(TrialPhases.NON_STOP_DEBATE);
         return true;
     }
@@ -4484,50 +4487,40 @@ ${historyText}
     // ── Loop-end aside ───────────────────────────────────────────────────
     // After every full loop of statements the player thinks out loud in a
     // dialogue box (V3), then the loop restarts with "START!". Toggleable.
-    const NSD_ASIDE_LINES = [
-        "There's definitely a contradiction in one of those statements...",
-        "If I present the right evidence, I can blow that contradiction away...",
-        "Something they said doesn't add up. I just have to find it.",
-        "Calm down... Listen to every word. The truth is in there somewhere.",
-        "One of those statements is wrong. I'm sure of it.",
-        "I can't let anything slip past me. Let's hear it again.",
-        "Think... Which statement clashes with what I already know?",
-        "There's a weak point in there. I need to aim for it.",
-        "Wait... something about that didn't sound right.",
-        "Everyone's lives are on the line. I can't miss this.",
-    ];
-    let lastAsideLine = -1;
-
     function isNsdLoopAsideOn() {
         return extensionSettings?.[extensionName]?.nsdLoopAside !== false;
     }
 
-    function playNsdLoopAside() {
+    // ── Scripted lines in the talk-phase box ─────────────────────────────
+    // Lines said during a debate (the loop-end aside, the wrong-shot scene)
+    // go in the same text box as the talk phase (the VN box), on AUTO. With
+    // the VN box off, a stand-in box in the same spot is used.
+    const pickLoopAside = createPicker(LOOP_ASIDE_LINES);
+    const pickWrongReply = createPicker(WRONG_REPLY_LINES);
+    const pickWrongSelf = createPicker(WRONG_SELF_LINES);
+    let aiLoopAsides = [];          // pre-written by the AI for this debate
+
+    function lineSource(key) {
+        return extensionSettings?.[extensionName]?.[key] === 'ai' ? 'ai' : 'generic';
+    }
+
+    async function sayLine(name, text) {
+        const line = String(text || '').trim();
+        if (!line) return;
+        const vnShown = vnModeController?.showAside?.({ name, text: line, auto: true });
+        if (vnShown) { await vnShown; return; }
+        await fallbackAside(name, line);
+    }
+
+    // The stand-in box (VN mode off).
+    function fallbackAside(who, line) {
         return new Promise((resolve) => {
-            nsdAsidePlaying = true;
-            nsdIntroPlaying = true; // no shots while the box is up
-            clearAllWhiteNoise();
-            document.body.classList.add('dangan-nsd-aside');
-
-            const playerSlot = gcpSlots.find(s => s.isPlayer);
-            if (gcp3d) {
-                if (playerSlot) gcp3d.cut(playerSlot.name, { drift: false });
-                else gcp3d.wide(0);
-            }
-            const ctx = window.SillyTavern?.getContext?.();
-            const who = getPlayerName() || ctx?.name1 || 'You';
-            let i;
-            do { i = Math.floor(Math.random() * NSD_ASIDE_LINES.length); } while (i === lastAsideLine && NSD_ASIDE_LINES.length > 1);
-            lastAsideLine = i;
-            const line = NSD_ASIDE_LINES[i];
-
             const box = document.createElement('div');
             box.id = 'dangan-nsd-aside';
             box.innerHTML = `<div class="nsd-aside-name"></div><div class="nsd-aside-text"></div>`;
-            box.querySelector('.nsd-aside-name').textContent = who;
+            box.querySelector('.nsd-aside-name').textContent = who || '';
             const textEl = box.querySelector('.nsd-aside-text');
             document.body.appendChild(box);
-
             let shown = 0, typeTimer = 0, holdTimer = 0, done = false;
             const finish = () => {
                 if (done) return;
@@ -4536,15 +4529,13 @@ ${historyText}
                 document.removeEventListener('keydown', onKey, true);
                 box.classList.add('nsd-aside-out');
                 setTimeout(() => box.remove(), 220);
-                document.body.classList.remove('dangan-nsd-aside');
-                nsdAsidePlaying = false;
                 resolve();
             };
+            const armHold = () => { clearTimeout(holdTimer); holdTimer = setTimeout(finish, 2600); };
             const advance = () => {
                 if (shown < line.length) { shown = line.length; textEl.textContent = line; armHold(); return; }
                 finish();
             };
-            const armHold = () => { clearTimeout(holdTimer); holdTimer = setTimeout(finish, 2600); };
             const onKey = (e) => {
                 if (e.key !== 'Enter' && e.key !== ' ') return;
                 e.preventDefault(); e.stopImmediatePropagation();
@@ -4553,12 +4544,200 @@ ${historyText}
             box.addEventListener('click', advance);
             document.addEventListener('keydown', onKey, true);
             typeTimer = setInterval(() => {
-                if (currentState !== TrialPhases.NON_STOP_DEBATE) { finish(); return; }
                 shown = Math.min(line.length, shown + 2);
                 textEl.textContent = line.slice(0, shown);
                 if (shown >= line.length) { clearInterval(typeTimer); armHold(); }
             }, 30);
         });
+    }
+
+    // Show the talk box over the debate (and keep the Status bar up).
+    let cutsceneDepth = 0;
+    function beginCutscene() {
+        if (cutsceneDepth++ === 0) document.body.classList.add('dangan-trial-cutscene');
+    }
+    function endCutscene() {
+        if (cutsceneDepth > 0 && --cutsceneDepth === 0) document.body.classList.remove('dangan-trial-cutscene');
+    }
+
+    function playerDisplayName() {
+        const ctx = window.SillyTavern?.getContext?.();
+        return getPlayerName() || ctx?.name1 || 'You';
+    }
+
+    function cutToPlayer() {
+        const playerSlot = gcpSlots.find(s => s.isPlayer);
+        if (gcp3d && !gcp3d.panelsActive?.()) {
+            if (playerSlot) gcp3d.cut(playerSlot.name, { drift: false });
+            else gcp3d.wide(0);
+        }
+    }
+
+    // AI-written loop asides, prepared in the background as a debate starts.
+    async function prepareLoopAsides() {
+        aiLoopAsides = [];
+        if (lineSource('loopAsideLines') !== 'ai') return;
+        const statements = (preparedDebateSections || [])
+            .map(sec => `${sec.speakerName}: ${stripSurroundingQuotes(String(sec.statement || '')).replace(/\[\[|\]\]|\(\(|\)\)/g, '')}`)
+            .join('\n');
+        const evidence = evidenceForPrompt().map(b => b.title).join(', ');
+        const who = playerDisplayName();
+        const prompt = `You are ${who}, the protagonist of a Danganronpa class trial, thinking to yourself during a Non-Stop Debate that just finished one full loop without you finding the contradiction.
+Write 3 different short inner lines (one sentence each, under 20 words), in character, like "There's definitely a contradiction in one of those statements...". Refer to the debate's topic or your evidence where natural, but never reveal the answer.
+
+THE DEBATE:
+${statements || 'NONE'}
+
+YOUR EVIDENCE: ${evidence || 'NONE'}
+
+Reply with ONLY JSON: {"lines": ["...", "...", "..."]}`;
+        try {
+            const out = await generateDebateWithConfiguredSource(getNsdLineSource(), prompt, { maxTokens: 200, temperature: 0.85 }, 'nsdLineSource');
+            aiLoopAsides = parseLoopAsides(out);
+        } catch (err) {
+            console.warn('[Dangan][Trial] loop asides failed:', err);
+        }
+    }
+
+    function playNsdLoopAside() {
+        return (async () => {
+            nsdAsidePlaying = true;
+            nsdIntroPlaying = true; // no shots while the box is up
+            clearAllWhiteNoise();
+            document.body.classList.add('dangan-nsd-aside');
+            beginCutscene();
+            cutToPlayer();
+            const line = (lineSource('loopAsideLines') === 'ai' && aiLoopAsides.length) ? aiLoopAsides.shift() : pickLoopAside();
+            try {
+                await sayLine(playerDisplayName(), line);
+            } finally {
+                endCutscene();
+                document.body.classList.remove('dangan-nsd-aside');
+                nsdAsidePlaying = false;
+            }
+        })();
+    }
+
+    // ── Wrong shot (Danganronpa-like rules) ──────────────────────────────
+    // As in the games: the shot shatters, the character you tried to
+    // contradict answers back, your character owns the mistake while a
+    // heart is lost, and the debate starts over from the top.
+    async function writeWrongShotLines({ speaker, statement, weakText, bulletTitle }) {
+        const wantReply = lineSource('wrongShotReplyLines') === 'ai';
+        const wantSelf = lineSource('wrongShotSelfLines') === 'ai';
+        let ai = null;
+        if (wantReply || wantSelf) {
+            const who = playerDisplayName();
+            const sourceText = typeof getCharacterSourceText === 'function' ? String(getCharacterSourceText(speaker) || '').slice(0, 1200) : '';
+            const prompt = `A Danganronpa class trial. ${who} just tried to refute ${speaker}'s statement with the wrong evidence.
+${speaker} said: "${statement}"
+${who} attacked: "${weakText}", using: "${bulletTitle}" — and it doesn't hold up.
+
+Write:
+- "reply": ${speaker}'s 1-2 short spoken lines dismissing the evidence, fully in character (e.g. "Such hollow evidence will do nothing to change that fact.");
+- "self": ${who}'s one short line admitting the mistake (e.g. "I made a mistake... I need to think it over again!").
+No narration, no names, no quotes around the lines.
+${sourceText ? `\n${speaker.toUpperCase()}'S CHARACTER:\n${sourceText}\n` : ''}
+Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
+            try {
+                const out = await Promise.race([
+                    generateDebateWithConfiguredSource(getNsdLineSource(), prompt, { maxTokens: 200, temperature: 0.85 }, 'nsdLineSource'),
+                    new Promise(r => setTimeout(() => r(null), 7000)),
+                ]);
+                ai = parseReactionLines(out);
+            } catch (err) {
+                console.warn('[Dangan][Trial] wrong-shot lines failed:', err);
+            }
+        }
+        return {
+            reply: wantReply && ai?.reply?.length ? ai.reply : [pickWrongReply()],
+            self: wantSelf && ai?.self ? ai.self : pickWrongSelf(),
+        };
+    }
+
+    // The scene itself. `onHurt` takes the heart (and may end the game);
+    // returns false if the game ended.
+    async function playWrongShotScene({ speaker, statement, weakText, bulletTitle, onHurt }) {
+        const linesPromise = writeWrongShotLines({ speaker, statement, weakText, bulletTitle });
+        await new Promise(r => setTimeout(r, 700));      // the shatter
+        beginCutscene();
+        try {
+            // Cut to the one you tried to contradict.
+            const actor = speaker ? gcp3dActorName(speaker) : null;
+            if (gcp3d && actor && !gcp3d.panelsActive?.()) gcp3d.cut(actor, { drift: false });
+            else if (speaker && !gcp3d && currentState === TrialPhases.NON_STOP_DEBATE) void updateDebatePortraits(speaker, 'anger');
+            const lines = await linesPromise;
+            for (const l of lines.reply) await sayLine(speaker || '???', l);
+            // Back to you: the heart goes as you own the mistake.
+            cutToPlayer();
+            const alive = onHurt ? onHurt() !== false : true;
+            await sayLine(playerDisplayName(), lines.self);
+            return alive;
+        } finally {
+            endCutscene();
+        }
+    }
+
+    // NSD/MPD: freeze, play the scene, then start the debate over.
+    let nsdPlaybackGen = 0;
+    async function penalizeWrongShot(el) {
+        const isMpd = currentState === TrialPhases.MASS_PANIC_DEBATE;
+        const holder = el?.closest?.('.dangan-floating-statement');
+        const speaker = holder?.dataset?.speakerName || '';
+        const weakText = String(el?.textContent || '').trim();
+        // The whole statement, from the debate data (3D holders only carry stand-ins).
+        const key = holder?.dataset?.wpKey || '';
+        const n = Number.parseInt(key.slice(1), 10);
+        const src = key.startsWith('s') ? preparedDebateSections?.[n]?.statement
+            : key.startsWith('m') ? (mpdScenarios?.[n]?.texts || []).find(t => t?.isWeakPoint)?.text : null;
+        const statement = stripSurroundingQuotes(String(src || holder?.textContent || weakText))
+            .replace(/\[\[|\]\]|\(\(|\)\)/g, '').replace(/\s+/g, ' ').trim() || weakText;
+        const bullet = getDebateBullets()[selectedTruthBulletIndex];
+        nsdAsidePlaying = true;         // freezes the debate clock and statements
+        nsdIntroPlaying = true;         // no shots during the scene
+        clearAllWhiteNoise();
+        let alive = true;
+        try {
+            alive = await playWrongShotScene({
+                speaker, statement, weakText,
+                bulletTitle: bullet?.title || 'that',
+                onHurt: () => { deductNsdHealth(); return nsdHealth > 0; },
+            });
+        } finally {
+            nsdAsidePlaying = false;
+            nsdIntroPlaying = false;
+            shotCooldown = false;
+        }
+        if (!alive || currentState !== (isMpd ? TrialPhases.MASS_PANIC_DEBATE : TrialPhases.NON_STOP_DEBATE)) return;
+        if (isMpd) restartMpdPlayback();
+        else restartNsdPlayback();
+    }
+
+    function restartNsdPlayback() {
+        nsdPlaybackGen++;
+        if (playbackTimerId) { window.clearTimeout(playbackTimerId); playbackTimerId = null; }
+        try { statementAnimation?.cancel?.(); } catch { /* ignore */ }
+        statementAnimation = null;
+        statementEl?.remove();
+        statementEl = null;
+        currentWeakPointInfo = null;
+        try { nsdText3d?.clearAll?.({ animate: false }); } catch { /* ignore */ }
+        clearAllWhiteNoise();
+        debateSectionIndex = 0;
+        debatePartIndex = 0;
+        playNextChunk();
+    }
+
+    function restartMpdPlayback() {
+        mpdPlaybackToken++;
+        for (let col = 0; col < 3; col++) {
+            try { mpdColAnims[col]?.cancel?.(); } catch { /* ignore */ }
+            mpdColAnims[col] = null;
+            mpdColEls[col]?.remove?.();
+            mpdColEls[col] = null;
+        }
+        mpdWeakPointEl = null;
+        void startMassPanicDebatePlayback();
     }
 
     // Mass Panic Debate opening (DRV3): bird's-eye view of the ring while the
@@ -5728,6 +5907,7 @@ ${historyText}
         }
 
         nsdShowingKey = `s${debateSectionIndex % currentDebateSections}`;
+        const gen = nsdPlaybackGen;
         startChunkCamera();
         showStatementChunk({
             text: part.text,
@@ -5741,6 +5921,7 @@ ${historyText}
             emotion,
         }).then(() => {
             if (currentState !== TrialPhases.NON_STOP_DEBATE) return;
+            if (gen !== nsdPlaybackGen) return;   // restarted (wrong-shot penalty)
             debatePartIndex++;
             let loopEnded = false;
             if (debatePartIndex >= parts.length) {
@@ -6677,9 +6858,10 @@ ${historyText}
             const currentBullet = firedBullet || getDebateBullets()[selectedTruthBulletIndex] || { title: 'TRUTH BULLET' };
             const verdict = judgeShot(hitWp || hitAgree, currentBullet, isPerjury);
             if ((hitWp || hitAgree) && verdict === false) {
-                // Danganronpa-like rules: not the answer. It bounces off; the debate goes on.
+                // Danganronpa-like rules: not the answer. It shatters, the
+                // speaker answers back, a heart goes, the debate starts over.
                 rejectShot(hitWp || hitAgree, targetX, targetY);
-                shotCooldown = false;
+                void penalizeWrongShot(hitWp || hitAgree);
                 return;
             }
             lastHitConfirmed = verdict === true;
@@ -7526,6 +7708,12 @@ RULES:
         // Reset persistent history for the new debate
         persistentDebateHistory = [];
 
+        // Danganronpa-like rules: decide the answer first and write around it.
+        pendingDebatePlan = null;
+        const canon = isCanonRules('nsd');
+        const plan = canon ? await planDebate('nsd', sectionsCount, selectedSpeakers.map(s => s.name)) : null;
+        if (plan) pendingDebatePlan = { game: 'nsd', plan };
+
         for (let i = 0; i < sectionsCount; i++) {
             const speakerName = pickSpeakerWeighted(selectedSpeakers);
             const debateSoFarText = debateSoFar.length
@@ -7539,6 +7727,7 @@ RULES:
                     context,
                     sectionIndex: i,
                     sectionsCount,
+                    directive: canon ? planDirective(plan, i, 'nsd') : '',
                 });
                 
                 const parts = splitStatementIntoParts(statement).map(p => ({
@@ -7551,6 +7740,8 @@ RULES:
                     .filter(n => n !== speakerName);
                 const whiteNoiseReactions = await generateWhiteNoiseReactions(statement, bystanderNames);
                 const section = { speakerName, statement, parts, whiteNoise: whiteNoiseReactions };
+                if (plan && i === plan.targetIdx) section.planRole = 'target';
+                else if (plan?.mode === 'absorb' && i === plan.absorbIdx) section.planRole = 'absorb';
                 sections.push(section);
                 
                 // Update shared debate state for next section's context
@@ -7656,7 +7847,7 @@ RULES:
         return speakers[0]?.name || '???';
     }
 
-    async function generateSectionStatement({ speakerName, debateSoFarText, context, sectionIndex, sectionsCount }) {
+    async function generateSectionStatement({ speakerName, debateSoFarText, context, sectionIndex, sectionsCount, directive = '' }) {
         const nsdLineSource = getNsdLineSource();
 
         const contextLines = context
@@ -7682,7 +7873,7 @@ RULES:
                 sectionNumber: sectionIndex + 1,
                 sectionsCount,
             }
-        ).trim();
+        ).trim() + (directive ? `\n\n${directive}` : '');
 
         if (
             typeof generateTrialDialogue !== 'function' &&
@@ -7784,6 +7975,11 @@ RULES:
         const scenarios = [];
         const debateSoFar = [];
 
+        pendingDebatePlan = null;
+        const canon = isCanonRules('mpd');
+        const plan = canon ? await planDebate('mpd', scenarioCount, speakerPool.map(s => s.name)) : null;
+        if (plan) pendingDebatePlan = { game: 'mpd', plan };
+
         for (let i = 0; i < scenarioCount; i++) {
             // Pick 3 distinct speakers for this scenario, weighted by pool weight
             const pickPool = speakerPool.slice();
@@ -7814,6 +8010,7 @@ RULES:
                     context,
                     scenarioIndex: i,
                     scenarioCount,
+                    directive: canon ? planDirective(plan, i, 'mpd') : '',
                 });
                 if (!lines || lines.length !== 3) {
                     console.warn(`[Dangan][Trial] MPD scenario ${i + 1} returned ${lines?.length || 0} lines — skipping.`);
@@ -7835,7 +8032,7 @@ RULES:
                 const whiteNoise = await generateWhiteNoiseReactions(weakText, bystanderNames);
                 if (whiteNoise) texts[weakColumn].whiteNoise = whiteNoise;
 
-                scenarios.push({ texts });
+                scenarios.push(plan && i === plan.targetIdx ? { texts, planRole: 'target' } : { texts });
 
                 // Push spoken dialogue to debate history (sans the [[…]] markers).
                 lines.forEach((text, col) => {
@@ -7860,7 +8057,7 @@ RULES:
 
     // One LLM call → 3 simultaneous shouted lines for an MPD scenario; the
     // weakColumn slot gets wrapped in [[…]] so it's flagged as the weak spot.
-    async function generateMpdScenarioStatements({ speakerTrio, weakColumn, debateSoFarText, context, scenarioIndex, scenarioCount }) {
+    async function generateMpdScenarioStatements({ speakerTrio, weakColumn, debateSoFarText, context, scenarioIndex, scenarioCount, directive = '' }) {
         const mpdLineSource = getMpdLineSource();
 
         const contextLines = context
@@ -7882,7 +8079,7 @@ RULES:
                 debateSoFarText: debateSoFarText || 'NONE',
                 contextLines: contextLines || 'NONE',
             }
-        ).trim();
+        ).trim() + (directive ? `\n\n${directive}` : '');
 
         if (
             typeof generateTrialDialogue !== 'function' &&
@@ -8968,8 +9165,54 @@ RULES:
     const GCP3D_HORSE_LIFT = 0.3; // the 2D horse's 98px, in room units
 
     // ── Danganronpa-like debate rules ──────────────────────────────────
-    function isCanonRules() {
-        return extensionSettings?.[extensionName]?.debateRules === 'canon';
+    // game: 'nsd' | 'mpd' | 'rs' (defaults to the debate on screen).
+    function isCanonRules(game) {
+        const g = game || (currentState === TrialPhases.MASS_PANIC_DEBATE ? 'mpd' : 'nsd');
+        const root = extensionSettings?.[extensionName];
+        return root?.[`${g}Rules`] === 'canon' || root?.debateRules === 'canon';
+    }
+
+    const evidenceForPrompt = () => (getTruthBullets?.() || [])
+        .filter(b => b?.title && !b.isLie && !b.isTemporary);
+
+    // Plan the answer before the lines are written: which statement (or
+    // scenario) carries the false claim, and what breaks it.
+    let pendingDebatePlan = null;    // { game, plan }
+    async function planDebate(game, count, speakerNames = []) {
+        const bullets = evidenceForPrompt();
+        if (!bullets.length || count < 2) return null;
+        const contextLines = getContextMessagesForTrial()
+            .slice(-14)
+            .map(m => `${m.isUser ? 'YOU' : m.name}: ${m.text}`)
+            .join('\n');
+        const prompt = buildPlanPrompt({ game, count, speakers: speakerNames, bullets, contextLines });
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const out = await generateDebateWithConfiguredSource(getNsdLineSource(), prompt, {
+                    maxTokens: 260,
+                    temperature: attempt ? 0.75 : 0.6,
+                }, 'nsdLineSource');
+                const plan = parsePlan(out, { count, bullets, allowAbsorb: game === 'nsd' });
+                if (plan) { console.log('[Dangan][Trial] Debate plan:', plan); return plan; }
+            } catch (err) {
+                console.warn('[Dangan][Trial] planning the debate failed:', err);
+            }
+        }
+        return null;
+    }
+
+    // The extra prompt block for statement/scenario i under a plan.
+    function planDirective(plan, i, game) {
+        const ev = evidenceForPrompt().map(b => `- ${b.title}${b.description ? `: ${b.description}` : ''}`).join('\n');
+        const head = `EVIDENCE THE PLAYER HOLDS (stay consistent with it):\n${ev || 'NONE'}`;
+        if (!plan) return head;
+        if (i === plan.targetIdx) {
+            return `${head}\n\nTHIS ${game === 'mpd' ? 'SCENARIO' : 'LINE'} CARRIES THE DEBATE'S FALSE CLAIM. ${game === 'mpd' ? "The WEAK-POINT speaker's line" : 'Your line'} MUST voice this claim, with the weak point on its key words: "${plan.claim}"`;
+        }
+        if (plan.mode === 'absorb' && i === plan.absorbIdx) {
+            return `${head}\n\nYour line MUST state this TRUE fact, with the weak point on its key words: "${plan.truth}"`;
+        }
+        return `${head}\n\nAny claim ${game === 'mpd' ? 'here' : 'in your line'} must NOT be something the evidence contradicts (it is not the debate's contradiction).`;
     }
 
     // The AI's answer for a debate: which point, which Truth Bullet.
@@ -9018,7 +9261,28 @@ RULES:
     // Pick the answer before a debate starts (Danganronpa-like rules only).
     async function prepareDebateSolution(kind) {
         currentDebateSolution = null;
-        if (!isCanonRules()) return;
+        const pending = pendingDebatePlan;
+        pendingDebatePlan = null;
+        if (!isCanonRules(kind)) return;
+        // Written around a plan: the answer is already known.
+        if (pending?.game === kind) {
+            const items = kind === 'nsd' ? (preparedDebateSections || []) : (mpdScenarios || []);
+            const t = items.findIndex(x => x?.planRole === 'target');
+            const a = items.findIndex(x => x?.planRole === 'absorb');
+            const p = pending.plan;
+            const pre = kind === 'nsd' ? 's' : 'm';
+            if (t >= 0 && (p.mode !== 'absorb' || a >= 0)) {
+                currentDebateSolution = {
+                    key: `${pre}${t}`,
+                    bulletId: p.bulletId,
+                    bulletTitle: p.bulletTitle,
+                    absorbKey: p.mode === 'absorb' ? `${pre}${a}` : null,
+                    reason: p.claim,
+                };
+                console.log('[Dangan][Trial] Debate answer (planned):', currentDebateSolution);
+                return;
+            }
+        }
         let points = [];
         if (kind === 'nsd') {
             points = (preparedDebateSections || []).map((sec, i) => {
@@ -9044,6 +9308,7 @@ RULES:
     }
 
     // A shot the answer key rules out: it bounces off, and costs a heart.
+    // A shot the answer key rules out: it shatters and bounces off.
     function rejectShot(el, x, y) {
         playSfx?.('rejected_shot');
         try {
@@ -9054,20 +9319,12 @@ RULES:
         createBurstEffect(x, y);
         const stmt = el?.closest?.('.dangan-floating-statement');
         stmt?.animate?.([{ translate: '0 0' }, { translate: '-10px 0' }, { translate: '8px 0' }, { translate: '-4px 0' }, { translate: '0 0' }], { duration: 260 });
-        const flash = document.createElement('div');
-        flash.className = 'dangan-not-it';
-        flash.textContent = "That's not it!";
-        flash.style.left = `${x}px`;
-        flash.style.top = `${y}px`;
-        document.body.appendChild(flash);
-        setTimeout(() => flash.remove(), 900);
-        deductNsdHealth();
     }
 
     // Was this shot the answer? null = rules don't apply to it.
     function judgeShot(el, bullet, isPerjury) {
         if (!isCanonRules() || !currentDebateSolution) return null;
-        if (isPerjury || bullet?.isLie || bullet?.isTemporary) return null;
+        if (isPerjury || bullet?.isLie) return null;
         const key = el?.closest?.('[data-wp-key]')?.dataset?.wpKey ?? null;
         return isCorrectShot(currentDebateSolution, key, bullet);
     }
@@ -9075,7 +9332,7 @@ RULES:
     // Make sure the answer is loaded in the cylinder.
     function ensureSolutionBullet(list) {
         const sol = currentDebateSolution;
-        if (!sol || !Array.isArray(list)) return list;
+        if (!sol || sol.absorbKey || !Array.isArray(list)) return list;
         if (list.some(b => isCorrectShot(sol, sol.key, b))) return list;
         const all = getTruthBullets?.() || [];
         const b = all.find(x => isCorrectShot(sol, sol.key, x)) || matchBullet(sol.bulletTitle, all);
@@ -9139,7 +9396,7 @@ RULES:
             evidenceList: evidence || 'NONE',
             contextLines: contextLines || 'NONE',
         }).trim();
-        if (isCanonRules()) {
+        if (isCanonRules('rs')) {
             prompt += `\n\nANSWER KEY: also include "blade" in the JSON: the exact title of the ONE piece of evidence above that proves the weak point false, e.g. {"phase1": [...], "phase2": [...], "blade": "<evidence title>"}.`;
         }
         const source = getMpdLineSource();
@@ -9164,7 +9421,7 @@ RULES:
     // Danganronpa-like rules: the Truth Blade that cuts this scenario's weak
     // point, as { bladeId, bladeTitle, reason }, or null (explain afterwards).
     async function resolveRebuttalAnswer(scenario) {
-        if (!isCanonRules() || !scenario) return null;
+        if (!isCanonRules('rs') || !scenario) return null;
         const bullets = (getTruthBullets?.() || []).filter(b => b?.title);
         const named = scenario.bladeTitle ? matchBullet(scenario.bladeTitle, bullets) : null;
         if (named) return { bladeId: named.id ?? null, bladeTitle: named.title, reason: '' };
@@ -10285,6 +10542,9 @@ RULES:
         buildRebuttalScenario,
         beginTruthBladeExplanation,
         resolveRebuttalAnswer,
+        // Rebuttal Showdown wrong blade: the same scene as a debate's wrong shot.
+        playRebuttalWrongScene: ({ opponentName, statement, weakText, bladeTitle, onHurt } = {}) =>
+            playWrongShotScene({ speaker: opponentName || '', statement, weakText, bulletTitle: bladeTitle, onHurt }),
         isCanonDebateRules: isCanonRules,
         awardVPointForMinigame,
         getGcpInfo: async () => ({

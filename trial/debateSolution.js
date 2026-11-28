@@ -29,8 +29,12 @@ ${ev || "NONE"}
 RECENT TRIAL CONTEXT:
 ${contextLines || "NONE"}
 
+The answer may instead be another point's highlighted words, "absorbed" and fired back: use that only if a highlighted TRUE statement in the debate contradicts the target better than any evidence.
+
 Reply with ONLY this JSON, using a point id and the evidence title exactly as listed:
-{"point": "<id>", "bullet": "<evidence title>", "reason": "<one sentence: why this evidence breaks (or backs) that point>"}`;
+{"point": "<id>", "bullet": "<evidence title>", "reason": "<one sentence: why this evidence breaks (or backs) that point>"}
+or, for an absorbed statement:
+{"point": "<id>", "absorb": "<id of the point whose words are the answer>", "reason": "<one sentence>"}`;
 }
 
 // The Truth Bullet a title names: exact, then ignoring case/spacing/punctuation,
@@ -72,16 +76,24 @@ function firstJsonObject(text) {
     return null;
 }
 
-// { key, bulletId, bulletTitle, reason } or null.
+const findPoint = (points, raw) => points.find((p) => p.key === raw) || points.find((p) => norm(p.key) === norm(raw));
+
+// { key, bulletId, bulletTitle, reason, absorbKey? } or null.
 export function parseSolution(text, points = [], bullets = []) {
     const obj = firstJsonObject(text);
     if (!obj || typeof obj !== "object") return null;
     const rawKey = String(obj.point ?? obj.id ?? obj.key ?? "").trim();
-    const point = points.find((p) => p.key === rawKey) || points.find((p) => norm(p.key) === norm(rawKey));
+    const point = findPoint(points, rawKey);
     if (!point) return null;
+    const absorbRaw = obj.absorb ?? obj.absorbFrom;
+    if (absorbRaw != null && String(absorbRaw).trim()) {
+        const src = findPoint(points, String(absorbRaw).trim());
+        if (!src || src.key === point.key) return null;
+        return { key: point.key, bulletId: null, bulletTitle: src.weakText || "", absorbKey: src.key, reason: String(obj.reason ?? "").trim() };
+    }
     const bullet = matchBullet(obj.bullet ?? obj.evidence ?? obj.truthBullet, bullets);
     if (!bullet) return null;
-    return { key: point.key, bulletId: bullet.id ?? null, bulletTitle: bullet.title, reason: String(obj.reason ?? "").trim() };
+    return { key: point.key, bulletId: bullet.id ?? null, bulletTitle: bullet.title, absorbKey: null, reason: String(obj.reason ?? "").trim() };
 }
 
 // Does `bullet` match the solution's bullet (by id, else by title)?
@@ -91,7 +103,56 @@ export function bulletMatches(bullet, solution) {
     return norm(bullet.title) === norm(solution.bulletTitle);
 }
 
-// Right point and right bullet.
+// Right point and right bullet. An absorb answer needs a bullet absorbed from
+// that point (lie bullets never count).
 export function isCorrectShot(solution, key, bullet) {
-    return !!solution && key != null && String(key) === String(solution.key) && bulletMatches(bullet, solution);
+    if (!solution || key == null || String(key) !== String(solution.key) || !bullet) return false;
+    if (solution.absorbKey) return !!bullet.isTemporary && !bullet.isLie && String(bullet.sourceKey ?? "") === String(solution.absorbKey);
+    if (bullet.isTemporary || bullet.isLie) return false;
+    return bulletMatches(bullet, solution);
+}
+
+// ── Plan first: the answer is chosen before the lines are written ─────────
+// game: "nsd" (count statements) or "mpd" (count scenarios). Numbers are 1-based.
+export function buildPlanPrompt({ game = "nsd", count = 4, speakers = [], bullets = [], contextLines = "" } = {}) {
+    const unit = game === "mpd" ? "scenario" : "statement";
+    const ev = bullets.map((b) => `- ${b.title}${b.description ? `: ${b.description}` : ""}`).join("\n");
+    return `You are designing a Danganronpa ${game === "mpd" ? "Mass Panic Debate" : "Non-Stop Debate"} before its lines are written.
+It will have ${count} ${unit}s (numbered 1-${count})${speakers.length ? `, spoken by: ${speakers.join(", ")}` : ""}.
+Exactly ONE ${unit} will contain a false claim the player must break, and the player's evidence must prove it false.
+
+EVIDENCE THE PLAYER HOLDS (Truth Bullets):
+${ev || "NONE"}
+
+RECENT TRIAL CONTEXT:
+${contextLines || "NONE"}
+
+Pick, from the case so far:
+- "target": the ${unit} number that will carry the false claim;
+- "claim": that false claim, as one short sentence a suspect could plausibly say;
+- "bullet": the exact title of the evidence above that proves the claim false.
+${game === "nsd" ? `Alternatively, if it suits the case better, the answer can be another statement's TRUE words fired back at the claim ("absorbed"): then give "absorbFrom" (that statement's number, different from target) and "truth" (the true fact it states) instead of "bullet".
+` : ""}
+Reply with ONLY JSON, e.g.
+{"target": 3, "claim": "...", "bullet": "<evidence title>"}${game === "nsd" ? `
+or {"target": 4, "claim": "...", "absorbFrom": 2, "truth": "..."}` : ""}`;
+}
+
+// { targetIdx, claim, mode, bulletId, bulletTitle, absorbIdx, truth } (0-based) or null.
+export function parsePlan(text, { count = 0, bullets = [], allowAbsorb = true } = {}) {
+    const obj = firstJsonObject(text);
+    if (!obj || typeof obj !== "object") return null;
+    const idx = (v) => { const n = Number.parseInt(v, 10); return Number.isInteger(n) && n >= 1 && n <= count ? n - 1 : null; };
+    const targetIdx = idx(obj.target);
+    const claim = String(obj.claim ?? "").trim();
+    if (targetIdx == null || !claim) return null;
+    if (allowAbsorb && obj.absorbFrom != null && obj.bullet == null) {
+        const absorbIdx = idx(obj.absorbFrom);
+        const truth = String(obj.truth ?? "").trim();
+        if (absorbIdx == null || absorbIdx === targetIdx || !truth) return null;
+        return { targetIdx, claim, mode: "absorb", bulletId: null, bulletTitle: "", absorbIdx, truth };
+    }
+    const b = matchBullet(obj.bullet, bullets);
+    if (!b) return null;
+    return { targetIdx, claim, mode: "bullet", bulletId: b.id ?? null, bulletTitle: b.title, absorbIdx: null, truth: "" };
 }

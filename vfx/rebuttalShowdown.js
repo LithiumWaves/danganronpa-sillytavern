@@ -109,6 +109,7 @@ export function createRebuttalShowdownController(deps = {}) {
         playRefute,
         onWin,
         onVPoint,
+        onWrongBlade,   // ({ opponentName, statement, weakText, bladeTitle, onHurt }) => Promise: the wrong-shot scene
     } = deps;
     const base = String(extensionFolderPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
     // Asset URL (absolute, as the other minigames build them).
@@ -674,6 +675,7 @@ export function createRebuttalShowdownController(deps = {}) {
         }
         // Danganronpa-like rules, wrong blade: it bounces off the weak point.
         function wrongBlade(line, x, y) {
+            if (typeof onWrongBlade === "function") { void wrongBladeScene(line, x, y); return; }
             void ensureBrushFont();
             starburst(x, y, 1.1, "#ffd36a");
             sfx("sword-clash.wav", 0.9);
@@ -684,6 +686,34 @@ export function createRebuttalShowdownController(deps = {}) {
             n.style.top = `${y}px`;
             setTimeout(() => n.remove(), 900);
             takeDamage();
+        }
+        // As in V3: the blade bounces off, the opponent answers back in the
+        // talk box, you own the mistake as a heart goes, the comeback restarts.
+        async function wrongBladeScene(line, x, y) {
+            S.state = "scene";
+            setFocusing(false);
+            hidePlayUi();
+            vMarker.hide();
+            starburst(x, y, 1.1, "#ffd36a");
+            sfx("sword-clash.wav", 0.9);
+            sfx("assets/monokuma/incorrect-answer.wav", 0.8);
+            line.el.animate([{ translate: "0 0" }, { translate: "-12px 0" }, { translate: "9px 0" }, { translate: "-5px 0" }, { translate: "0 0" }], { duration: 300 });
+            const words = line.data.rows.flat();
+            try {
+                await onWrongBlade({
+                    opponentName,
+                    statement: words.map((w) => w.text).join(" "),
+                    weakText: words.filter((w) => w.weak).map((w) => w.text).join(" "),
+                    bladeTitle: blades[S.blade]?.title || "",
+                    onHurt: () => { takeDamage(); return S.hp > 0; },
+                });
+            } catch (err) { console.warn("[Dangan][RS] wrong-blade scene failed:", err); }
+            if (!playing()) return;
+            // The comeback starts over from its first line.
+            S.restartComeback = true;
+            for (const l of [...S.lines]) { l.el.remove(); finishLine(l, "restart"); }
+            S.state = "play";
+            aimSvg.style.display = "";
         }
         // The wide sweep of a drawn Truth Blade along the ray.
         function bladeSweep(seg) {
@@ -999,12 +1029,13 @@ export function createRebuttalShowdownController(deps = {}) {
         // Phase 2: the comeback, ending on the weak line.
         async function runComeback() {
             const lines = scenario.phase2;
+            S.restartComeback = false;
             for (let i = 0; i < lines.length; i++) {
                 if (!playing()) return;
                 renderDots(lines.length, i);
                 const line = spawnLine(lines[i], 2);
                 await line.done;
-                if (!playing()) return;
+                if (!playing() || S.restartComeback) return;
                 await waitGame(lineGapMs(2));
             }
         }
