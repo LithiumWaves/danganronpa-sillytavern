@@ -4562,6 +4562,9 @@ ${historyText}
     async function sayLine(name, text) {
         const line = String(text || '').trim();
         if (!line) return;
+        // The box appears with the first scripted line (not before it, when it
+        // would still show the last chat reply).
+        document.body.classList.add('dangan-trial-talk');
         const vnShown = vnModeController?.showAside?.({ name, text: line, auto: true });
         if (vnShown) { await vnShown; return; }
         await fallbackAside(name, line);
@@ -4612,7 +4615,11 @@ ${historyText}
         if (cutsceneDepth++ === 0) document.body.classList.add('dangan-trial-cutscene');
     }
     function endCutscene() {
-        if (cutsceneDepth > 0 && --cutsceneDepth === 0) document.body.classList.remove('dangan-trial-cutscene');
+        if (cutsceneDepth > 0 && --cutsceneDepth === 0) {
+            document.body.classList.remove('dangan-trial-cutscene', 'dangan-trial-talk');
+            // Put the chat's own line back in the box (asides left theirs up).
+            try { vnModeController?.refresh?.(); } catch { /* ignore */ }
+        }
     }
 
     function playerDisplayName() {

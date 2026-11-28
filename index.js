@@ -4006,7 +4006,10 @@ function createVnModeController() {
         const done = aside;
         aside = null;
         document.body.classList.remove('dangan-vn-aside');
-        renderCurrent();
+        // In a trial scene the next scripted line follows right away: keep this
+        // one up instead of flashing the last chat reply in between. The chat
+        // line comes back when the scene ends (refresh()).
+        if (!document.body.classList.contains('dangan-trial-cutscene')) renderCurrent();
         done?.resolve();
     }
 

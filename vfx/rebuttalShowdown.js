@@ -1022,9 +1022,9 @@ export function createRebuttalShowdownController(deps = {}) {
 
         // ── Endings ─────────────────────────────────────────────────────
         let endSession = null;
-        function stopEverything() {
+        function stopEverything({ keepBgm = false } = {}) {
             cancelAnimationFrame(raf);
-            stopBgm();
+            if (!keepBgm) stopBgm();
             setFocusing(false);
             slowmo = null;
             vMarker.hide();
@@ -1088,7 +1088,7 @@ export function createRebuttalShowdownController(deps = {}) {
         async function win(line, seg, cx, cy, isV) {
             if (!settle(true)) return;
             S.state = "win";
-            stopEverything();
+            stopEverything({ keepBgm: true });   // the OST plays on under Counter → Break
             hidePlayUi();
             const blade = blades[S.blade];
             const weakText = line.data.rows.flat().filter((w) => w.weak).map((w) => w.text).join(" ");
@@ -1146,6 +1146,7 @@ export function createRebuttalShowdownController(deps = {}) {
             try {
                 if (typeof playRefute === "function") await playRefute({ impactX: cx, impactY: cy, tint: "green", vStamp: !!isV });
             } catch (err) { console.warn("[Dangan][RS] refute sequence failed:", err); }
+            if (bgm) { fadeStop(bgm, 700); bgm = null; }
             awardMonocoins?.(8, "rebuttal showdown clear");
             teardown();
             resolveRun(true);
