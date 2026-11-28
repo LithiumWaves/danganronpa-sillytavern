@@ -1,3 +1,4 @@
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@900&display=swap");
 /* Rebuttal Showdown (vfx/rebuttalShowdown.js), after DRV3.
    The opponent on the left, the protagonist on the right, a gold border
    between them; statements fly into the right half and are slashed. */
@@ -91,30 +92,43 @@
     flex-direction: column;
     align-items: flex-start;
     gap: .02em;
+    font-family: "Noto Sans JP", "Noto Sans", sans-serif;
     font-weight: 900;
-    font-size: clamp(18px, 4.2vh, 44px);
-    line-height: .98;
+    font-size: clamp(18px, 4.4vh, 46px);
+    line-height: 1.02;
     color: #fff;
-    text-shadow: 0 0 2px #0b1030, 2px 2px 0 #0b1030, -1px -1px 0 #0b1030, 0 0 14px rgba(120, 180, 255, .55);
-    transform-origin: 0 0;
+    /* Depth under the outlined letters (V3's statements read as raised). */
+    filter: drop-shadow(2px 3px 0 rgba(6, 10, 40, .85)) drop-shadow(0 0 12px rgba(110, 170, 255, .55));
+    transform-origin: 0 50%;
     will-change: transform, opacity;
 }
 #dangan-rs .rs-row { display: flex; gap: .26em; align-items: baseline; white-space: nowrap; }
 #dangan-rs .rs-w.t0 { font-size: .62em; }
 #dangan-rs .rs-w.t2 { font-size: 1.5em; }
-#dangan-rs .rs-w { display: inline-flex; white-space: nowrap; }
-#dangan-rs .rs-g { display: inline-block; white-space: pre; will-change: transform, opacity; }
+#dangan-rs .rs-g {
+    display: inline-block;
+    white-space: pre;
+    will-change: transform, opacity;
+    /* White with a cool bevel, thick dark outline. */
+    background: linear-gradient(180deg, #ffffff 0%, #ffffff 48%, #d9e4ff 52%, #eef3ff 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    -webkit-text-stroke: .07em #0b1030;
+    paint-order: stroke fill;
+}
+#dangan-rs .rs-w { display: inline-flex; white-space: nowrap; transform-origin: 50% 55%; }
+#dangan-rs .rs-spinword { filter: drop-shadow(0 0 8px rgba(160, 210, 255, .8)); }
 /* Phase 2: one or two horizontal rows in a condensed face. */
 #dangan-rs .rs-line.rows {
-    font-family: "Roboto Condensed", "Arial Narrow", "Noto Sans", sans-serif;
-    font-stretch: condensed;
-    font-weight: 700;
+    font-family: "Noto Sans JP", "Noto Sans", sans-serif;
+    font-weight: 900;
     font-size: clamp(20px, 4.6vh, 48px);
     line-height: 1.08;
     align-items: center;
     letter-spacing: -.01em;
 }
-#dangan-rs .rs-line.rows .rs-row { gap: .24em; transform: scaleX(.84); transform-origin: 0 50%; margin-right: -16%; }
+#dangan-rs .rs-line.rows .rs-row { gap: .24em; }
 #dangan-rs .rs-line.rows .rs-row + .rs-row { margin-left: 1.6em; }
 #dangan-rs .rs-line.rows .rs-w.t0 { font-size: .8em; }
 #dangan-rs .rs-line.rows .rs-w.t2 { font-size: 1.15em; }
@@ -125,7 +139,8 @@
     background-clip: text;
     -webkit-text-fill-color: transparent;
     text-shadow: none;
-    -webkit-text-stroke: .5px #3a1500;
+    -webkit-text-stroke: .07em #3a1500;
+    paint-order: stroke fill;
     filter: drop-shadow(1px 1px 0 #5a2200) drop-shadow(0 0 1.5px #2a0e00) drop-shadow(0 0 10px rgba(255, 170, 20, .7));
 }
 #dangan-rs .rs-line.weakline { animation: rsWeakFlicker 2.4s steps(1, end) infinite; }

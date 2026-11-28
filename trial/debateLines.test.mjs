@@ -1,7 +1,8 @@
-import { WRONG_REPLY_LINES, WRONG_SELF_LINES, LOOP_ASIDE_LINES, createPicker, parseReactionLines, parseLoopAsides, autoAdvanceMs } from "./debateLines.js";
+import { WRONG_REPLY_LINES, WRONG_SELF_LINES, LOOP_ASIDE_LINES, SILENCE_REPLY_LINES, SILENCE_SELF_LINES, createPicker, parseReactionLines, parseLoopAsides, autoAdvanceMs } from "./debateLines.js";
 
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
 
+assert(SILENCE_REPLY_LINES.length >= 8 && SILENCE_SELF_LINES.length >= 6, "silence pools");
 assert(WRONG_REPLY_LINES.length >= 10 && WRONG_SELF_LINES.length >= 6 && LOOP_ASIDE_LINES.length >= 6, "pools");
 {
     const pick = createPicker(["a", "b", "c"]);

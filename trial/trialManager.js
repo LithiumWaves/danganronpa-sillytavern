@@ -10,7 +10,7 @@ import { playMpdTitle } from "../vfx/mpdTitle.js";
 import { createVPointMarker } from "../vfx/vPointMarker.js";
 import { parseScenarioText, normalizeScenario } from "../vfx/rebuttalShowdownCore.js";
 import { buildSolvePrompt, parseSolution, isCorrectShot, matchBullet, buildPlanPrompt, parsePlan } from "./debateSolution.js";
-import { WRONG_REPLY_LINES, WRONG_SELF_LINES, LOOP_ASIDE_LINES, createPicker, parseReactionLines, parseLoopAsides } from "./debateLines.js";
+import { WRONG_REPLY_LINES, WRONG_SELF_LINES, LOOP_ASIDE_LINES, SILENCE_REPLY_LINES, SILENCE_SELF_LINES, createPicker, parseReactionLines, parseLoopAsides } from "./debateLines.js";
 import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
@@ -4498,6 +4498,8 @@ ${historyText}
     const pickLoopAside = createPicker(LOOP_ASIDE_LINES);
     const pickWrongReply = createPicker(WRONG_REPLY_LINES);
     const pickWrongSelf = createPicker(WRONG_SELF_LINES);
+    const pickSilenceReply = createPicker(SILENCE_REPLY_LINES);
+    const pickSilenceSelf = createPicker(SILENCE_SELF_LINES);
     let aiLoopAsides = [];          // pre-written by the AI for this debate
 
     function lineSource(key) {
@@ -4669,6 +4671,58 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             const lines = await linesPromise;
             for (const l of lines.reply) await sayLine(speaker || '???', l);
             // Back to you: the heart goes as you own the mistake.
+            cutToPlayer();
+            const alive = onHurt ? onHurt() !== false : true;
+            await sayLine(playerDisplayName(), lines.self);
+            return alive;
+        } finally {
+            endCutscene();
+        }
+    }
+
+    // Rebuttal Showdown: the weak point reached you and you said nothing.
+    // The opponent needles you, your character thinks it over (a heart goes).
+    async function writeSilenceLines({ speaker, statement, weakText }) {
+        const wantReply = lineSource('silenceReplyLines') === 'ai';
+        const wantSelf = lineSource('silenceSelfLines') === 'ai';
+        let ai = null;
+        if (wantReply || wantSelf) {
+            const who = playerDisplayName();
+            const sourceText = typeof getCharacterSourceText === 'function' ? String(getCharacterSourceText(speaker) || '').slice(0, 1200) : '';
+            const prompt = `A Danganronpa Rebuttal Showdown. ${speaker} just made this claim and ${who} failed to cut it down, saying nothing:
+"${statement}" (the flaw ${who} missed: "${weakText}")
+
+Write:
+- "reply": ${speaker}'s 1-2 short spoken lines reacting to ${who}'s sudden silence, fully in character (e.g. "What's the matter? Nothing to say?");
+- "self": ${who}'s one short inner thought, realising they missed it (e.g. "I couldn't answer... I need to find the right evidence.").
+Never reveal the answer. No narration, no names, no quotes around the lines.
+${sourceText ? `\n${speaker.toUpperCase()}'S CHARACTER:\n${sourceText}\n` : ''}
+Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
+            try {
+                const out = await Promise.race([
+                    generateDebateWithConfiguredSource(getNsdLineSource(), prompt, { maxTokens: 200, temperature: 0.85 }, 'nsdLineSource'),
+                    new Promise(r => setTimeout(() => r(null), 7000)),
+                ]);
+                ai = parseReactionLines(out);
+            } catch (err) {
+                console.warn('[Dangan][Trial] silence lines failed:', err);
+            }
+        }
+        return {
+            reply: wantReply && ai?.reply?.length ? ai.reply : [pickSilenceReply()],
+            self: wantSelf && ai?.self ? ai.self : pickSilenceSelf(),
+        };
+    }
+
+    async function playSilenceScene({ speaker, statement, weakText, onHurt }) {
+        const linesPromise = writeSilenceLines({ speaker, statement, weakText });
+        await new Promise(r => setTimeout(r, 450));
+        beginCutscene();
+        try {
+            const actor = speaker ? gcp3dActorName(speaker) : null;
+            if (gcp3d && actor && !gcp3d.panelsActive?.()) gcp3d.cut(actor, { drift: false });
+            const lines = await linesPromise;
+            for (const l of lines.reply) await sayLine(speaker || '???', l);
             cutToPlayer();
             const alive = onHurt ? onHurt() !== false : true;
             await sayLine(playerDisplayName(), lines.self);
@@ -10542,6 +10596,8 @@ RULES:
         buildRebuttalScenario,
         beginTruthBladeExplanation,
         resolveRebuttalAnswer,
+        playRebuttalSilenceScene: ({ opponentName, statement, weakText, onHurt } = {}) =>
+            playSilenceScene({ speaker: opponentName || '', statement, weakText, onHurt }),
         // Rebuttal Showdown wrong blade: the same scene as a debate's wrong shot.
         playRebuttalWrongScene: ({ opponentName, statement, weakText, bladeTitle, onHurt } = {}) =>
             playWrongShotScene({ speaker: opponentName || '', statement, weakText, bulletTitle: bladeTitle, onHurt }),

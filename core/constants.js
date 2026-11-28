@@ -156,6 +156,8 @@ export const defaultSettings = {
     wrongShotReplyLines: "generic",  // "generic" | "ai"
     wrongShotSelfLines: "generic",
     loopAsideLines: "generic",
+    silenceReplyLines: "generic",
+    silenceSelfLines: "generic",
     hangmansGambitLineSource: "main",
     questionTimeLineSource: "main",
     questionTruthLineSource: "main",

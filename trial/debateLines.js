@@ -32,6 +32,31 @@ export const WRONG_SELF_LINES = [
     "I can't afford another mistake like that...",
 ];
 
+// Rebuttal Showdown: the weak point reached you and you said nothing.
+export const SILENCE_REPLY_LINES = [
+    "What's the matter? Nothing to say?",
+    "Hmph. Your silence speaks for itself.",
+    "Cat got your tongue? I thought so.",
+    "Well? I'm waiting for that brilliant rebuttal of yours.",
+    "No answer? Then I'm right, aren't I?",
+    "See? You can't argue with the truth.",
+    "Quiet all of a sudden... How convenient.",
+    "If you've got nothing, stop wasting everyone's time.",
+    "That's what I thought. You've got no proof.",
+    "Lost your nerve already?",
+];
+
+export const SILENCE_SELF_LINES = [
+    "I couldn't answer... I need to find the right evidence.",
+    "I froze... I have to go over their argument again.",
+    "Damn... I let that slip right past me.",
+    "There was something wrong in what they said... I just missed it.",
+    "I can't stay silent next time. Think!",
+    "That was the contradiction... and I said nothing. Again, from the top.",
+    "Focus... Listen to every word this time.",
+    "I need the right blade for that claim...",
+];
+
 export const LOOP_ASIDE_LINES = [
     "There's definitely a contradiction in one of those statements...",
     "If I present the right evidence, I can blow that contradiction away...",

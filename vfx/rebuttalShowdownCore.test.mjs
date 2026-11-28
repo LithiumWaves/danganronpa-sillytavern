@@ -1,6 +1,7 @@
 import {
     normalizeScenario, parseScenarioText, splitCounterText, splitLongLine, markDefaultWeak, layoutRows,
     segmentHitsRect, slashHits, flickSegment, lineHoldMs, lineTravelMs, BUILTIN_SCENARIO, MAX_WORDS, ROW_CHARS,
+    pickLineStyle, pickLane, LINE_STYLES,
     zoneRect, bladeAnchor, beamSegment, sliceGlyphs, lineBroken, applyAdvantage, advanceReady, ADV_MIN, ADV_MAX, timeBonusMs, vPointHit,
 } from "./rebuttalShowdownCore.js";
 
@@ -196,6 +197,21 @@ assert(markDefaultWeak("Prove it!") === "[[Prove it]]!", markDefaultWeak("Prove 
     assert(sc.bladeTitle === "Iron Cage", "blade kept");
     assert(normalizeScenario({ phase1: ["a"], phase2: ["[[b]]"] }).bladeTitle === null, "no blade");
     assert(normalizeScenario(BUILTIN_SCENARIO).bladeTitle === "Monokuma File", "built-in answer");
+}
+
+// Motion styles and lanes.
+{
+    let prev = null;
+    const seen = new Set();
+    for (let i = 0; i < 300; i++) {
+        const st = pickLineStyle(Math.random, 1, prev);
+        assert(st !== prev && LINE_STYLES.includes(st), "no repeat style");
+        seen.add(st); prev = st;
+    }
+    assert(seen.size === LINE_STYLES.length, "all styles show up");
+    for (let i = 0; i < 100; i++) assert(pickLineStyle(Math.random, 2, null) !== "stagger", "no stagger in phase 2");
+    let lane = -1;
+    for (let i = 0; i < 100; i++) { const n = pickLane(Math.random, lane); assert(n !== lane && n >= 0 && n < 5, "lane"); lane = n; }
 }
 
 console.log("rebuttalShowdownCore tests passed");

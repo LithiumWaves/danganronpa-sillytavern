@@ -2465,6 +2465,8 @@ const DEBATE_RULE_SELECTS = [
     ["dangan_wrong_reply_lines", "wrongShotReplyLines", "generic", "ai"],
     ["dangan_wrong_self_lines", "wrongShotSelfLines", "generic", "ai"],
     ["dangan_loop_aside_lines", "loopAsideLines", "generic", "ai"],
+    ["dangan_silence_reply_lines", "silenceReplyLines", "generic", "ai"],
+    ["dangan_silence_self_lines", "silenceSelfLines", "generic", "ai"],
 ];
 
 function getTruthBulletsSnapshot() {
@@ -17572,6 +17574,10 @@ STATEMENT: <third statement>`;
         playRefute: (opts) => trialManager?.playRefuteForMinigame?.(opts),
         onWin: (result) => trialManager?.beginTruthBladeExplanation?.(result),
         onVPoint: () => trialManager?.awardVPointForMinigame?.('V-Refute'),
+        onSilence: async (o) => {
+            if (typeof trialManager?.playRebuttalSilenceScene === 'function') return trialManager.playRebuttalSilenceScene(o);
+            o?.onHurt?.();
+        },
         onWrongBlade: async (o) => {
             if (typeof trialManager?.playRebuttalWrongScene === 'function') return trialManager.playRebuttalWrongScene(o);
             o?.onHurt?.();

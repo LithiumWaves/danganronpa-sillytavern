@@ -360,6 +360,25 @@ export function lineGapMs(phase) {
     return phase === 2 ? 350 : 450;
 }
 
+// ── Line motion styles ──────────────────────────────────────────────────────
+// How a statement moves across (V3 keeps its delivery lively: tilted lines,
+// words spinning in, one word turning in place...). Never the same style
+// twice in a row. Phase 2's horizontal rows skip "stagger" (too slow there).
+export const LINE_STYLES = ["drift", "tilt", "spin-in", "wave", "dive", "zoom", "spinner", "stagger"];
+const PHASE2_STYLES = LINE_STYLES.filter((x) => x !== "stagger");
+
+export function pickLineStyle(rng = Math.random, phase = 1, prev = null) {
+    const pool = (phase === 2 ? PHASE2_STYLES : LINE_STYLES).filter((x) => x !== prev);
+    return pool[Math.floor(rng() * pool.length) % pool.length];
+}
+
+// Five vertical lanes (fractions of the height); never the same twice running.
+export function pickLane(rng = Math.random, prev = -1, lanes = 5) {
+    let i;
+    do { i = Math.floor(rng() * lanes); } while (i === prev && lanes > 1);
+    return i;
+}
+
 // ── Fallback content ────────────────────────────────────────────────────────
 // Used when the AI can't write one (and by the test sizes).
 export const BUILTIN_SCENARIO = Object.freeze({

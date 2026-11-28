@@ -34,7 +34,7 @@ import { createVPointMarker } from "./vPointMarker.js";
 import {
     normalizeScenario, BUILTIN_SCENARIO, lineHoldMs, lineTravelMs, lineGapMs, splitCounterText, layoutRows,
     zoneRect, bladeAnchor, beamSegment, sliceGlyphs, lineBroken, applyAdvantage, advanceReady,
-    ADV_START, vPointHit, segmentHitsRect,
+    ADV_START, vPointHit, segmentHitsRect, pickLineStyle, pickLane,
 } from "./rebuttalShowdownCore.js";
 
 const ROOT_ID = "dangan-rs";
@@ -110,6 +110,7 @@ export function createRebuttalShowdownController(deps = {}) {
         playRefute,
         onWin,
         onVPoint,
+        onSilence,      // ({ opponentName, statement, weakText, onHurt }) => Promise: the weak point reached you
         onWrongBlade,   // ({ opponentName, statement, weakText, bladeTitle, onHurt }) => Promise: the wrong-shot scene
     } = deps;
     const base = String(extensionFolderPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
@@ -117,11 +118,42 @@ export function createRebuttalShowdownController(deps = {}) {
     const asset = (p) => `${base.startsWith("/") ? "" : "/"}${base}/${p}`;
     let active = false;
 
-    function sfx(name, volume = 0.9) {
+    // Gameplay sounds are short and never pile up: one instance per key (a new
+    // one replaces the old; a repeat within 90 ms is skipped), cut after
+    // maxMs with a quick fade. (sword-clash.wav alone runs ~13 s.)
+    const SFX_RULES = {
+        "sword-clash.wav": { key: "clash", maxMs: 320 },
+        "assets/monokuma/incorrect-answer.wav": { key: "wrong", maxMs: 700 },
+        "sword-swing.wav": { key: "swing", maxMs: 450 },
+        "sword-hit.wav": { key: "hit", maxMs: 600 },
+        "word-break.wav": { key: "break", maxMs: 600 },
+    };
+    const sfxLive = new Map();   // key -> { a, at }
+    function fadeStop(a, fadeMs = 80) {
+        if (!a || a.paused) return;
+        const v0 = a.volume, t0 = performance.now();
+        const step = () => {
+            const k = Math.min(1, (performance.now() - t0) / fadeMs);
+            try { a.volume = Math.max(0, v0 * (1 - k)); } catch { /* ignore */ }
+            if (k < 1) requestAnimationFrame(step);
+            else { a.pause(); a.src = ""; }
+        };
+        requestAnimationFrame(step);
+    }
+    function sfx(name, volume = 0.9, opts = null) {
+        const rule = opts || SFX_RULES[name] || null;
         try {
+            const now = performance.now();
+            if (rule?.key) {
+                const prev = sfxLive.get(rule.key);
+                if (prev && now - prev.at < 90) return prev.a;
+                if (prev) fadeStop(prev.a, 40);
+            }
             const a = new Audio(asset(name.includes("/") ? name : `assets/sfx/rebuttal/${name}`));
             a.volume = volume;
             a.play().catch(() => {});
+            if (rule?.key) sfxLive.set(rule.key, { a, at: now });
+            if (rule?.maxMs) setTimeout(() => fadeStop(a, rule.fadeMs ?? 80), rule.maxMs);
             return a;
         } catch { return null; }
     }
@@ -420,17 +452,28 @@ export function createRebuttalShowdownController(deps = {}) {
         function spawnLine(data, phase) {
             const node = el("div", `rs-line ${phase === 2 ? "rows" : "stack"}${data.weak ? " weakline" : ""}`, linesLayer);
             const glyphs = [];
-            for (const row of rowsFor(data, phase)) {
+            const style = data.weak ? (Math.random() < 0.5 ? "drift" : "tilt") : pickLineStyle(Math.random, phase, S.lastStyle);
+            S.lastStyle = style;
+            node.classList.add(`st-${style}`);
+            const words = [];
+            const rows = rowsFor(data, phase);
+            rows.forEach((row, ri) => {
                 const r = el("div", "rs-row", node);
+                // V3 staggers stacked rows left and right (as the NSD layout does).
+                if (phase === 1 && rows.length > 1) r.style.marginLeft = `${((ri % 2 ? 1 : -1) * rand(0.2, 0.9) + 0.9).toFixed(2)}em`;
                 for (const w of row) {
                     const word = el("span", `rs-w t${w.tier}${w.weak ? " weak" : ""}`, r);
+                    words.push({ el: word, tier: w.tier, ox: rand(-140, 140), oy: rand(-90, 90), rot: rand(-540, 540) });
                     for (const ch of [...w.text]) {
                         const g = el("span", "rs-g", word);
                         g.textContent = ch;
                         glyphs.push({ el: g, weak: !!w.weak, alive: true });
                     }
                 }
-            }
+            });
+            // "spinner": the biggest word keeps turning in place.
+            const spinWord = style === "spinner" ? [...words].sort((a, b) => b.tier - a.tier || b.el.textContent.length - a.el.textContent.length)[0] : null;
+            if (spinWord) spinWord.el.classList.add("rs-spinword");
             // Place it in the player's zone, away from the other lines.
             // From the enemy's side (as in V3): just left of the gold border,
             // half out, clear of the speaker plate and the Status frame.
@@ -441,11 +484,15 @@ export function createRebuttalShowdownController(deps = {}) {
             const plateBottom = $(".rs-left-hud").getBoundingClientRect().bottom;
             const minX = 24, maxX = Math.max(minX, z.left - lw * 0.4);
             const xLo = Math.max(minX, Math.min(maxX, z.left - lw - 20));
-            const yRange = phase === 1 ? [Math.max(H * 0.08, plateBottom + 12), H * 0.52] : [H * 0.22, H * 0.56];
+            const yRange = phase === 1 ? [Math.max(H * 0.08, plateBottom + 12), H * 0.56] : [Math.max(H * 0.16, plateBottom + 12), H * 0.62];
             let x = 0, y = 0;
             for (let tries = 0; tries < 12; tries++) {
                 x = rand(xLo, maxX);
-                y = data.weak ? H * 0.38 : rand(yRange[0], Math.max(yRange[0], yRange[1] - lh * 0.5));
+                // One of five lanes (never the last one again), with jitter.
+                const lane = tries ? pickLane(Math.random, -1) : pickLane(Math.random, S.lastLane ?? -1);
+                if (!tries) S.lastLane = lane;
+                const top = yRange[0], bottom = Math.max(top, yRange[1] - lh * 0.6);
+                y = data.weak ? H * 0.36 : top + (bottom - top) * (lane / 4) + rand(-18, 18);
                 const underStatus = x + lw > statusRect.left - 10 && y < statusRect.bottom + 10;
                 const clash = S.lines.some((o) => o.state === "live" && Math.abs(o.y - y) < lh);
                 if (!underStatus && !clash) break;
@@ -454,13 +501,16 @@ export function createRebuttalShowdownController(deps = {}) {
             // Speed from distance: it reaches the player in its travel time.
             const strikeX = z.left + (z.right - z.left) * STRIKE_AT;
             const travel = lineTravelMs(data, phase);
-            const drift = data.weak ? 0 : Math.max(40, (strikeX - (x + lw)) / (travel / 1000));
-            // The weak line comes out and settles just past the border.
-            const settle = data.weak ? Math.max(0, z.left + 30 - x) : 0;
+            // The weak line moves too (a little slower, to be read).
+            const drift = Math.max(40, (strikeX - (x + lw)) / ((travel + (data.weak ? 900 : 0)) / 1000));
             const line = {
                 data, el: node, phase, glyphs, total: glyphs.length, alive: glyphs.length, strokes: 0,
-                born: S.gameTime, hold: lineHoldMs(data, phase), x, y, dx: 0, w: lw,
-                drift, settle, state: "live", resolve: null,
+                born: S.gameTime, hold: lineHoldMs(data, phase), x, y, dx: 0, dy: 0, w: lw,
+                drift, state: "live", resolve: null,
+                style, words, spinWord,
+                tilt: (Math.random() < 0.5 ? -1 : 1) * rand(8, 14),
+                diveFrom: (Math.random() < 0.5 ? -1 : 1) * rand(60, 110),
+                wavePhase: rand(0, Math.PI * 2),
             };
             line.done = new Promise((r) => { line.resolve = r; });
             node.style.left = `${x}px`;
@@ -470,16 +520,44 @@ export function createRebuttalShowdownController(deps = {}) {
             sfx("highlight-truth-sword.wav", 0.25);
             return line;
         }
+        // Motion styles: drift, tilt, spin-in, wave, dive, zoom, spinner, stagger.
         function positionLine(line) {
             const age = S.gameTime - line.born;
             const e = easeOut(clamp01(age / 280));
-            line.dx = line.settle
-                ? line.settle * easeOut(clamp01(age / 700))
-                : line.drift * (age / 1000);
+            const t = age / 1000;
+            line.dx = line.drift * t;
+            let ty = 0, rot = 0, sc = 1.25 - 0.25 * e, blur = 0;
+            switch (line.style) {
+                case "tilt": rot = line.tilt * e; break;
+                case "wave": ty = Math.sin(t * 3.6 + line.wavePhase) * 20; rot = Math.sin(t * 3.6 + line.wavePhase + 1) * 3; break;
+                case "dive": ty = line.diveFrom * (1 - easeOut(clamp01(age / 1600))); rot = -line.diveFrom * 0.05 * (1 - clamp01(age / 1600)); break;
+                case "zoom": {
+                    const k = easeOut(clamp01(age / 650));
+                    sc = 1 + 1.3 * (1 - k);
+                    blur = 6 * (1 - k);
+                    break;
+                }
+                default: break;
+            }
+            line.dy = ty;
             const tx = line.dx - 60 * (1 - e);
-            const s = 1.25 - 0.25 * e;
-            line.el.style.transform = `translate(${tx.toFixed(1)}px,0) scale(${s.toFixed(3)})`;
+            line.el.style.transform = `translate(${tx.toFixed(1)}px,${ty.toFixed(1)}px) rotate(${rot.toFixed(2)}deg) scale(${sc.toFixed(3)})`;
+            line.el.style.filter = blur > 0.1 ? `blur(${blur.toFixed(1)}px)` : "";
             line.el.style.opacity = String(Math.min(1, e * 1.4));
+            // Per-word motion.
+            if (line.style === "spin-in" && age < 900) {
+                const k = easeOut(clamp01(age / 750));
+                for (const w of line.words) {
+                    w.el.style.transform = k >= 1 ? "" : `translate(${(w.ox * (1 - k)).toFixed(1)}px,${(w.oy * (1 - k)).toFixed(1)}px) rotate(${(w.rot * (1 - k)).toFixed(1)}deg)`;
+                }
+            } else if (line.style === "stagger" && age < 2200) {
+                line.words.forEach((w, i) => {
+                    const k = clamp01((age - i * 110) / 180);
+                    w.el.style.opacity = String(k);
+                    w.el.style.transform = k >= 1 ? "" : `scale(${(1.6 - 0.6 * k).toFixed(3)})`;
+                });
+            }
+            if (line.spinWord) line.spinWord.el.style.transform = `rotate(${((t * 150) % 360).toFixed(1)}deg)`;
         }
         function finishLine(line, how) {
             if (line.state === "dead") return;
@@ -650,7 +728,7 @@ export function createRebuttalShowdownController(deps = {}) {
             if (S.state !== "play" || !S.anchor) return;
             if (now < (S.slashLockUntil || 0)) {
                 // Locked after a misused Truth Blade.
-                sfx("sword-swing.wav", 0.25);
+                sfx("sword-swing.wav", 0.25, { key: "deny", maxMs: 120 });
                 cursor.animate([{ translate: "0 0" }, { translate: "-4px 0" }, { translate: "4px 0" }, { translate: "0 0" }], { duration: 160, composite: "add" });
                 return;
             }
@@ -746,6 +824,33 @@ export function createRebuttalShowdownController(deps = {}) {
             for (const l of [...S.lines]) { l.el.remove(); finishLine(l, "restart"); }
             S.state = "play";
             aimSvg.style.display = "";
+        }
+        // The weak point reached you uncut: your opponent needles your silence,
+        // your character thinks it over (a heart goes), and the showdown goes
+        // back to its first stage.
+        async function weakArrived(line) {
+            if (S.state !== "play" || line.state !== "live") return;
+            S.state = "scene";
+            line.state = "striking";
+            setFocusing(false);
+            hidePlayUi();
+            vMarker.hide();
+            const words = line.data.rows.flat();
+            const r = line.el.getBoundingClientRect();
+            const z = zone();
+            line.el.animate([{ translate: "0 0", opacity: 1 }, { translate: `${(z.left + z.right) / 2 - (r.left + r.width / 2)}px ${H * 0.55 - (r.top + r.height / 2)}px`, opacity: 0, scale: ".4" }],
+                { duration: 260, easing: "ease-in", fill: "forwards" });
+            try {
+                const scene = { opponentName, statement: words.map((w) => w.text).join(" "), weakText: words.filter((w) => w.weak).map((w) => w.text).join(" "),
+                    onHurt: () => { takeDamage(); return S.hp > 0; } };
+                if (typeof onSilence === "function") await onSilence(scene);
+                else scene.onHurt();
+            } catch (err) { console.warn("[Dangan][RS] silence scene failed:", err); }
+            if (!playing()) return;
+            S.backToStart = true;
+            for (const l of [...S.lines]) { l.el.remove(); finishLine(l, "restart"); }
+            line.el.remove();
+            finishLine(line, "silence");
         }
         // The wide sweep of a drawn Truth Blade along the ray.
         function bladeSweep(seg) {
@@ -855,9 +960,10 @@ export function createRebuttalShowdownController(deps = {}) {
                 for (const line of [...S.lines]) {
                     if (line.state !== "live") continue;
                     positionLine(line);
-                    if (line.data.weak) continue;
+
                     const strikeX = zl + (W - zl) * STRIKE_AT;
                     const reached = line.x + line.dx + line.w >= strikeX;
+                    if (line.data.weak) { if (reached) weakArrived(line); continue; }
                     if (S.gameTime - line.born >= line.hold || reached) strike(line);
                 }
                 // The V-Point (only while Concentrating, as in the NSD) follows
@@ -1030,19 +1136,32 @@ export function createRebuttalShowdownController(deps = {}) {
                 S.state = "play";
                 S.clockRunning = true;
                 renderTimer();
-                if (startPhase === 1) {
+                S.phase = startPhase;
+                for (;;) {
+                    if (S.phase === 1) {
+                        await runAttack();
+                        if (!playing()) return;
+                        await advance();
+                        if (!playing()) return;
+                    }
+                    S.phase = 2;
+                    S.state = "play";
+                    S.backToStart = false;
+                    // The comeback loops until its weak point is cut, or reaches
+                    // you uncut (then it's back to the first stage).
+                    for (;;) {
+                        await runComeback();
+                        if (!playing()) return;
+                        if (S.backToStart) break;
+                        await waitGame(700);
+                    }
+                    // Back to the first stage.
                     S.phase = 1;
-                    await runAttack();
-                    if (!playing()) return;
-                    await advance();
-                    if (!playing()) return;
-                }
-                S.phase = 2;
-                S.state = "play";
-                for (;;) { // the comeback ends on the weak point, which stays until it's cut
-                    await runComeback();
-                    if (!playing()) return;
-                    await waitGame(700);
+                    S.border = ADV_START[0];
+                    S.state = "play";
+                    cursor.style.display = "";
+                    aimSvg.style.display = "";
+                    await waitGame(600);
                 }
             } catch (err) {
                 console.error("[Dangan][RS] showdown failed:", err);
@@ -1072,7 +1191,7 @@ export function createRebuttalShowdownController(deps = {}) {
                 renderDots(lines.length, i);
                 const line = spawnLine(lines[i], 2);
                 await line.done;
-                if (!playing() || S.restartComeback) return;
+                if (!playing() || S.restartComeback || S.backToStart) return;
                 await waitGame(lineGapMs(2));
             }
         }
@@ -1215,21 +1334,25 @@ export function createRebuttalShowdownController(deps = {}) {
             const strip = el("div", "rs-advantage", root, `<div>${Array(14).fill("ADVANTAGE!!").join("  ")}</div>`);
             strip.firstChild.animate([{ transform: "translateX(-50%) rotate(180deg) translateY(0)" }, { transform: "translateX(-50%) rotate(180deg) translateY(-40%)" }],
                 { duration: 6000, iterations: Infinity });
-            // Your counter-argument.
-            const box = el("div", "rs-counter-box", root, `<label>YOUR COUNTER-ARGUMENT</label>
-                <textarea maxlength="400" placeholder="Turn their words against them..."></textarea>
-                <div class="hint">Enter to strike back · Shift+Enter for a new line</div>`);
-            const ta = box.querySelector("textarea");
-            setTimeout(() => ta.focus(), 50);
-            const text = await new Promise((r) => {
-                ta.addEventListener("keydown", (e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); r(ta.value); }
+            // Your counter-argument (typed once; replayed when you come back here).
+            let text = S.counterText;
+            if (text == null) {
+                const box = el("div", "rs-counter-box", root, `<label>YOUR COUNTER-ARGUMENT</label>
+                    <textarea maxlength="400" placeholder="Turn their words against them..."></textarea>
+                    <div class="hint">Enter to strike back · Shift+Enter for a new line</div>`);
+                const ta = box.querySelector("textarea");
+                setTimeout(() => ta.focus(), 50);
+                text = await new Promise((r) => {
+                    ta.addEventListener("keydown", (e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); r(ta.value); }
+                    });
+                    done.then(() => r(""));
                 });
-                done.then(() => r(""));
-            });
-            box.remove();
-            if (!playing()) return;
+                box.remove();
+                if (!playing()) return;
+                S.counterText = text;
+            }
             const lines = splitCounterText(text || "That's not true!");
             for (let i = 0; i < lines.length; i++) {
                 if (!playing()) return;
