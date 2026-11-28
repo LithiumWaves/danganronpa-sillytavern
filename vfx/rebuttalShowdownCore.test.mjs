@@ -1,6 +1,6 @@
 import {
     normalizeScenario, parseScenarioText, splitCounterText, splitLongLine, markDefaultWeak, layoutRows,
-    segmentHitsRect, slashHits, flickSegment, lineHoldMs, BUILTIN_SCENARIO, MAX_WORDS, ROW_CHARS,
+    segmentHitsRect, slashHits, flickSegment, lineHoldMs, lineTravelMs, BUILTIN_SCENARIO, MAX_WORDS, ROW_CHARS,
     zoneRect, bladeAnchor, beamSegment, sliceGlyphs, lineBroken, applyAdvantage, advanceReady, ADV_MIN, ADV_MAX, timeBonusMs, vPointHit,
 } from "./rebuttalShowdownCore.js";
 
@@ -118,6 +118,12 @@ assert(markDefaultWeak("Prove it!") === "[[Prove it]]!", markDefaultWeak("Prove 
     assert(lineHoldMs(l, 2) < lineHoldMs(l, 1), "phase 2 faster");
     const two = s.phase2.find((x) => x.hits === 2);
     assert(lineHoldMs(two, 2) > lineHoldMs({ ...two, hits: 1 }, 2), "2-slash lines last longer");
+    assert(lineTravelMs(l, 2) < lineTravelMs(l, 1), "phase 2 travels faster");
+    for (const x of [...s.phase1, ...s.phase2]) {
+        const t1 = lineTravelMs(x, 1);
+        assert(t1 >= 3200 && t1 <= 6500, `travel in bounds (${t1})`);
+        assert(lineHoldMs(x, 1) > t1, "safety net after arrival");
+    }
 }
 
 // Aiming: the blade rides the top/right/bottom edge, never the border side,

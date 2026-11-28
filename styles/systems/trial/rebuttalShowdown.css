@@ -545,3 +545,18 @@
     75%  { opacity: 1; transform: translate(-50%, -160%) rotate(-6deg) scale(1); }
     100% { opacity: 0; transform: translate(-50%, -180%) rotate(-6deg) scale(.95); }
 }
+
+/* Regular slashes locked after a Truth Blade hit ordinary words: the blade
+   greys out and a ring drains until it's back. */
+#dangan-rs .rs-cursor.rs-locked .rs-katana { filter: grayscale(1) brightness(.6); }
+#dangan-rs .rs-cursor.rs-locked .rs-medal { filter: grayscale(.8) brightness(.7); }
+#dangan-rs .rs-cursor.rs-locked::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    border-radius: 50%;
+    background: conic-gradient(rgba(255, 90, 90, .85) calc(var(--lock, 0) * 360deg), transparent 0);
+    -webkit-mask: radial-gradient(circle, transparent 58%, #000 60%);
+            mask: radial-gradient(circle, transparent 58%, #000 60%);
+    pointer-events: none;
+}

@@ -341,17 +341,23 @@ export function vPointHit(seg, vp, radius = 26) {
 
 // ── Timing ──────────────────────────────────────────────────────────────────
 
-// How long a line stays before it strikes, in ms: longer lines get more
-// reading time; phase 2 is faster.
-export function lineHoldMs(line, phase) {
+// How long a line takes to cross from the enemy's side to the player, in ms:
+// longer lines get more reading time; phase 2 is faster.
+export function lineTravelMs(line, phase) {
     const words = line.rows.reduce((n, r) => n + r.length, 0);
-    const base = phase === 2 ? 3200 : 4200;
-    return base + words * (phase === 2 ? 140 : 180) + (line.hits === 2 ? 900 : 0);
+    return phase === 2
+        ? 2600 + words * 70 + (line.hits === 2 ? 700 : 0)
+        : 3200 + words * 90 + (line.hits === 2 ? 700 : 0);
+}
+
+// Safety net: a line strikes after this long even if it never arrives.
+export function lineHoldMs(line, phase) {
+    return Math.round(lineTravelMs(line, phase) * 1.6);
 }
 
 // Gap before the next line appears.
 export function lineGapMs(phase) {
-    return phase === 2 ? 700 : 900;
+    return phase === 2 ? 350 : 450;
 }
 
 // ── Fallback content ────────────────────────────────────────────────────────

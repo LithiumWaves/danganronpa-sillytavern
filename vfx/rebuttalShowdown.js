@@ -32,7 +32,7 @@ import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { ensureBrushFont } from "./nsdRefute.js";
 import { createVPointMarker } from "./vPointMarker.js";
 import {
-    normalizeScenario, BUILTIN_SCENARIO, lineHoldMs, lineGapMs, splitCounterText, layoutRows,
+    normalizeScenario, BUILTIN_SCENARIO, lineHoldMs, lineTravelMs, lineGapMs, splitCounterText, layoutRows,
     zoneRect, bladeAnchor, beamSegment, sliceGlyphs, lineBroken, applyAdvantage, advanceReady,
     ADV_START, vPointHit, segmentHitsRect,
 } from "./rebuttalShowdownCore.js";
@@ -44,7 +44,8 @@ const DEFAULT_TIME_MS = 180000;
 const FOCUS_SLOW = 0.35;
 const FOCUS_DRAIN_MS = 4000;
 const FOCUS_RECHARGE_MS = 8000;
-const DRIFT_PX_S = [0, 34, 52];           // by phase
+const STRIKE_AT = 0.62;                   // lines strike this far across the player's side
+const SLASH_LOCK_MS = 1500;               // regular slashes locked after a misused Truth Blade
 const SLASH_COOLDOWN_MS = 170;
 const TRUTH_COOLDOWN_MS = 450;
 const UI_SELECTORS = ['#top-bar', '#top-settings-holder', '#sheld', '#right-nav-panel', '#dangan-vn-overlay', '#dangan-group-chat-stage',
@@ -431,27 +432,35 @@ export function createRebuttalShowdownController(deps = {}) {
                 }
             }
             // Place it in the player's zone, away from the other lines.
-            // Near the border side of the zone (as in V3), clear of the Status frame.
+            // From the enemy's side (as in V3): just left of the gold border,
+            // half out, clear of the speaker plate and the Status frame.
             const z = zone();
             const r0 = node.getBoundingClientRect();
             const lw = r0.width, lh = r0.height;
             const statusRect = $(".rs-status-frame").getBoundingClientRect();
-            const zw = z.right - z.left;
-            const minX = z.left + Math.max(60, zw * 0.12), maxX = Math.max(minX, Math.min(z.left + zw * 0.55, W - lw - W * 0.04));
-            const yRange = phase === 1 ? [H * 0.08, H * 0.52] : [H * 0.22, H * 0.56];
+            const plateBottom = $(".rs-left-hud").getBoundingClientRect().bottom;
+            const minX = 24, maxX = Math.max(minX, z.left - lw * 0.4);
+            const xLo = Math.max(minX, Math.min(maxX, z.left - lw - 20));
+            const yRange = phase === 1 ? [Math.max(H * 0.08, plateBottom + 12), H * 0.52] : [H * 0.22, H * 0.56];
             let x = 0, y = 0;
             for (let tries = 0; tries < 12; tries++) {
-                x = data.weak ? Math.min(W - lw - W * 0.06, z.left + zw * 0.3) : rand(minX, maxX);
+                x = rand(xLo, maxX);
                 y = data.weak ? H * 0.38 : rand(yRange[0], Math.max(yRange[0], yRange[1] - lh * 0.5));
                 const underStatus = x + lw > statusRect.left - 10 && y < statusRect.bottom + 10;
-                const clash = S.lines.some((o) => o.state === "live" && Math.abs(o.x - x) < lw * 0.8 && Math.abs(o.y - y) < lh);
+                const clash = S.lines.some((o) => o.state === "live" && Math.abs(o.y - y) < lh);
                 if (!underStatus && !clash) break;
                 if (underStatus) y = Math.max(y, statusRect.bottom + 14);
             }
+            // Speed from distance: it reaches the player in its travel time.
+            const strikeX = z.left + (z.right - z.left) * STRIKE_AT;
+            const travel = lineTravelMs(data, phase);
+            const drift = data.weak ? 0 : Math.max(40, (strikeX - (x + lw)) / (travel / 1000));
+            // The weak line comes out and settles just past the border.
+            const settle = data.weak ? Math.max(0, z.left + 30 - x) : 0;
             const line = {
                 data, el: node, phase, glyphs, total: glyphs.length, alive: glyphs.length, strokes: 0,
-                born: S.gameTime, hold: lineHoldMs(data, phase), x, y, dx: 0,
-                drift: data.weak ? 0 : DRIFT_PX_S[phase] * rand(0.8, 1.2), state: "live", resolve: null,
+                born: S.gameTime, hold: lineHoldMs(data, phase), x, y, dx: 0, w: lw,
+                drift, settle, state: "live", resolve: null,
             };
             line.done = new Promise((r) => { line.resolve = r; });
             node.style.left = `${x}px`;
@@ -464,8 +473,10 @@ export function createRebuttalShowdownController(deps = {}) {
         function positionLine(line) {
             const age = S.gameTime - line.born;
             const e = easeOut(clamp01(age / 280));
-            line.dx = -line.drift * (age / 1000);
-            const tx = line.dx + 40 * (1 - e);
+            line.dx = line.settle
+                ? line.settle * easeOut(clamp01(age / 700))
+                : line.drift * (age / 1000);
+            const tx = line.dx - 60 * (1 - e);
             const s = 1.25 - 0.25 * e;
             line.el.style.transform = `translate(${tx.toFixed(1)}px,0) scale(${s.toFixed(3)})`;
             line.el.style.opacity = String(Math.min(1, e * 1.4));
@@ -636,7 +647,14 @@ export function createRebuttalShowdownController(deps = {}) {
         }
         function slash() {
             const now = performance.now();
-            if (S.state !== "play" || now - S.lastSlash < SLASH_COOLDOWN_MS || !S.anchor) return;
+            if (S.state !== "play" || !S.anchor) return;
+            if (now < (S.slashLockUntil || 0)) {
+                // Locked after a misused Truth Blade.
+                sfx("sword-swing.wav", 0.25);
+                cursor.animate([{ translate: "0 0" }, { translate: "-4px 0" }, { translate: "4px 0" }, { translate: "0 0" }], { duration: 160, composite: "add" });
+                return;
+            }
+            if (now - S.lastSlash < SLASH_COOLDOWN_MS) return;
             S.lastSlash = now;
             const seg = beamSegment(S.anchor, W, H);
             drawBeam(seg);
@@ -671,7 +689,21 @@ export function createRebuttalShowdownController(deps = {}) {
                     return;
                 }
             }
-            cut(seg);
+            // A Truth Blade doesn't cut ordinary words: it bounces off, and
+            // your regular slashes are locked for a moment.
+            let crossed = null;
+            for (const l of S.lines) {
+                if (l.state !== "live" || l.data.weak) continue;
+                const r = aliveRects(l).find((rr) => rr && segmentHitsRect(seg[0], seg[1], seg[2], seg[3], rr, 2));
+                if (r) { crossed = r; break; }
+            }
+            if (crossed) {
+                starburst((crossed.left + crossed.right) / 2, (crossed.top + crossed.bottom) / 2, 0.8, "#cfe6ff");
+                sfx("sword-clash.wav", 0.85);
+                S.slashLockUntil = now + SLASH_LOCK_MS;
+            } else {
+                pushBorder("whiff");
+            }
         }
         // Danganronpa-like rules, wrong blade: it bounces off the weak point.
         function wrongBlade(line, x, y) {
@@ -814,6 +846,9 @@ export function createRebuttalShowdownController(deps = {}) {
             for (let i = S.waiters.length - 1; i >= 0; i--) {
                 if (S.gameTime >= S.waiters[i].at) { S.waiters[i].r(); S.waiters.splice(i, 1); }
             }
+            const lockLeft = Math.max(0, (S.slashLockUntil || 0) - now);
+            cursor.classList.toggle("rs-locked", lockLeft > 0);
+            if (lockLeft > 0) cursor.style.setProperty("--lock", (lockLeft / SLASH_LOCK_MS).toFixed(3));
             if (S.state === "play") {
                 updateAim();
                 const zl = S.borderShown * W;
@@ -821,13 +856,15 @@ export function createRebuttalShowdownController(deps = {}) {
                     if (line.state !== "live") continue;
                     positionLine(line);
                     if (line.data.weak) continue;
-                    const reached = line.x + line.dx <= zl + 6;
+                    const strikeX = zl + (W - zl) * STRIKE_AT;
+                    const reached = line.x + line.dx + line.w >= strikeX;
                     if (S.gameTime - line.born >= line.hold || reached) strike(line);
                 }
-                // The V-Point follows the first live gold glyph.
+                // The V-Point (only while Concentrating, as in the NSD) follows
+                // the first live gold glyph.
                 const weak = S.lines.find((l) => l.state === "live" && l.data.weak);
                 const g = weak?.glyphs.find((x) => x.weak && x.alive);
-                if (g && S.gameTime - weak.born > 450) {
+                if (g && S.focusing && S.gameTime - weak.born > 450) {
                     const r = g.el.getBoundingClientRect();
                     const px = r.left + r.width * 0.5, py = (r.top + r.bottom) / 2;
                     if (!vMarker.visible) vMarker.show(px, py);

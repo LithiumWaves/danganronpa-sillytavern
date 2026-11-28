@@ -3994,7 +3994,8 @@ function createVnModeController() {
         asideAutoTimer = 0;
         if (!aside?.auto) return;
         const chunk = String(aside.chunks[aside.index] || '');
-        asideAutoTimer = setTimeout(() => { if (aside) advance(); }, autoAdvanceMs(chunk) + chunk.length * 22);
+        const mine = aside, at = aside.index;
+        asideAutoTimer = setTimeout(() => { if (aside === mine && aside.index === at) advance(); }, autoAdvanceMs(chunk) + chunk.length * 22);
     }
 
     function endAside() {
@@ -4852,6 +4853,11 @@ function createVnModeController() {
         },
         setEnabled(enabled) {
             const isEnabled = !!enabled;
+            // Settings refreshes call this over and over; only a real off→on
+            // switch may reset the reading position (doing it on every call
+            // opened new replies on their last bit and hid them from the
+            // new-message check).
+            const switchedOn = isEnabled && !vnEnabled;
             vnEnabled = isEnabled;
             ensureHostAttached();
 
@@ -4871,12 +4877,14 @@ function createVnModeController() {
             const chatRoot = document.getElementById('chat');
             chatRoot?.classList.toggle('dangan-vn-hidden', isEnabled);
 
-            if (isEnabled) {
+            if (switchedOn) {
                 lastObservedMessageCount = getMessageEntries().length;
                 const enabledMessages = getMessageEntries();
                 lastObservedLastSignature = getMessageSignature(enabledMessages[enabledMessages.length - 1]);
                 lastObservedChatScope = getChatScopeSignature();
                 jumpToLatest();
+            } else if (isEnabled) {
+                renderCurrent();
             }
 
             trySetSillyTavernVisualNovelMode(isEnabled);
