@@ -10667,8 +10667,12 @@ RULES:
         resumeAfterActivity: () => {
             if (!trialActive) return;
             if (currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) return;
-            // A won Rebuttal Showdown hands off to the explanation step; keep it.
-            if (currentState === TrialPhases.TRUTH_BULLET_EXPLANATION) return;
+            // A won Rebuttal Showdown hands off to the explanation step; keep it,
+            // but bring the trial panel back (starting the showdown removed it).
+            if (currentState === TrialPhases.TRUTH_BULLET_EXPLANATION) {
+                if (isGroupChat()) { showPreDebateNotification(); showContextPanel(); }
+                return;
+            }
             setState(TrialPhases.PRE_DEBATE);
         },
         phases: TrialPhases,
