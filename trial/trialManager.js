@@ -4662,20 +4662,59 @@ ${historyText}
         }
         return null;
     }
+    // Actors whose texture a scene swapped → the url they had before, so the
+    // restore puts back exactly those (not every actor's talk-phase sprite,
+    // which mid-debate undid the debate portraits and re-decoded the cast).
+    const sceneTextureBackup = new Map();
+    let castExpressionToken = 0;
     async function setCastExpression(name, labels) {
         if (!name) return false;
+        const token = castExpressionToken;
         const hit = await resolveSprite(name, labels);
-        if (!hit) return false;
+        if (!hit || token !== castExpressionToken) return false;   // the scene already ended
+        try { hit.url = new URL(hit.url, location.href).href; } catch { /* keep */ }
         if (gcp3d) {
             const actor = gcp3dActorName(name) || (normalizeSeatName(name) === normalizeSeatName(getPlayerName() || '') ? playerActorName() : null);
-            if (actor) gcp3d.setActorTexture(actor, hit.url);
+            if (actor) {
+                if (!sceneTextureBackup.has(actor)) sceneTextureBackup.set(actor, gcp3d.getActorTexture?.(actor) ?? null);
+                gcp3d.setActorTexture(actor, hit.url);
+            }
             return true;
         }
         if (currentState === TrialPhases.NON_STOP_DEBATE) void updateDebatePortraits(name, hit.label);
         return true;
     }
     function restoreCastExpressions() {
-        if (gcp3d) { try { gcp3dRestoreSlotTextures(); } catch { /* ignore */ } }
+        castExpressionToken++;
+        if (!gcp3d) { sceneTextureBackup.clear(); return; }
+        for (const [actor, url] of sceneTextureBackup) {
+            if (url == null) continue;
+            try { gcp3d.setActorTexture(actor, url); } catch { /* ignore */ }
+        }
+        sceneTextureBackup.clear();
+    }
+
+    // Wipe the debate's text off the screen before a scene cuts away (3D
+    // phrases are in the WebGL canvas, so the cutscene CSS can't hide them).
+    function clearDebateStage({ animate = true } = {}) {
+        clearAllWhiteNoise();
+        hideVPoint();
+        try { statementAnimation?.cancel?.(); } catch { /* ignore */ }
+        statementAnimation = null;
+        statementEl?.remove();
+        statementEl = null;
+        currentWeakPointInfo = null;
+        try { nsdText3d?.clearAll?.({ animate }); } catch { /* ignore */ }
+        if (currentState === TrialPhases.MASS_PANIC_DEBATE) {
+            for (let col = 0; col < 3; col++) {
+                try { mpdColAnims[col]?.cancel?.(); } catch { /* ignore */ }
+                mpdColAnims[col] = null;
+                mpdColEls[col]?.remove?.();
+                mpdColEls[col] = null;
+                try { mpdText3d?.[col]?.clearAll?.({ animate }); } catch { /* ignore */ }
+            }
+            mpdWeakPointEl = null;
+        }
     }
     function thinkingLabels() {
         const want = String(extensionSettings?.[extensionName]?.playerThinkingSprite || '').trim().toLowerCase();
@@ -4713,7 +4752,7 @@ Reply with ONLY JSON: {"lines": ["...", "...", "..."]}`;
         return (async () => {
             nsdAsidePlaying = true;
             nsdIntroPlaying = true; // no shots while the box is up
-            clearAllWhiteNoise();
+            clearDebateStage();
             document.body.classList.add('dangan-nsd-aside');
             beginCutscene();
             cutToPlayer();
@@ -4726,6 +4765,7 @@ Reply with ONLY JSON: {"lines": ["...", "...", "..."]}`;
                 endCutscene();
                 document.body.classList.remove('dangan-nsd-aside');
                 nsdAsidePlaying = false;
+                gcp3dSwoopPending = true;   // the next statement swoops back onto its speaker
             }
         })();
     }
@@ -4864,6 +4904,9 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         const bullet = getDebateBullets()[selectedTruthBulletIndex];
         nsdAsidePlaying = true;         // freezes the debate clock and statements
         nsdIntroPlaying = true;         // no shots during the scene
+        // The shatter plays first (playWrongShotScene waits for it), then the
+        // statements go before the camera cuts away.
+        setTimeout(() => { if (nsdAsidePlaying) clearDebateStage(); }, 650);
         clearAllWhiteNoise();
         // The one you tried to refute looks confused.
         if (speaker) void setCastExpression(speaker, CONFUSED_LABELS);
@@ -4878,6 +4921,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             nsdAsidePlaying = false;
             nsdIntroPlaying = false;
             shotCooldown = false;
+            gcp3dSwoopPending = true;
         }
         if (!alive || currentState !== (isMpd ? TrialPhases.MASS_PANIC_DEBATE : TrialPhases.NON_STOP_DEBATE)) return;
         if (isMpd) restartMpdPlayback();
@@ -7694,6 +7738,8 @@ RULES:
         document.getElementById('dangan-nsd-aside')?.remove();
         document.body.classList.remove('dangan-nsd-aside');
         nsdAsidePlaying = false;
+        sceneTextureBackup.clear();
+        if (cutsceneDepth > 0) { cutsceneDepth = 1; endCutscene(); }
         // Was a debate actually on-screen? syncUI() runs cleanupDebateUI() on
         // IDLE / PRE_DEBATE / TRUTH_BULLET_EXPLANATION — which includes every
         // CHAT_CHANGED via initFromPersistentState(). stopDebatesTrack() fades
@@ -9759,7 +9805,7 @@ RULES:
     }
 
     function gcp3dPlaceProxies(rects) {
-        if (!gcpStage) return;
+        if (!gcpStage || gcpStage.style.display === 'none') return;
         const stageRect = gcpStage.getBoundingClientRect();
         for (const slot of gcpSlots) {
             const r = rects.get(slot.name);
@@ -10495,6 +10541,11 @@ RULES:
     }
 
     function updateGroupChatSpeaker(speakerName) {
+        // Mid-debate the camera and cast belong to the debate. The VN box
+        // re-rendering after an aside used to cut to the last chat speaker and,
+        // for an unseated speaker, tear down and rebuild the whole 3D court
+        // (the lag after the first loop).
+        if (isDebateActive()) return;
         currentSpeaker = speakerName || null;
         // Keep the CG label in sync with whichever message is highlighted.
         if (cgNameTextEl) cgNameTextEl.textContent = currentSpeaker || '';
@@ -10660,7 +10711,23 @@ RULES:
 
     // Apply a CSS class to the Effects overlay and targeted character slots.
     // scope: 'speaker' → active speaker slot only | 'all' → every visible slot
+    // /dgdebatestats: what is alive right now (confirms nothing piles up per loop).
+    function getDebateStats() {
+        return {
+            state: currentState,
+            cutsceneDepth,
+            whiteNoise: document.querySelectorAll('.dangan-white-noise').length,
+            statementsInDom: document.querySelectorAll('.dangan-floating-statement').length,
+            vPoint: !!vPointMarker?.visible,
+            text3d: nsdText3d?.stats?.() ?? null,
+            mpdText3d: mpdText3d.map(t => t?.stats?.() ?? null),
+            court: gcp3d?.stats?.() ?? null,
+            sceneTextureBackup: sceneTextureBackup.size,
+        };
+    }
+
     return {
+        getDebateStats,
         start: () => {
             trialActive = true;
             mountTrialAesthetic();

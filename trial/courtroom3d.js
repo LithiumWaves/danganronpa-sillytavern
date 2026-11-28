@@ -753,6 +753,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             render();
         },
         hasActor(name) { return actors.has(String(name || '')); },
+        getActorTexture(name) { return actors.get(String(name || ''))?.url ?? null; },
         setActorTexture(name, src) {
             const a = actors.get(String(name || ''));
             if (!a) return;
@@ -957,6 +958,14 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         scene,
         canvas,
         addFrameHook(fn) { frameHooks.add(fn); wake(); return () => frameHooks.delete(fn); },
+        stats() {
+            const info = renderer.info;
+            return {
+                frameHooks: frameHooks.size, holds: [...holds], textureCache: textureCache.size,
+                gpuTextures: info.memory.textures, gpuGeometries: info.memory.geometries,
+                drawCalls: info.render.calls, actors: actors.size,
+            };
+        },
         hold(key, on) {
             if (on) { holds.add(key); wake(); } else holds.delete(key);
         },

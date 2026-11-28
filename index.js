@@ -19108,6 +19108,18 @@ function openTitleScreen(options) {
 // ── Slash Commands ──────────────────────────────────────────────────────────
 
 SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'dgdebatestats',
+    callback: async () => {
+        const stats = trialManager?.getDebateStats?.() ?? null;
+        console.log('[Dangan][Trial] debate stats', stats);
+        const text = stats ? JSON.stringify(stats) : 'No trial running.';
+        toastr.info(text, 'Debate stats', { timeOut: 12000 });
+        return text;
+    },
+    helpString: 'Danganronpa: prints what the debate has alive right now (3D phrases, white noise, frame hooks, GPU textures) — use it across loops to spot leaks.',
+}));
+
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
     name: 'title',
     callback: async () => {
         openTitleScreen();

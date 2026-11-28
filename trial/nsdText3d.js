@@ -22,6 +22,7 @@ import { layoutStatement, TIER_SCALE } from "../vfx/nsdStatementLayout.js";
 
 const BASE_PX = 96;              // atlas size of a tier-1 word
 const MAX_ATLAS = 2048;
+let instanceSeq = 0;
 const STROKE_EM = 0.14;
 const TEXT_HEIGHT_FRAC = 0.072;  // tier-1 line height as a fraction of the screen
 const ENTRANCES = ["track", "camera", "behind"];
@@ -67,7 +68,8 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
     let lastEntrance = "";
     let placed = [];      // normalised screen boxes of this section's phrases
     let disposed = false;
-    const HOLD_KEY = "nsd-text";
+    const HOLD_KEY = `nsd-text-${++instanceSeq}`;   // per instance: MPD panels mustn't release each other's hold
+    let epoch = 0;                                     // bumped by clearAll/shatter: drops phrases still waiting on the font
 
     const removeHook = court.addFrameHook((dt, raw, now) => update(dt, raw, now));
 
@@ -210,8 +212,9 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
     // spot on screen instead of a free slot in the speaker's shot.
     async function showPhrase({ raw, isWeakPoint = false, font, speaker, first = false, proxyContainer, scream = false, screen = null }) {
         const family = font || "'Noto Sans', sans-serif";
+        const myEpoch = epoch;
         await ensureFont(family);
-        if (disposed) return null;
+        if (disposed || myEpoch !== epoch) return null;
         const source = isWeakPoint ? raw : String(raw).replace(/\[\[|\]\]/g, "");
         const layout = layoutStatement(source);
         const atlas = drawAtlas(layout, family);
@@ -396,6 +399,7 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
                 root.remove(s.mesh);
                 s.mesh.geometry.dispose();
                 s.mesh.material.dispose();
+                releaseShardTex(s);
                 shards.splice(i, 1);
             }
         }
@@ -458,6 +462,10 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
     }
 
     // ── Clearing / shattering ────────────────────────────────────────────
+    function releaseShardTex(s) {
+        if (s.texRef && --s.texRef.n === 0) s.texRef.tex.dispose();
+        s.texRef = null;
+    }
     function destroyPhrase(ph) {
         root.remove(ph.group);
         for (const m of ph.meshes) m.geometry.dispose();
@@ -469,6 +477,7 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
 
     // Fly every phrase on screen out toward the camera and fade it.
     function clearAll({ animate = true } = {}) {
+        epoch++;
         for (let i = live.length - 1; i >= 0; i--) {
             const ph = live[i];
             for (const mk of ph.markup) mk.el.remove();
@@ -487,10 +496,12 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         const ndc = new THREE.Vector2(((impactX - rect.left) / rect.width) * 2 - 1, -((impactY - rect.top) / rect.height) * 2 + 1);
         raycaster.setFromCamera(ndc, camera);
         const toCam = camera.getWorldDirection(new THREE.Vector3()).negate();
+        epoch++;
         for (const ph of live.splice(0)) {
             for (const mk of ph.markup) mk.el.remove();
             const center = ph.group.getWorldPosition(new THREE.Vector3());
             const impact = raycaster.ray.closestPointToPoint(center, new THREE.Vector3());
+            const texRef = { tex: ph.tex, n: ph.meshes.length };
             for (const m of ph.meshes) {
                 const mat = ph.mat.clone();
                 mat.opacity = 1;
@@ -501,13 +512,13 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
                 out.normalize().multiplyScalar(rand(1.6, 3.4)).addScaledVector(toCam, rand(0.4, 1.6));
                 out.y += rand(-0.4, 0.8);
                 shards.push({
-                    mesh: m, vel: out, t: 0, life: rand(650, 950),
+                    mesh: m, vel: out, t: 0, life: rand(650, 950), texRef,
                     spin: new THREE.Vector3(rand(-9, 9), rand(-9, 9), rand(-12, 12)),
                 });
             }
             root.remove(ph.group);
             ph.mat.dispose();
-            ph.tex.dispose();
+            if (!texRef.n) ph.tex.dispose();      // the shards still draw it otherwise
             if (!ph.landedDone) { ph.landedDone = true; ph.resolveLanded(); }
         }
         court.hold(HOLD_KEY, true);
@@ -519,7 +530,7 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         disposed = true;
         removeHook();
         for (const ph of live.splice(0)) destroyPhrase(ph);
-        for (const s of shards.splice(0)) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
+        for (const s of shards.splice(0)) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); releaseShardTex(s); }
         scene.remove(root);
         court.hold(HOLD_KEY, false);
     }
@@ -531,6 +542,7 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         pick,
         shatter,
         hasPhrases: () => live.some((p) => !p.leaving),
+        stats: () => ({ phrases: live.length, leaving: live.filter((p) => p.leaving).length, shards: shards.length }),
         dispose,
     };
 }
