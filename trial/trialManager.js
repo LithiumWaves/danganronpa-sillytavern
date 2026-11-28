@@ -1437,6 +1437,10 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             let lastValue = -1;
             const updateInputHeight = () => {
                 const rect = sendForm.getBoundingClientRect();
+                // Hidden input (a debate hides #sheld): its rect is all zeros,
+                // which used to read as "the whole window" and pushed the talk
+                // box off the top of the screen. Keep the last good value.
+                if (!rect.height || !rect.bottom) return;
                 const distFromBottom = Math.max(0, Math.round(window.innerHeight - rect.top));
                 if (distFromBottom > 0 && distFromBottom !== lastValue) {
                     lastValue = distFromBottom;
@@ -4627,30 +4631,57 @@ ${historyText}
         return getPlayerName() || ctx?.name1 || 'You';
     }
 
-    // A dialogue cut with some life in it: a framing on the speaker, then a
-    // slow push / truck / roll, never quite the same twice.
-    const SCENE_DRIFTS = [
-        { s: 1.12, x: -26, y: -6, r: 1.6 }, { s: 1.1, x: 28, y: -4, r: -1.6 },
-        { s: 0.9, x: -18, y: 8, r: 0 }, { s: 1.16, x: 0, y: -10, r: 2.2 }, { s: 1.08, x: 34, y: 6, r: -2.4 },
-    ];
-    let lastSceneDrift = -1;
-    function sceneCut(actor) {
+    // Scene shots: a quick swoop along the ring onto the speaker's standard
+    // dialogue framing (centred, right size), then the built-in idle drift.
+    // `hard` cuts straight there instead (the cut back to you).
+    function sceneCut(actor, { hard = false } = {}) {
         if (!gcp3d || gcp3d.panelsActive?.() || !actor) return false;
-        gcp3d.cut(actor, { drift: false });
-        let i;
-        do { i = Math.floor(Math.random() * SCENE_DRIFTS.length); } while (i === lastSceneDrift);
-        lastSceneDrift = i;
-        gcp3d.drift(SCENE_DRIFTS[i], 3200);
-        return true;
+        if (hard) return gcp3d.cut(actor) !== false;
+        return gcp3d.swoop(actor, { duration: 480 }) !== false;
+    }
+
+    function playerActorName() {
+        return gcpSlots.find(s => s.isPlayer)?.name ?? (gcp3d ? gcp3dActorName(getPlayerName() || '') : null) ?? null;
     }
 
     function cutToPlayer() {
-        const playerSlot = gcpSlots.find(s => s.isPlayer);
-        if (gcp3d && !gcp3d.panelsActive?.()) {
-            if (playerSlot) sceneCut(playerSlot.name);
-            else gcp3d.wide(0);
-        }
+        if (!gcp3d || gcp3d.panelsActive?.()) return;
+        const actor = playerActorName();
+        if (!actor || !sceneCut(actor, { hard: true })) gcp3d.wide(0);
     }
+
+    // ── Expressions in scenes ────────────────────────────────────────────
+    // Swap someone's sprite (3D actor texture, or the 2D debate portrait) for
+    // a scene; the first label that resolves wins. restoreCastExpressions()
+    // puts the 3D cast back afterwards.
+    async function resolveSprite(name, labels) {
+        for (const l of labels) {
+            if (!l) continue;
+            const url = await getCharSpriteUrl(name, l).catch(() => null);
+            if (url) return { url, label: l };
+        }
+        return null;
+    }
+    async function setCastExpression(name, labels) {
+        if (!name) return false;
+        const hit = await resolveSprite(name, labels);
+        if (!hit) return false;
+        if (gcp3d) {
+            const actor = gcp3dActorName(name) || (normalizeSeatName(name) === normalizeSeatName(getPlayerName() || '') ? playerActorName() : null);
+            if (actor) gcp3d.setActorTexture(actor, hit.url);
+            return true;
+        }
+        if (currentState === TrialPhases.NON_STOP_DEBATE) void updateDebatePortraits(name, hit.label);
+        return true;
+    }
+    function restoreCastExpressions() {
+        if (gcp3d) { try { gcp3dRestoreSlotTextures(); } catch { /* ignore */ } }
+    }
+    function thinkingLabels() {
+        const want = String(extensionSettings?.[extensionName]?.playerThinkingSprite || '').trim().toLowerCase();
+        return [want, 'thinking', 'curiosity', 'neutral'];
+    }
+    const CONFUSED_LABELS = ['confusion', 'confused', 'surprise', 'neutral'];
 
     // AI-written loop asides, prepared in the background as a debate starts.
     async function prepareLoopAsides() {
@@ -4686,10 +4717,12 @@ Reply with ONLY JSON: {"lines": ["...", "...", "..."]}`;
             document.body.classList.add('dangan-nsd-aside');
             beginCutscene();
             cutToPlayer();
+            void setCastExpression(getPlayerName(), thinkingLabels());
             const line = (lineSource('loopAsideLines') === 'ai' && aiLoopAsides.length) ? aiLoopAsides.shift() : pickLoopAside();
             try {
                 await sayLine(playerDisplayName(), line);
             } finally {
+                restoreCastExpressions();
                 endCutscene();
                 document.body.classList.remove('dangan-nsd-aside');
                 nsdAsidePlaying = false;
@@ -4748,12 +4781,13 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             const lines = await linesPromise;
             for (const l of lines.reply) await sayLine(speaker || '???', l);
             // Back to you: the heart goes as you own the mistake.
-            if (typeof focus === 'function') await focus('player', gcpSlots.find(s => s.isPlayer)?.name ?? null);
-            else cutToPlayer();
+            if (typeof focus === 'function') await focus('player', playerActorName());
+            else { cutToPlayer(); void setCastExpression(getPlayerName(), thinkingLabels()); }
             const alive = onHurt ? onHurt() !== false : true;
             await sayLine(playerDisplayName(), lines.self);
             return alive;
         } finally {
+            if (typeof focus !== 'function') restoreCastExpressions();
             endCutscene();
         }
     }
@@ -4802,12 +4836,13 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             else sceneCut(actor);
             const lines = await linesPromise;
             for (const l of lines.reply) await sayLine(speaker || '???', l);
-            if (typeof focus === 'function') await focus('player', gcpSlots.find(s => s.isPlayer)?.name ?? null);
-            else cutToPlayer();
+            if (typeof focus === 'function') await focus('player', playerActorName());
+            else { cutToPlayer(); void setCastExpression(getPlayerName(), thinkingLabels()); }
             const alive = onHurt ? onHurt() !== false : true;
             await sayLine(playerDisplayName(), lines.self);
             return alive;
         } finally {
+            if (typeof focus !== 'function') restoreCastExpressions();
             endCutscene();
         }
     }
@@ -4830,6 +4865,8 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         nsdAsidePlaying = true;         // freezes the debate clock and statements
         nsdIntroPlaying = true;         // no shots during the scene
         clearAllWhiteNoise();
+        // The one you tried to refute looks confused.
+        if (speaker) void setCastExpression(speaker, CONFUSED_LABELS);
         let alive = true;
         try {
             alive = await playWrongShotScene({
@@ -9496,7 +9533,10 @@ RULES:
             court: gcp3d,
             actorName: (n) => gcp3dActorName(n),
             playerActor: () => gcpSlots.find(s => s.isPlayer)?.name ?? null,
-            sceneCut: (actor) => sceneCut(actor),
+            sceneCut: (actor, opts) => sceneCut(actor, opts),
+            // Scene expressions: 'confused' (the one you tried to refute) or 'thinking' (you).
+            setExpression: (name, kind) => setCastExpression(name, kind === 'thinking' ? thinkingLabels() : CONFUSED_LABELS),
+            restoreExpressions: () => restoreCastExpressions(),
         };
     }
 

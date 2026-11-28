@@ -110,6 +110,7 @@ export function createRebuttalShowdownController(deps = {}) {
         playRefute,
         onWin,
         onVPoint,
+        getThinkingSprite,   // () => the player's "thinking" sprite label (setting)
         onSilence,      // ({ opponentName, statement, weakText, onHurt }) => Promise: the weak point reached you
         onWrongBlade,   // ({ opponentName, statement, weakText, bladeTitle, onHurt }) => Promise: the wrong-shot scene
     } = deps;
@@ -287,7 +288,7 @@ export function createRebuttalShowdownController(deps = {}) {
         if (dynBgm instanceof HTMLAudioElement && !dynBgm.paused) dynBgm.pause();
 
         // ── The halves: 3D views or 2D sprites ──────────────────────────
-        let court = null, oppActor = null, plyActor = null, courtSceneCut = null;
+        let court = null, oppActor = null, plyActor = null, courtSceneCut = null, c3api = null;
         const panelSpec = (border, wide) => ({
             lines: { slash1: [border, 0, border, 1] },
             panels: [{ focus: [0.2, 0.42], scale: 1.3 }, wide ? { focus: [0.71, 0.52], scale: 0.75 } : { focus: [0.71, 0.55], scale: 0.85 }],
@@ -300,6 +301,7 @@ export function createRebuttalShowdownController(deps = {}) {
                 oppActor = c3.actorName?.(opponentName) || null;
                 plyActor = c3.actorName?.(playerName) || c3.playerActor?.() || null;
                 courtSceneCut = typeof c3.sceneCut === "function" ? c3.sceneCut : null;
+                c3api = c3;
                 if (oppActor) court.panelCut(0, oppActor);
                 if (plyActor) court.panelCut(1, plyActor);
                 root.classList.add("rs-3d");
@@ -802,6 +804,7 @@ export function createRebuttalShowdownController(deps = {}) {
         // talk box, you own the mistake as a heart goes, the comeback restarts.
         async function wrongBladeScene(line, x, y) {
             S.state = "scene";
+            sceneConfused = true;
             setFocusing(false);
             hidePlayUi();
             vMarker.hide();
@@ -832,6 +835,21 @@ export function createRebuttalShowdownController(deps = {}) {
         // the camera takes your opponent, then you, with moving angles (2D:
         // one big sprite at a time), and the play view comes back after.
         let sceneView = false;
+        let sceneConfused = false;       // wrong blade: your opponent looks confused
+        const spriteSwaps = [];          // [img, previous src] to put back
+        async function swapSprite(img, name, labels, isPlayer) {
+            if (typeof getSpriteUrl !== "function") return;
+            const pack = isPlayer && typeof getPromeSpritePack === "function" ? getPromeSpritePack() : null;
+            for (const l of labels) {
+                if (!l) continue;
+                const url = await getSpriteUrl(pack || name, l).catch(() => null);
+                if (url) { spriteSwaps.push([img, img.src]); img.src = url; return; }
+            }
+        }
+        function thinkingLabels() {
+            const want = String(typeof getThinkingSprite === "function" ? getThinkingSprite() || "" : "").trim().toLowerCase();
+            return [want, "thinking", "curiosity", "neutral"];
+        }
         async function sceneFocus(who, actorHint) {
             if (!sceneView) {
                 sceneView = true;
@@ -840,8 +858,17 @@ export function createRebuttalShowdownController(deps = {}) {
             }
             root.dataset.scene = who;
             const target = who === "opponent" ? (oppActor || actorHint) : (plyActor || actorHint);
+            // Expressions: confused opponent (wrong blade), thinking you.
+            if (court) {
+                if (who === "opponent" && sceneConfused) void c3api?.setExpression?.(opponentName, "confused");
+                if (who === "player") void c3api?.setExpression?.(playerName, "thinking");
+            } else {
+                if (who === "opponent" && sceneConfused) await swapSprite(oppImg, opponentName, ["confusion", "confused", "surprise"], false);
+                if (who === "player") await swapSprite(plyImg, playerName, thinkingLabels(), true);
+            }
             if (court && target) {
-                if (!courtSceneCut?.(target)) { try { court.cut(target, { drift: true }); } catch { /* ignore */ } }
+                // Opponent: a quick swoop onto them; you: a hard cut back.
+                if (!courtSceneCut?.(target, { hard: who === "player" })) { try { court.cut(target, { drift: true }); } catch { /* ignore */ } }
             } else {
                 const img = who === "opponent" ? oppImg : plyImg;
                 img.animate([{ transform: "translateX(-50%) scale(1.12) rotate(-2deg)" }, { transform: "translateX(-50%) scale(1.02) rotate(.6deg)" }],
@@ -852,6 +879,9 @@ export function createRebuttalShowdownController(deps = {}) {
         function endSceneView() {
             if (!sceneView) return;
             sceneView = false;
+            sceneConfused = false;
+            while (spriteSwaps.length) { const [img, src] = spriteSwaps.pop(); img.src = src; }
+            try { c3api?.restoreExpressions?.(); } catch { /* ignore */ }
             root.classList.remove("rs-scene");
             delete root.dataset.scene;
             for (const img of [oppImg, plyImg]) img.getAnimations().forEach((a) => a.cancel());

@@ -158,6 +158,7 @@ export const defaultSettings = {
     loopAsideLines: "generic",
     silenceReplyLines: "generic",
     silenceSelfLines: "generic",
+    playerThinkingSprite: "thinking",
     hangmansGambitLineSource: "main",
     questionTimeLineSource: "main",
     questionTruthLineSource: "main",

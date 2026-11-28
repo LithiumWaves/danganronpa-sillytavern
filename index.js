@@ -12520,6 +12520,8 @@ function applySettingsTabUI() {
         const el = document.getElementById(id);
         if (el) el.value = tab[key] === b ? b : a;
     }
+    const thinkingSpriteInput = document.getElementById("dangan_player_thinking_sprite");
+    if (thinkingSpriteInput && document.activeElement !== thinkingSpriteInput) thinkingSpriteInput.value = tab.playerThinkingSprite || "";
 
     const mpdLineSourceSelect = document.getElementById("dangan_mpd_line_source");
     if (mpdLineSourceSelect) {
@@ -15384,6 +15386,9 @@ $(".monopad-icon").on("mouseenter", function () {
                 setMonopadSetting(key, this.value === b ? b : a);
             });
         }
+        $("#dangan_player_thinking_sprite").on("input change", function () {
+            setMonopadSetting("playerThinkingSprite", String(this.value || "").trim().toLowerCase());
+        });
 
         $("#dangan_mpd_line_source").on("change", function () {
             const nextSource = String(this.value || "").trim();
@@ -17584,6 +17589,7 @@ STATEMENT: <third statement>`;
         playRefute: (opts) => trialManager?.playRefuteForMinigame?.(opts),
         onWin: (result) => trialManager?.beginTruthBladeExplanation?.(result),
         onVPoint: () => trialManager?.awardVPointForMinigame?.('V-Refute'),
+        getThinkingSprite: () => extension_settings[extensionName]?.playerThinkingSprite || '',
         onSilence: async (o) => {
             if (typeof trialManager?.playRebuttalSilenceScene === 'function') return trialManager.playRebuttalSilenceScene(o);
             o?.onHurt?.();

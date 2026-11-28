@@ -2554,7 +2554,15 @@ html body.dangan-trial-cutscene.dangan-trial-talk #dangan-vn-overlay {
     visibility: visible !important;
     z-index: 2147483645 !important;
 }
-html body.dangan-trial-cutscene.dangan-trial-talk #dangan-vn-overlay .dangan-vn-frame { pointer-events: auto !important; }
+html body.dangan-trial-cutscene.dangan-trial-talk #dangan-vn-overlay .dangan-vn-frame {
+    pointer-events: auto !important;
+    /* Pinned to the bottom: the input it normally sits on is hidden here. */
+    position: fixed !important;
+    top: auto !important;
+    bottom: 24px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+}
 body.dangan-trial-cutscene .dangan-floating-statement,
 body.dangan-trial-cutscene .dangan-white-noise,
 body.dangan-trial-cutscene #dangan-trial-reticle,
