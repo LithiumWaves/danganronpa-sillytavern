@@ -1559,77 +1559,58 @@ body.dangan-mpd-active #dangan-bullet-intro-cylinder .dangan-cyl-line {
 }
 
 /* ─── White Noise ────────────────────────────── */
-/* Break animation: opacity + transform only — both are compositor
- * properties, so no repaint happens during the 0.32 s.  The bright flash
- * feel is provided by the .flash class added at the same instant in
- * hitWhiteNoise(), which animates color + text-shadow for 0.18 s and ends
- * before the break does.  Avoid animating text-shadow / filter here:
- * either forces per-frame paint or a fresh GPU layer and was the source of
- * jank when multiple breaks overlapped. */
-@keyframes white-noise-break {
-    0%   { opacity: 1; transform: translate(-50%, -50%) scale(1.3); }
-    100% { opacity: 0; transform: translate(-50%, -50%) scale(2.2); }
-}
-
+/* V3: short magenta-red reactions with a thick white outline and a hard
+ * drop shadow, no glow. Position, tilt and pop-in come from JS (transform);
+ * hits change the fill, the break shatters the letters in place. Only
+ * compositor-friendly properties animate. */
 @keyframes white-noise-flash {
-    0%   { color: #ff69b4; text-shadow: 0 0 8px rgba(255, 105, 180, 0.9), 0 0 20px rgba(255, 105, 180, 0.5); }
-    30%  { color: #ffffff; text-shadow: 0 0 20px rgba(255, 0, 255, 1), 0 0 40px rgba(200, 0, 255, 0.9), 0 0 70px rgba(180, 0, 255, 0.7); }
-    100% { color: #ff69b4; text-shadow: 0 0 8px rgba(255, 105, 180, 0.9), 0 0 20px rgba(255, 105, 180, 0.5); }
+    0%   { color: #ffffff; -webkit-text-stroke-color: #ff2a6d; }
+    100% { color: var(--wn-fill); -webkit-text-stroke-color: #ffffff; }
 }
 
 .dangan-white-noise {
+    --wn-fill: #ee1250;
     position: fixed;
     left: 0;
     top: 0;
-    font-family: 'Noto Sans JP', sans-serif;
-    font-size: 32px;
+    font-family: 'Noto Sans JP', 'Arial Black', sans-serif;
+    font-size: calc(30px * var(--wn-scale, 1));
     font-weight: 900;
-    background: linear-gradient(to bottom, #FFE8E8, #F808C0);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    text-shadow:
-        0 0 8px  rgba(248, 8, 192, 0.9),
-        0 0 20px rgba(200, 10, 150, 0.5);
+    letter-spacing: -0.02em;
+    line-height: 1;
+    color: var(--wn-fill);
+    -webkit-text-stroke: 0.3em #ffffff;
+    paint-order: stroke fill;
+    text-shadow: 0.06em 0.1em 0 rgba(30, 0, 18, 0.6);
     pointer-events: none;
     z-index: 2147483645;
     white-space: nowrap;
     user-select: none;
-    transition: text-shadow 0.08s ease;
     will-change: transform, opacity;
 }
 
+/* Under the reticle: outline turns hot pink-yellow so you know it's targeted. */
 .dangan-white-noise.hovered {
-    text-shadow:
-        0 0 12px rgba(255, 105, 180, 1),
-        0 0 28px rgba(255, 105, 180, 0.75),
-        0 0 48px rgba(255, 105, 180, 0.4);
+    -webkit-text-stroke-color: #fff3a8;
+    text-shadow: 0.06em 0.1em 0 rgba(30, 0, 18, 0.75);
 }
 
-.dangan-white-noise.hit-1 {
-    color: #ff1493;
-    text-shadow:
-        0 0 12px rgba(255, 20, 147, 1),
-        0 0 28px rgba(255, 20, 147, 0.7),
-        0 0 50px rgba(255, 20, 147, 0.4);
-}
-
-.dangan-white-noise.hit-2 {
-    color: #ff00ff;
-    text-shadow:
-        0 0 16px rgba(255, 0, 255, 1),
-        0 0 36px rgba(255, 0, 255, 0.85),
-        0 0 64px rgba(255, 0, 255, 0.5);
-}
+.dangan-white-noise.hit-1 { --wn-fill: #ff6f9c; }
+.dangan-white-noise.hit-2 { --wn-fill: #ffd1e1; -webkit-text-stroke-color: #ff2a6d; }
 
 .dangan-white-noise.flash {
-    animation: white-noise-flash 0.18s ease-out forwards;
-    transition: none;
+    animation: white-noise-flash 0.16s ease-out;
 }
 
 .dangan-white-noise.breaking {
     pointer-events: none;
-    animation: white-noise-break 0.32s ease-out forwards;
+    animation: none;
+}
+
+.dangan-white-noise .dangan-wn-shard {
+    display: inline-block;
+    white-space: pre;
+    will-change: transform, opacity;
 }
 
 /* ─── NSD truth bullet projectile ────────────── */

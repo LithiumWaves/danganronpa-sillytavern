@@ -5605,8 +5605,9 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                 }
                 handle.landed.then(() => {
                     if (cancelled || currentState !== TrialPhases.MASS_PANIC_DEBATE) return;
-                    const c = handle.screenCenter();
-                    if (c && isWeakPoint && whiteNoise) spawnWhiteNoiseAround(whiteNoise, c.x, c.y);
+                    if (!whiteNoise) return;
+                    const wpm = handle.markup.find(m => m.kind === 'weak');
+                    spawnWhiteNoiseSet(whiteNoise, wpm ? wnAnchorOf(wpm.el) : () => handle.screenCenter());
                 });
                 // Reading time on the debate clock, about as long as the DOM lines.
                 const hold = Math.min(8600, 4800 + plainLen * 32 + (isWeakPoint ? 900 : 0));
@@ -5790,12 +5791,8 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         let elapsed   = 0;
         const isScreaming = isAllCapsLine(el.textContent);
 
-        if (wnPattern) {
-            const count = wnPattern.count();
-            for (let i = 0; i < count; i++) {
-                const wnText = whiteNoise[i % whiteNoise.length];
-                spawnWhiteNoise(wnText, startX, startY, wnPattern.offsets ? wnPattern.offsets(i) : null);
-            }
+        if (Array.isArray(whiteNoise) && whiteNoise.length) {
+            spawnWhiteNoiseSet(whiteNoise, wnAnchorOf(el.querySelector('.dangan-weak-point, .mpd-weak-point') || el));
         }
 
         return new Promise(resolve => {
@@ -6138,7 +6135,9 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             isLastPhrase: debatePartIndex >= parts.length - 1,
             laneY: getLaneY(debatePartIndex),
             weakMarkup: part.weakMarkup,
-            whiteNoise: part.isWeakPoint ? (section.whiteNoise || null) : null,
+            // On the weak phrase; a statement without one gets its noise on
+            // its last phrase.
+            whiteNoise: (part.isWeakPoint || (!parts.some(p => p.isWeakPoint) && debatePartIndex >= parts.length - 1)) ? (section.whiteNoise || null) : null,
             speakerName,
             emotion,
         }).then(() => {
@@ -6403,24 +6402,6 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         return out;
     }
 
-    function spawnWhiteNoiseAround(whiteNoise, x, y) {
-        if (!Array.isArray(whiteNoise) || !whiteNoise.length) return;
-        const roll = Math.random();
-        if (roll < 0.34) {
-            for (let i = 0; i < 3; i++) {
-                const a = (i * 120 - 90) * Math.PI / 180;
-                spawnWhiteNoise(whiteNoise[i % whiteNoise.length], x, y, { x: Math.round(Math.cos(a) * 110), y: Math.round(Math.sin(a) * 110) });
-            }
-        } else if (roll < 0.67) {
-            for (let i = 0; i < 4; i++) {
-                spawnWhiteNoise(whiteNoise[i % whiteNoise.length], x, y, { x: (i % 2 === 0 ? -1 : 1) * 130, y: (i < 2 ? -1 : 1) * 55 });
-            }
-        } else {
-            const n = Math.floor(Math.random() * 9) + 1;
-            for (let i = 0; i < n; i++) spawnWhiteNoise(whiteNoise[i % whiteNoise.length], x, y, null);
-        }
-    }
-
     function showStatementPhrase3d({ text, isWeakPoint, phraseIndex, isLastPhrase = true, whiteNoise, speakerName, emotion }) {
         const t3 = getNsdText3d();
         if (!t3) return Promise.resolve();
@@ -6470,9 +6451,9 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                 }
                 handle.landed.then(() => {
                     if (cancelled || !isDebateActive()) return;
-                    const c = handle.screenCenter();
-                    if (!c) return;
-                    if (isWeakPoint && whiteNoise) spawnWhiteNoiseAround(whiteNoise, c.x, c.y);
+                    if (!whiteNoise) return;
+                    const wpm = handle.markup.find(m => m.kind === 'weak');
+                    spawnWhiteNoiseSet(whiteNoise, wpm ? wnAnchorOf(wpm.el) : () => handle.screenCenter());
                 });
                 // Reading time on the debate clock (slow-mo / hit-stop aware).
                 // A statement's phrases follow each other closely; only the
@@ -6608,12 +6589,8 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         let elapsed = 0;
         const isScreaming = isAllCapsLine(el.textContent);
 
-        if (wnPattern) {
-            const count = wnPattern.count();
-            for (let i = 0; i < count; i++) {
-                const wnText = whiteNoise[i % whiteNoise.length];
-                spawnWhiteNoise(wnText, startX, startY, wnPattern.offsets ? wnPattern.offsets(i) : null);
-            }
+        if (Array.isArray(whiteNoise) && whiteNoise.length) {
+            spawnWhiteNoiseSet(whiteNoise, wnAnchorOf(el.querySelector('.dangan-weak-point, .mpd-weak-point') || el));
         }
 
         return new Promise(resolve => {
@@ -6875,7 +6852,10 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
 
     function clearAllWhiteNoise() {
         for (const el of activeWhiteNoiseEls) el.remove();
+        for (const it of wnAnimPool) it.el.remove();   // still waiting for their turn
         activeWhiteNoiseEls = [];
+        wnAnimPool = [];
+        if (hoveredWhiteNoise) hoveredWhiteNoise = null;
     }
 
     function splitIntoThirds(str) {
@@ -6956,12 +6936,9 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
 
         if (hit >= 3) {
             el.classList.remove('hovered');
-            el.classList.add('breaking');
             if (hoveredWhiteNoise === el) hoveredWhiteNoise = null;
-            setTimeout(() => {
-                el.remove();
-                activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== el);
-            }, 340);
+            activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== el);
+            shatterWhiteNoise(el);
         } else {
             // Replace text with remaining thirds
             el.textContent = thirds.slice(hit).join('');
@@ -6970,12 +6947,49 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         }
     }
 
+    // Break: the letters fly apart from where the noise stands (it keeps its
+    // last position and tilt: it leaves the pool, so nothing moves it).
+    function shatterWhiteNoise(el) {
+        wnAnimPool = wnAnimPool.filter(it => it.el !== el);
+        el.classList.add('breaking');
+        const text = el.textContent || '';
+        el.textContent = '';
+        const spans = [];
+        for (const ch of text) {
+            const sp = document.createElement('span');
+            sp.className = 'dangan-wn-shard';
+            sp.textContent = ch;
+            el.appendChild(sp);
+            spans.push(sp);
+        }
+        const mid = (spans.length - 1) / 2;
+        spans.forEach((sp, i) => {
+            if (!sp.textContent.trim()) return;
+            const side = i - mid;
+            const dx = side * (14 + Math.random() * 22) + (Math.random() * 30 - 15);
+            const dy = -20 - Math.random() * 50 + Math.abs(side) * 6;
+            const rot = (Math.random() * 2 - 1) * 160;
+            try {
+                sp.animate([
+                    { transform: 'translate(0, 0) rotate(0deg) scale(1)', opacity: 1 },
+                    { transform: `translate(${(dx * 0.45).toFixed(1)}px, ${(dy * 0.6).toFixed(1)}px) rotate(${(rot * 0.4).toFixed(0)}deg) scale(1.1)`, opacity: 1, offset: 0.3 },
+                    { transform: `translate(${dx.toFixed(1)}px, ${(dy + 70).toFixed(1)}px) rotate(${rot.toFixed(0)}deg) scale(0.7)`, opacity: 0 },
+                ], { duration: 460 + Math.random() * 160, easing: 'cubic-bezier(.2,.7,.4,1)', fill: 'forwards' });
+            } catch { /* ignore */ }
+        });
+        setTimeout(() => el.remove(), 680);
+    }
+
     // Single shared RAF loop drives all white-noise elements — eliminates N concurrent loops.
+    // Each item follows its anchor (the weak span, or the phrase) live, so it
+    // stays on the statement while the camera and text move; it waits its
+    // turn (staggered pop-in), drifts slowly and fades out at the end.
     function runWnPool(now) {
         let i = wnAnimPool.length;
+        const W = window.innerWidth || 1200, H = window.innerHeight || 800;
         while (i--) {
             const it = wnAnimPool[i];
-            if (!document.body.contains(it.el)) { wnAnimPool.splice(i, 1); continue; }
+            if (!it.el.isConnected) { wnAnimPool.splice(i, 1); continue; }
             if (!isDebateActive()) {
                 it.el.remove();
                 activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== it.el);
@@ -6985,15 +6999,23 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             const dt = Math.min(now - it.lastNow, 100);
             it.elapsed += debateDelta(dt);
             it.lastNow = now;
-            const p   = Math.min(1, it.elapsed / it.duration);
-            const x   = it.startX + it.driftX * p;
-            const y   = it.startY + it.driftY * p;
-            const rot = it.rotStart + (it.elapsed / 1000) * it.rotSpeed;
-            let opacity = 1;
-            if (p < 0.08) opacity = p / 0.08;
-            else if (p > 0.88) opacity = Math.max(0, (1 - p) / 0.12);
-            it.el.style.opacity   = String(opacity);
-            it.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${rot}deg)`;
+            const t = it.elapsed - it.delay;
+            if (t < 0) continue;
+            if (!it.shown) {
+                it.shown = true;
+                it.el.style.visibility = '';
+                activeWhiteNoiseEls.push(it.el);
+            }
+            const a = it.anchor?.() || null;
+            if (a && Number.isFinite(a.x) && Number.isFinite(a.y)) it.last = a;
+            const p = Math.min(1, t / it.duration);
+            const x = Math.max(70, Math.min(W - 70, it.last.x + it.ox + it.dx * p));
+            const y = Math.max(50, Math.min(H - 50, it.last.y + it.oy + it.dy * p));
+            // Pop in (overshoot), then hold; fade out at the end.
+            const pop = t < 170 ? 1.45 - 0.45 * (1 - Math.pow(1 - t / 170, 3)) : 1;
+            const opacity = p > 0.9 ? Math.max(0, (1 - p) / 0.1) : 1;
+            it.el.style.opacity = String(opacity);
+            it.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) rotate(${it.rot.toFixed(1)}deg) scale(${pop.toFixed(3)})`;
             if (p >= 1) {
                 it.el.remove();
                 activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== it.el);
@@ -7004,38 +7026,71 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         wnPoolRafId = wnAnimPool.length ? requestAnimationFrame(runWnPool) : null;
     }
 
-    const WHITE_NOISE_MAX = 8;   // on screen at once (each is a glowing, animated layer)
-    function spawnWhiteNoise(text, nearX, nearY, fixedOffset = null) {
-        if (!text || !isDebateActive()) return;
-        if (activeWhiteNoiseEls.length >= WHITE_NOISE_MAX) return;
+    // Live centre of an element (the weak span, or the whole statement).
+    function wnAnchorOf(el) {
+        return () => {
+            if (!el?.isConnected) return null;
+            const r = el.getBoundingClientRect();
+            if (!r.width && !r.height) return null;
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+        };
+    }
+
+    const WHITE_NOISE_MAX = 8;   // on screen at once
+    // One noise. opts: { anchor: () => {x,y,w,h}|null, ox, oy, rot, delay }
+    function spawnWhiteNoise(text, opts = {}) {
+        if (!text || !isDebateActive()) return false;
+        if (activeWhiteNoiseEls.length + wnAnimPool.filter(it => !it.shown).length >= WHITE_NOISE_MAX) return false;
+        const a0 = opts.anchor?.() || { x: (window.innerWidth || 1200) / 2, y: (window.innerHeight || 800) / 2 };
         const el = document.createElement('div');
         el.className = 'dangan-white-noise';
         el._wnThirds = splitIntoThirds(String(text));
         el._wnHits   = 0;
         el.textContent = String(text);
-
-        const w = window.innerWidth  || 1200;
-        const h = window.innerHeight || 800;
-        const offsetX = fixedOffset != null ? fixedOffset.x : Math.round(Math.random() * 280 - 140);
-        const offsetY = fixedOffset != null ? fixedOffset.y : Math.round(Math.random() * 80  - 40);
-        const startX  = Math.max(120, Math.min(w - 120, nearX + offsetX));
-        const startY  = Math.max(80,  Math.min(h - 80,  nearY + offsetY));
-        const dir     = Math.random() < 0.5 ? -1 : 1;
-        const driftX  = dir * Math.round(w * 0.09);
-        const driftY  = Math.round(Math.random() * 20 - 10);
-        const duration = 7500 + Math.floor(Math.random() * 2000);
-        const rotStart = Math.random() * 16 - 8;
-        const rotSpeed = Math.random() * 8 - 4;
-
-        // Use transform-only positioning — no left/top changes (GPU composited).
-        el.style.opacity   = '0';
-        el.style.transform = `translate(${startX}px, ${startY}px) translate(-50%, -50%) rotate(${rotStart}deg)`;
-
+        el.style.setProperty('--wn-scale', (0.85 + Math.random() * 0.3).toFixed(2));
+        el.style.visibility = 'hidden';
+        el.style.opacity = '0';
         document.body.appendChild(el);
-        activeWhiteNoiseEls.push(el);
-
-        wnAnimPool.push({ el, startX, startY, driftX, driftY, duration, rotStart, rotSpeed, lastNow: performance.now(), elapsed: 0 });
+        // Slow drift, 25-60 px over its life, any direction.
+        const da = Math.random() * Math.PI * 2, dl = 25 + Math.random() * 35;
+        wnAnimPool.push({
+            el, anchor: opts.anchor || null, last: a0,
+            ox: opts.ox ?? 0, oy: opts.oy ?? 0,
+            dx: Math.cos(da) * dl, dy: Math.sin(da) * dl,
+            rot: opts.rot ?? 0,
+            delay: opts.delay ?? 0,
+            duration: 5600 + Math.random() * 1800,
+            lastNow: performance.now(), elapsed: 0, shown: false,
+        });
         if (!wnPoolRafId) wnPoolRafId = requestAnimationFrame(runWnPool);
+        return true;
+    }
+
+    // A statement's noise: 2-4 short reactions over and around the weak span,
+    // appearing one after another while the line is spoken (V3). Each sits in
+    // its own direction around the anchor, tilted (sometimes vertical).
+    function spawnWhiteNoiseSet(texts, anchor) {
+        const list = (Array.isArray(texts) ? texts : [texts]).map(t => String(t || '').trim()).filter(Boolean);
+        if (!list.length || !isDebateActive()) return;
+        const n = 2 + Math.floor(Math.random() * 3);
+        const a0 = anchor?.() || { w: 200, h: 50 };
+        const rx = Math.max(110, Math.min(260, (a0.w || 200) * 0.55 + 40));
+        const ry = Math.max(55, Math.min(130, (a0.h || 50) * 0.8 + 30));
+        const base = Math.random() * Math.PI * 2;
+        let delay = 380 + Math.random() * 120;
+        for (let i = 0; i < n; i++) {
+            const ang = base + (i / n) * Math.PI * 2 + (Math.random() * 0.5 - 0.25);
+            // Some sit right over the statement, most just around it.
+            const reach = Math.random() < 0.3 ? 0.25 + Math.random() * 0.3 : 0.8 + Math.random() * 0.35;
+            const vertical = Math.random() < 0.22;
+            const rot = vertical ? (Math.random() < 0.5 ? -90 : 90) : (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 12);
+            spawnWhiteNoise(list[i % list.length], {
+                anchor, rot, delay,
+                ox: Math.cos(ang) * rx * reach,
+                oy: Math.sin(ang) * ry * reach,
+            });
+            delay += 500 + Math.random() * 400;
+        }
     }
 
     function resolveWeakPointAtClick(cx, cy) {
