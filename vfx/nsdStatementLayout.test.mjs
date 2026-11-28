@@ -77,6 +77,34 @@ function run() {
     const html2 = renderStatementHtml(layoutStatement("Rantaro was in the [[library]].", { rng: seq(0.9) }), esc);
     assert(/dangan-weak-point">library<\/span><span class="nsd-w nsd-w-t0">\.</.test(html2), "weak span + hugging dot");
 
+    // New layouts: every word kept in order, the weak span whole, and the
+    // layout's own shape.
+    const line = "So Rantaro was killed in [[the library]] before the alarm went off";
+    const words = tokenizeStatement(line).map(x => x.text).join(" ");
+    for (const name of ["columns", "rise", "recede", "stack"]) {
+        for (let i = 0; i < 10; i++) {
+            const l = layoutStatement(line.split(" ").slice(0, name === "columns" ? 9 : 99).join(" "), { allow: [name], rng: seq(i / 10, 0.3, 0.7) });
+            assert(l.layout === name, `${name} chosen`);
+            const flat = l.lines.flatMap(x => x.tokens);
+            if (name !== "columns") assert(flat.map(x => x.text).join(" ") === words, `${name} keeps every word`);
+            assert(flat.filter(x => x.kind === "weak").length === 1, `${name} keeps the weak span whole`);
+            assert(l.lines.every(x => x.tokens.length && Number.isFinite(x.offset) && x.scale > 0), `${name} lines are sane`);
+            const h = renderStatementHtml(l, esc);
+            assert(h.includes("dangan-weak-point") && h.includes(`nsd-layout-${name}`), `${name} renders`);
+        }
+    }
+    const cols = layoutStatement("Kaito never left the hall", { allow: ["columns"] });
+    assert(cols.lines.length === 2 && renderStatementHtml(cols, esc).includes("nsd-col"), "two columns for five words");
+    const rec = layoutStatement(line, { allow: ["recede"] });
+    assert(Math.abs(rec.yaw) >= 26 && rec.lines.every((x, i) => i === 0 || x.scale < rec.lines[i - 1].scale), "recede turns away and shrinks");
+    const rise = layoutStatement(line, { allow: ["rise"] });
+    assert(rise.tilt < 0 && rise.lines.every((x, i) => i === 0 || x.offset > rise.lines[i - 1].offset), "rise climbs right");
+    const stk = layoutStatement(line, { allow: ["stack"] });
+    assert(stk.lines.length >= 3 && stk.lines.length <= 5 && stk.lines.every(x => x.tokens.length <= 4), "stack: short lines");
+    // No layout twice running (default avoid).
+    let prev = layoutStatement(line).layout;
+    for (let i = 0; i < 50; i++) { const l = layoutStatement(line).layout; assert(l !== prev, "layout varies"); prev = l; }
+
     console.log("nsdStatementLayout: ok");
 }
 

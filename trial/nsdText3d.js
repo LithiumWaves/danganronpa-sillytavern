@@ -25,8 +25,9 @@ const MAX_ATLAS = 2048;
 let instanceSeq = 0;
 const STROKE_EM = 0.14;
 const TEXT_HEIGHT_FRAC = 0.072;  // tier-1 line height as a fraction of the screen
-const ENTRANCES = ["track", "camera", "behind"];
-const ENTRANCE_MS = { track: 560, camera: 520, behind: 620, flip: 720, drop: 480 };
+const ENTRANCES = ["track", "camera", "behind", "assemble", "wordPop"];
+const ENTRANCE_MS = { track: 560, camera: 520, behind: 620, flip: 720, drop: 480, assemble: 900, wordPop: 760 };
+const EXITS = ["fly", "scatter", "slide"];
 
 // Where phrases settle, in normalised screen space of the speaker's shot
 // (x right, y up, -1..1). Picked in order so a section's phrases don't stack.
@@ -79,26 +80,58 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         const fontFor = (px) => `800 ${px}px ${family}`;
         const spacePx = BASE_PX * 0.28;
 
-        // Measure words, glyph advances and line boxes in atlas pixels.
-        const lines = layout.lines.map((line) => {
-            let x = 0;
-            let maxPx = 0;
-            const words = line.tokens.map((t, i) => {
-                const px = BASE_PX * TIER_SCALE[t.tier];
-                maxPx = Math.max(maxPx, px);
-                measure.font = fontFor(px);
-                if (i > 0 && !t.tail) x += spacePx;
-                const adv = [0];
-                for (let k = 1; k <= t.text.length; k++) adv.push(measure.measureText(t.text.slice(0, k)).width);
-                const w = { token: t, px, x, adv, width: adv[adv.length - 1] };
-                x += w.width;
-                return w;
+        // Measure words and glyph advances in atlas pixels, then lay them
+        // out: rows of words (most layouts) or columns of stacked words.
+        const columns = layout.layout === "columns";
+        const measureWord = (t, lineScale) => {
+            const px = BASE_PX * TIER_SCALE[t.tier] * (lineScale || 1);
+            measure.font = fontFor(px);
+            const adv = [0];
+            for (let k = 1; k <= t.text.length; k++) adv.push(measure.measureText(t.text.slice(0, k)).width);
+            return { token: t, px, adv, width: adv[adv.length - 1] };
+        };
+        const placedWords = [];   // { w, x, top, h }
+        let blockW, blockH;
+        if (columns) {
+            const gap = BASE_PX * 0.3;
+            const cols = layout.lines.map((line) => {
+                const ws = line.tokens.map((t) => measureWord(t, line.scale));
+                return { ws, width: Math.max(...ws.map((w) => w.width), 1), height: ws.reduce((s, w) => s + w.px * 1.02, 0), offsetPx: (line.offset || 0) * BASE_PX };
             });
-            return { words, width: x, height: maxPx * 1.06, offsetPx: (line.offset || 0) * BASE_PX };
-        });
-        const pad = Math.ceil(BASE_PX * TIER_SCALE[2] * STROKE_EM) + 4;
-        const blockW = Math.max(...lines.map((l) => l.width + Math.abs(l.offsetPx) * 2), 1);
-        const blockH = lines.reduce((s, l) => s + l.height, 0);
+            blockW = cols.reduce((s, c) => s + c.width, 0) + gap * (cols.length - 1);
+            blockH = Math.max(...cols.map((c) => c.height + Math.max(0, c.offsetPx)), 1);
+            let cx = 0;
+            for (const c of cols) {
+                let top = c.offsetPx;
+                for (const w of c.ws) {
+                    placedWords.push({ w, x: cx + (c.width - w.width) / 2, top, h: w.px * 1.02 });
+                    top += w.px * 1.02;
+                }
+                cx += c.width + gap;
+            }
+        } else {
+            const rows = layout.lines.map((line) => {
+                let x = 0, maxPx = 0;
+                const ws = line.tokens.map((t, i) => {
+                    const w = measureWord(t, line.scale);
+                    maxPx = Math.max(maxPx, w.px);
+                    if (i > 0 && !t.tail) x += spacePx * (line.scale || 1);
+                    w.x = x;
+                    x += w.width;
+                    return w;
+                });
+                return { ws, width: x, height: maxPx * 1.06, offsetPx: (line.offset || 0) * BASE_PX };
+            });
+            blockW = Math.max(...rows.map((l) => l.width + Math.abs(l.offsetPx) * 2), 1);
+            blockH = rows.reduce((s, l) => s + l.height, 0);
+            let top = 0;
+            for (const r of rows) {
+                const lineX = (blockW - r.width) / 2 + r.offsetPx;
+                for (const w of r.ws) placedWords.push({ w, x: lineX + w.x, top, h: r.height });
+                top += r.height;
+            }
+        }
+        const pad = Math.ceil(BASE_PX * TIER_SCALE[2] * 1.25 * STROKE_EM) + 4;
         let W = Math.ceil(blockW + pad * 2);
         let H = Math.ceil(blockH + pad * 2);
         const scale = Math.min(1, MAX_ATLAS / W, MAX_ATLAS / H);
@@ -115,42 +148,38 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
 
         const glyphs = [];   // { x0, x1, y0, y1, word } in unscaled atlas px
         const words = [];    // { kind, text, glyphIdx: [] }
-        let y = pad;
-        for (const line of lines) {
-            const lineX = pad + (blockW - line.width) / 2 + line.offsetPx;
-            for (const w of line.words) {
-                const t = w.token;
-                const baseline = y + line.height * 0.8;
-                ctx.font = fontFor(w.px);
-                ctx.lineWidth = w.px * STROKE_EM * 2;
-                ctx.strokeStyle = t.kind === "weak" ? "#3a1500" : t.kind === "agree" ? "#002a3a" : "#0b1238";
-                ctx.strokeText(t.text, lineX + w.x, baseline);
-                if (t.kind === "weak" || t.kind === "agree") {
-                    const g = ctx.createLinearGradient(0, baseline - w.px * 0.8, 0, baseline);
-                    if (t.kind === "weak") { g.addColorStop(0, "#ffcd03"); g.addColorStop(1, "#ff8605"); }
-                    else { g.addColorStop(0, "#b6faff"); g.addColorStop(1, "#05e6ff"); }
-                    ctx.fillStyle = g;
-                } else {
-                    ctx.fillStyle = "#ffffff";
-                }
-                ctx.fillText(t.text, lineX + w.x, baseline);
-
-                const entry = { kind: t.kind, text: t.text, glyphIdx: [] };
-                words.push(entry);
-                const half = w.px * STROKE_EM + 2;
-                for (let k = 0; k < t.text.length; k++) {
-                    // Spaces only matter inside a weak / agree span (so a shot
-                    // between its words still lands); elsewhere skip them.
-                    if (/\s/.test(t.text[k]) && t.kind === "plain") continue;
-                    // Cut at advance boundaries so glyphs tile seamlessly at
-                    // rest; the outer glyphs carry the stroke overhang.
-                    const x0 = lineX + w.x + w.adv[k] - (k === 0 ? half : 0);
-                    const x1 = lineX + w.x + w.adv[k + 1] + (k === t.text.length - 1 ? half : 0);
-                    entry.glyphIdx.push(glyphs.length);
-                    glyphs.push({ x0, x1, y0: y - 2, y1: y + line.height + 4, word: words.length - 1 });
-                }
+        for (const { w, x: wx, top, h } of placedWords) {
+            const t = w.token;
+            const x = pad + wx, y = pad + top;
+            const baseline = y + h * 0.8;
+            ctx.font = fontFor(w.px);
+            ctx.lineWidth = w.px * STROKE_EM * 2;
+            ctx.strokeStyle = t.kind === "weak" ? "#3a1500" : t.kind === "agree" ? "#002a3a" : "#0b1238";
+            ctx.strokeText(t.text, x, baseline);
+            if (t.kind === "weak" || t.kind === "agree") {
+                const g = ctx.createLinearGradient(0, baseline - w.px * 0.8, 0, baseline);
+                if (t.kind === "weak") { g.addColorStop(0, "#ffcd03"); g.addColorStop(1, "#ff8605"); }
+                else { g.addColorStop(0, "#b6faff"); g.addColorStop(1, "#05e6ff"); }
+                ctx.fillStyle = g;
+            } else {
+                ctx.fillStyle = "#ffffff";
             }
-            y += line.height;
+            ctx.fillText(t.text, x, baseline);
+
+            const entry = { kind: t.kind, text: t.text, glyphIdx: [] };
+            words.push(entry);
+            const half = w.px * STROKE_EM + 2;
+            for (let k = 0; k < t.text.length; k++) {
+                // Spaces only matter inside a weak / agree span (so a shot
+                // between its words still lands); elsewhere skip them.
+                if (/\s/.test(t.text[k]) && t.kind === "plain") continue;
+                // Cut at advance boundaries so glyphs tile seamlessly at
+                // rest; the outer glyphs carry the stroke overhang.
+                const x0 = x + w.adv[k] - (k === 0 ? half : 0);
+                const x1 = x + w.adv[k + 1] + (k === t.text.length - 1 ? half : 0);
+                entry.glyphIdx.push(glyphs.length);
+                glyphs.push({ x0, x1, y0: y - 2, y1: y + h + 4, word: words.length - 1 });
+            }
         }
         return { canvas: cnv, glyphs, words, W: W / scale, H: H / scale, blockCx: pad + blockW / 2, blockCy: pad + blockH / 2, blockW, blockH };
     }
@@ -167,10 +196,11 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         return { pos, look, fov, aspect, fwd, right, up, dist: pos.distanceTo(look) };
     }
 
-    function pickEntrance({ isWeakPoint, vertical, first }) {
+    function pickEntrance({ isWeakPoint, vertical, columns, first }) {
         if (isWeakPoint) return "flip";
         if (vertical) return "drop";
-        const pool = (first ? ["behind", "camera"] : ENTRANCES).filter((e) => e !== lastEntrance);
+        if (columns) return Math.random() < 0.5 ? "drop" : "wordPop";
+        const pool = (first ? ["behind", "camera", "assemble"] : ENTRANCES).filter((e) => e !== lastEntrance);
         return pool[Math.floor(Math.random() * pool.length)];
     }
 
@@ -210,13 +240,13 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
     //   { markup: [{ kind, text, el }], landed: Promise, screenCenter() }
     // `screen` ({ x, y, rot, width }, viewport px / degrees) pins it to a
     // spot on screen instead of a free slot in the speaker's shot.
-    async function showPhrase({ raw, isWeakPoint = false, font, speaker, first = false, proxyContainer, scream = false, screen = null }) {
+    async function showPhrase({ raw, isWeakPoint = false, font, speaker, first = false, proxyContainer, scream = false, screen = null, layouts = null, entrance: forceEntrance = null }) {
         const family = font || "'Noto Sans', sans-serif";
         const myEpoch = epoch;
         await ensureFont(family);
         if (disposed || myEpoch !== epoch) return null;
         const source = isWeakPoint ? raw : String(raw).replace(/\[\[|\]\]/g, "");
-        const layout = layoutStatement(source);
+        const layout = layoutStatement(source, layouts ? { allow: layouts } : {});
         const atlas = drawAtlas(layout, family);
         const tex = new THREE.CanvasTexture(atlas.canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
@@ -226,6 +256,7 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, opacity: 0 });
 
         const vertical = layout.layout === "vertical";
+        const tall = vertical || layout.layout === "columns";   // prefers the sides of the shot
         const pinned = screen ? screenPlacement(speaker, screen, atlas, layout) : null;
         const basis = pinned ? pinned.basis : shotBasis(speaker);
         if (first) placed = [];
@@ -236,7 +267,9 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         // World units per atlas pixel: tier-1 text ~7% of the screen tall,
         // shrunk if the phrase would run off the side of the shot.
         let k = (2 * hh * TEXT_HEIGHT_FRAC) / (BASE_PX * 1.06);
-        const span = vertical ? atlas.blockW * k / (1.6 * hh) : atlas.blockW * k / (1.3 * hw);
+        const span = vertical ? atlas.blockW * k / (1.6 * hh)
+            : layout.layout === "columns" ? Math.max(atlas.blockH * k / (1.5 * hh), atlas.blockW * k / (1.3 * hw))
+            : atlas.blockW * k / (1.3 * hw);
         if (span > 1) k /= span;
         if (pinned) k = pinned.k;
 
@@ -252,12 +285,12 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
             const oy = Math.min(cy + halfY, b.y + b.hy) - Math.max(cy - halfY, b.y - b.hy);
             return sum + (ox > 0 && oy > 0 ? ox * oy : 0);
         }, 0);
-        const candidates = (vertical ? [...SIDE_SLOTS, ...SLOTS] : SLOTS).map(([x, y], i) => {
+        const candidates = (tall ? [...SIDE_SLOTS, ...SLOTS] : SLOTS).map(([x, y], i) => {
             const cx = clampX(x + rand(-0.05, 0.05));
             const cy = clampY(y + rand(-0.05, 0.05));
             // Small random term so equally free spots vary between statements;
             // the sides are preferred for vertical columns.
-            const bias = vertical && i < SIDE_SLOTS.length ? -0.02 : 0;
+            const bias = tall && i < SIDE_SLOTS.length ? -0.02 : 0;
             return { cx, cy, cost: overlap(cx, cy) + bias + Math.random() * 0.01 };
         });
         candidates.sort((a, b) => a.cost - b.cost);
@@ -267,7 +300,10 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         const group = new THREE.Group();
         const tilt = new THREE.Group();
         tilt.rotation.z = THREE.MathUtils.degToRad(-layout.tilt - (pinned ? pinned.roll : 0));
+        // Receding lines: turned away from the camera, toward the room.
+        if (layout.yaw) tilt.rotation.y = THREE.MathUtils.degToRad(layout.yaw);
         group.add(tilt);
+        const wordFly = atlas.words.map(() => new THREE.Vector3(rand(-1.4, 1.4), rand(-0.9, 0.9), rand(1.4, 2.8)));
         const meshes = atlas.glyphs.map((g, i) => {
             const geo = new THREE.PlaneGeometry((g.x1 - g.x0) * k, (g.y1 - g.y0) * k);
             const u0 = g.x0 / atlas.W, u1 = g.x1 / atlas.W;
@@ -275,7 +311,11 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
             geo.setAttribute("uv", new THREE.Float32BufferAttribute([u0, v1, u1, v1, u0, v0, u1, v0], 2));
             const m = new THREE.Mesh(geo, mat);
             m.position.set(((g.x0 + g.x1) / 2 - atlas.blockCx) * k, -((g.y0 + g.y1) / 2 - atlas.blockCy) * k, 0);
-            m.userData = { rest: m.position.clone(), word: g.word, kind: atlas.words[g.word].kind, idx: i };
+            m.userData = {
+                rest: m.position.clone(), word: g.word, kind: atlas.words[g.word].kind, idx: i,
+                // Where this glyph's word flies in from (assemble).
+                fly: wordFly[g.word],
+            };
             m.renderOrder = 1000;
             m.layers.set(layer);
             tilt.add(m);
@@ -300,13 +340,14 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         const restQuat = group.quaternion.clone();
         root.add(group);
 
-        const entrance = pickEntrance({ isWeakPoint, vertical, first });
+        const entrance = (forceEntrance && ENTRANCE_MS[forceEntrance]) ? forceEntrance : pickEntrance({ isWeakPoint, vertical, columns: layout.layout === "columns", first });
         lastEntrance = entrance;
         const sideways = basis.right.clone().multiplyScalar(rand(-0.9, 0.9));
         let from;
         if (entrance === "camera") from = basis.pos.clone().addScaledVector(basis.fwd, 0.45).addScaledVector(basis.up, -0.05);
         else if (entrance === "behind" || entrance === "flip") from = rest.clone().addScaledVector(basis.fwd, 3.4).add(sideways);
         else if (entrance === "drop") from = rest.clone().addScaledVector(basis.up, 1.1);
+        else if (entrance === "assemble") from = rest.clone().addScaledVector(basis.fwd, 0.6);
         else from = rest.clone();
 
         // Invisible DOM stand-ins for the hit-testable spans.
@@ -354,10 +395,34 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
             ph.group.quaternion.multiply(tmpQ);
         }
         const spread = ph.entrance === "track" ? 1 + 2.2 * (1 - e) : 1;
-        for (const m of ph.meshes) {
-            m.position.set(m.userData.rest.x * spread, m.userData.rest.y, 0);
+        if (ph.entrance === "assemble" || ph.entrance === "wordPop") {
+            // Word by word: each word's window starts a little after the last.
+            const nWords = Math.max(1, ph.atlas.words.length);
+            for (const m of ph.meshes) {
+                const w = m.userData.word;
+                const start = (w / nWords) * 0.55;
+                const q = Math.max(0, Math.min(1, (p - start) / 0.45));
+                const r = m.userData.rest;
+                if (ph.entrance === "assemble") {
+                    const k = 1 - easeOut(q);
+                    const f = m.userData.fly;
+                    m.position.set(r.x + f.x * k, r.y + f.y * k, f.z * k);
+                    m.scale.setScalar(q > 0 ? 1 : 0.0001);
+                } else {
+                    // Pop: overshoot then settle.
+                    const sc = q <= 0 ? 0.0001 : q < 0.6 ? easeOut(q / 0.6) * 1.25 : 1.25 - 0.25 * easeOut((q - 0.6) / 0.4);
+                    m.position.set(r.x, r.y, 0);
+                    m.scale.setScalar(sc);
+                }
+            }
+        } else {
+            for (const m of ph.meshes) {
+                m.position.set(m.userData.rest.x * spread, m.userData.rest.y, 0);
+            }
         }
-        ph.mat.opacity = ph.entrance === "camera" ? Math.min(1, 0.35 + p * 3) : Math.min(1, p * 2.5);
+        ph.mat.opacity = ph.entrance === "camera" ? Math.min(1, 0.35 + p * 3)
+            : (ph.entrance === "assemble" || ph.entrance === "wordPop") ? 1
+            : Math.min(1, p * 2.5);
     }
 
     function update(dt, raw, now) {
@@ -367,8 +432,20 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
             if (ph.leaving) {
                 ph.leaving.t += raw;
                 const q = Math.min(1, ph.leaving.t / ph.leaving.duration);
-                ph.group.position.copy(ph.leaving.start).addScaledVector(ph.basis.fwd, -0.6 * q);
-                ph.mat.opacity = ph.leaving.opacity * (1 - q);
+                const L = ph.leaving;
+                if (L.kind === "scatter") {
+                    // Words fly apart from the phrase's centre.
+                    ph.group.position.copy(L.start);
+                    for (const m of ph.meshes) {
+                        const f = m.userData.fly, r = m.userData.rest;
+                        m.position.set(r.x + f.x * q * 1.4, r.y + f.y * q * 1.4, f.z * q * 0.6);
+                    }
+                } else if (L.kind === "slide") {
+                    ph.group.position.copy(L.start).addScaledVector(ph.basis.right, L.dir * 2.2 * q * q);
+                } else {
+                    ph.group.position.copy(L.start).addScaledVector(ph.basis.fwd, -0.6 * q);
+                }
+                ph.mat.opacity = L.opacity * (1 - q);
                 if (q >= 1) { destroyPhrase(ph); live.splice(i, 1); }
                 continue;
             }
@@ -476,14 +553,16 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
     }
 
     // Fly every phrase on screen out toward the camera and fade it.
-    function clearAll({ animate = true } = {}) {
+    function clearAll({ animate = true, exit = null } = {}) {
         epoch++;
+        // One exit for the whole statement, varied between statements.
+        const exitKind = EXITS.includes(exit) ? exit : EXITS[Math.floor(Math.random() * EXITS.length)];
         for (let i = live.length - 1; i >= 0; i--) {
             const ph = live[i];
             for (const mk of ph.markup) mk.el.remove();
             ph.markup = [];
             if (!animate) { destroyPhrase(ph); live.splice(i, 1); continue; }
-            if (!ph.leaving) ph.leaving = { t: 0, duration: 340, start: ph.group.position.clone(), opacity: ph.mat.opacity };
+            if (!ph.leaving) ph.leaving = { t: 0, duration: 340, start: ph.group.position.clone(), opacity: ph.mat.opacity, kind: exitKind, dir: Math.random() < 0.5 ? -1 : 1 };
         }
         placed = [];
     }

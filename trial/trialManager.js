@@ -6119,7 +6119,10 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             const actor = gcp3dActorName(speakerName);
             // The setup preload already sets portraitSpeaker to the first
             // speaker, so line 1 needs the pending flag to stop the orbit.
-            if (actor && (gcp3dSwoopPending || prevSpeaker === null || prevSpeaker !== speakerName)) gcp3d.swoop(actor);
+            if (actor && (gcp3dSwoopPending || prevSpeaker === null || prevSpeaker !== speakerName)) {
+                gcp3d.swoop(actor);
+                debateSwoopAt = performance.now();
+            }
             gcp3dSwoopPending = false;
         } else if (prevSpeaker !== null && prevSpeaker !== speakerName) {
             startSpeakerShiftParade(prevSpeaker, speakerName, emotion);
@@ -6712,6 +6715,27 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         { s: 1.0,  x: 0,   y: 0,  r: 0 },     // pull back
     ];
     const chunkCam = { s: 1, x: 0, y: 0, r: 0, raf: 0, lastPreset: -1 };
+    let debateSwoopAt = 0;
+    const debateMove = { id: null, timer: 0 };
+    function debateMovesOn() {
+        return extensionSettings?.[extensionName]?.debateCameraMoves !== false;
+    }
+    // 3D: a statement shot from the move library (arc with a Dutch tilt, low
+    // rising angle, wide down the podium arc...), later phrases pull back or
+    // push in. After a swoop onto a new speaker the shot eases in once the
+    // swoop lands; otherwise statements hard-cut, as in V3.
+    function playDebateMove(use, actor) {
+        clearTimeout(debateMove.timer);
+        const spec = pickCameraMove(use, debateMove.id);
+        if (!spec || !actor) return false;
+        debateMove.id = spec.id;
+        const sinceSwoop = performance.now() - debateSwoopAt;
+        const run = (blend) => { if (gcp3d && currentState === TrialPhases.NON_STOP_DEBATE && !nsdAsidePlaying) gcp3d.playMove(spec, { target: actor, blend }); };
+        if (use === 'debatePhrase') run(700);
+        else if (sinceSwoop < 560) debateMove.timer = setTimeout(() => run(420), 560 - sinceSwoop);
+        else run(0);
+        return true;
+    }
 
     function applyChunkCamera(stage) {
         stage.style.scale = chunkCam.s.toFixed(4);
@@ -6734,7 +6758,27 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         let idx;
         do { idx = Math.floor(Math.random() * CHUNK_CAM_PRESETS.length); } while (idx === chunkCam.lastPreset);
         chunkCam.lastPreset = idx;
-        const target = CHUNK_CAM_PRESETS[idx];
+        let target = CHUNK_CAM_PRESETS[idx];
+        if (gcp3d && debateMovesOn()) {
+            const sec = debateSectionsActive?.[debateSectionIndex % (debateSectionsActive?.length || 1)];
+            const actor = gcp3dActorName(sec?.speakerName || '');
+            if (playDebateMove(debatePartIndex > 0 ? 'debatePhrase' : 'debateStatement', actor)) return;
+        }
+        if (!gcp3d && debateMovesOn()) {
+            // 2D: the end framing of a debate shot, as a slow stage drift.
+            const spec = pickCameraMove(debatePartIndex > 0 ? 'debatePhrase' : 'debateStatement', debateMove.id);
+            if (spec && spec.anchor !== 'ring') {
+                debateMove.id = spec.id;
+                const { keys } = resolveMoveKeys(spec);
+                const k = keys[keys.length - 1];
+                target = {
+                    s: Math.max(0.94, Math.min(1.16, 1 / Math.max(0.5, k.dist) ** 0.5)),
+                    x: -(k.yaw * 1.8 + k.lookYaw * 2.5),
+                    y: k.height * 40 - k.lookHeight * 30,
+                    r: -k.roll * 0.3,
+                };
+            }
+        }
         if (gcp3d) {
             // Later phrases of a statement pull back to take in the neighbours,
             // as the camera does in V3 when a statement grows.

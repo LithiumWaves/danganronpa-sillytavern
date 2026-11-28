@@ -138,47 +138,124 @@ function lineCountFor(tokens) {
 
 export const VERTICAL_MAX_TOKENS = 6;
 
-// Full layout for one line of debate text.
-//   { layout: 'flat'|'tilt'|'vertical', tilt: deg, lines: [{ offset, tokens: [{ text, kind, tier }] }] }
-export function layoutStatement(raw, { rng = Math.random } = {}) {
-    const tokens = assignTiers(tokenizeStatement(raw));
+// Layouts, read off the V3 reference: flat / tilted stacks, a vertical
+// column, columns of stacked words side by side, a rising staircase,
+// lines receding in perspective, and loose stacks of one or two big words.
+// Weights are relative; ineligible layouts drop out.
+export const LAYOUTS = ["vertical", "flat", "tilt", "columns", "rise", "recede", "stack"];
+const LAYOUT_WEIGHT = { vertical: 0.12, flat: 0.2, tilt: 0.18, columns: 0.13, rise: 0.12, recede: 0.11, stack: 0.14 };
+let lastLayout = "";
+
+function eligibleLayouts(tokens) {
     const longest = tokens.reduce((m, t) => Math.max(m, t.text.length), 0);
-    const canVertical = tokens.length > 0 && tokens.length <= VERTICAL_MAX_TOKENS && longest <= 18;
+    const n = tokens.length;
+    return {
+        vertical: n > 0 && n <= VERTICAL_MAX_TOKENS && longest <= 18,
+        flat: true,
+        tilt: true,
+        columns: n >= 2 && n <= 9 && longest <= 16,
+        rise: n >= 3,
+        recede: n >= 3,
+        stack: n >= 3 && n <= 14,
+    };
+}
 
-    const roll = rng();
-    let layout = "flat";
-    if (canVertical && roll < 0.2) layout = "vertical";
-    else if (roll < 0.45) layout = "tilt";
+// Full layout for one line of debate text.
+//   { layout, tilt: deg, yaw: deg (recede: turned away in perspective),
+//     lines: [{ offset (em; columns: vertical stagger), scale, tokens: [{ text, kind, tier }] }] }
+// `allow` limits the choice; `avoid` (default: the previous layout) is
+// skipped when there is another option.
+export function layoutStatement(raw, { rng = Math.random, allow = null, avoid = lastLayout } = {}) {
+    const tokens = assignTiers(tokenizeStatement(raw));
+    const ok = eligibleLayouts(tokens);
+    let pool = LAYOUTS.filter((l) => ok[l] && (!allow || allow.includes(l)));
+    if (!pool.length) pool = ["flat"];
+    if (pool.length > 1 && avoid) pool = pool.filter((l) => l !== avoid);
+    const total = pool.reduce((sum, l) => sum + LAYOUT_WEIGHT[l], 0);
+    let roll = rng() * total;
+    let layout = pool[pool.length - 1];
+    for (const l of pool) { roll -= LAYOUT_WEIGHT[l]; if (roll <= 0) { layout = l; break; } }
+    lastLayout = layout;
 
-    const lineCount = layout === "vertical" ? Math.min(2, lineCountFor(tokens)) : lineCountFor(tokens);
-    const rawLines = breakLines(tokens, lineCount);
-    // V3 staggers stacked lines: alternate left/right offsets in em.
-    const lines = rawLines.map((lineTokens, i) => ({
+    const sign = rng() < 0.5 ? -1 : 1;
+    const out = (lines, tilt = 0, yaw = 0) => ({
+        layout, tilt, yaw,
+        lines: lines.map((l) => ({ offset: 0, scale: 1, ...l })),
+    });
+    const stagger = (rawLines) => rawLines.map((lineTokens, i) => ({
         offset: rawLines.length === 1 ? 0 : (i % 2 === 0 ? -1 : 1) * (0.4 + rng() * 0.9),
         tokens: lineTokens,
     }));
 
-    const sign = rng() < 0.5 ? -1 : 1;
-    const tilt = layout === "tilt" ? sign * (8 + rng() * 6) : layout === "vertical" ? -90 : 0;
-    return { layout, tilt, lines };
+    if (layout === "columns") {
+        // 1-3 columns of words read top to bottom, left to right; each
+        // column drops a little lower than the last.
+        const cols = tokens.length <= 3 ? 1 : tokens.length <= 6 ? 2 : 3;
+        const rawCols = breakLines(tokens, cols);
+        return out(rawCols.map((tk, i) => ({ tokens: tk, offset: i * (0.5 + rng() * 0.7) })));
+    }
+    if (layout === "rise") {
+        // A staircase climbing to the right.
+        const rawLines = breakLines(tokens, Math.max(2, Math.min(3, lineCountFor(tokens))));
+        const n = rawLines.length;
+        return out(rawLines.map((tk, i) => ({ tokens: tk, offset: (i - (n - 1) / 2) * (1.2 + rng() * 0.5) })), -(7 + rng() * 7));
+    }
+    if (layout === "recede") {
+        // Lines turned away from the camera, each smaller and further in.
+        const rawLines = breakLines(tokens, Math.max(1, lineCountFor(tokens)));
+        return out(rawLines.map((tk, i) => ({ tokens: tk, scale: 1 - i * 0.17, offset: i * 0.7 * sign })), sign * rng() * 5, sign * (26 + rng() * 14));
+    }
+    if (layout === "stack") {
+        // One or two words a line; emphasised words get a line of their own
+        // and grow, the small ones shrink.
+        const lines = [];
+        let cur = [];
+        for (const t of tokens) {
+            if (t.tier === 2 && cur.length) { lines.push(cur); cur = []; }
+            cur.push(t);
+            if (t.tier === 2 || cur.length >= 2) { lines.push(cur); cur = []; }
+        }
+        if (cur.length) lines.push(cur);
+        // Merge down to at most 5 lines.
+        while (lines.length > 5) {
+            let best = 0;
+            for (let i = 1; i < lines.length - 1; i++) if (lines[i].length + lines[i + 1].length < lines[best].length + lines[best + 1].length) best = i;
+            lines.splice(best, 2, [...lines[best], ...lines[best + 1]]);
+        }
+        return out(lines.map((tk, i) => ({
+            tokens: tk,
+            offset: (i % 2 === 0 ? -1 : 1) * (0.3 + rng() * 1.1),
+            scale: tk.every((t) => t.tier === 2) ? 1.22 : tk.every((t) => t.tier === 0) ? 0.85 : 1,
+        })), sign * rng() * 6);
+    }
+    if (layout === "vertical") {
+        return out(stagger(breakLines(tokens, Math.min(2, lineCountFor(tokens)))), -90);
+    }
+    const rawLines = breakLines(tokens, lineCountFor(tokens));
+    return out(stagger(rawLines), layout === "tilt" ? sign * (8 + rng() * 6) : 0);
 }
 
 // Turns a layout into the statement's inner HTML. Weak/agree tokens keep the
 // .dangan-weak-point / .dangan-agree-text classes the hit-testing relies on.
 export function renderStatementHtml(layout, escapeHtml) {
+    const columns = layout.layout === "columns";
     const lines = layout.lines.map(line => {
         // Punctuation that trailed a markup span hugs it (no space before).
         const words = line.tokens.map((t, i) => {
             const cls = [`nsd-w`, `nsd-w-t${t.tier}`];
             if (t.kind === "weak") cls.push("dangan-weak-point");
             else if (t.kind === "agree") cls.push("dangan-agree-text");
-            const sep = i === 0 || t.tail ? "" : " ";
+            const sep = columns || i === 0 || t.tail ? "" : " ";
             return `${sep}<span class="${cls.join(" ")}">${escapeHtml(t.text)}</span>`;
         }).join("");
-        const style = line.offset ? ` style="transform:translateX(${line.offset.toFixed(2)}em)"` : "";
-        return `<div class="nsd-line"${style}>${words}</div>`;
+        const styles = [];
+        if (line.offset) styles.push(`transform:${columns ? "translateY" : "translateX"}(${line.offset.toFixed(2)}em)`);
+        if (line.scale && line.scale !== 1) styles.push(`font-size:${line.scale.toFixed(2)}em`);
+        const style = styles.length ? ` style="${styles.join(";")}"` : "";
+        return `<div class="${columns ? "nsd-col" : "nsd-line"}"${style}>${words}</div>`;
     }).join("");
-    return `<div class="nsd-stmt-inner nsd-layout-${layout.layout}" style="transform:rotate(${layout.tilt.toFixed(1)}deg)">${lines}</div>`;
+    const yaw = layout.yaw ? `perspective(900px) rotateY(${layout.yaw.toFixed(1)}deg) ` : "";
+    return `<div class="nsd-stmt-inner nsd-layout-${layout.layout}" style="transform:${yaw}rotate(${(layout.tilt || 0).toFixed(1)}deg)">${lines}</div>`;
 }
 
 // ── Phrases (3D debates) ────────────────────────────────────────────────────

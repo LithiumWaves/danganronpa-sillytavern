@@ -936,6 +936,21 @@ body.dangan-nsd-lie-armed .dangan-tb-bar-bg {
     vertical-align: baseline;
 }
 
+/* Columns of stacked words side by side; each column drops a little. */
+.nsd-v3 .nsd-layout-columns {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 0.3em;
+}
+.nsd-v3 .nsd-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 0.98;
+    white-space: nowrap;
+}
+.nsd-v3 .nsd-col .nsd-w { display: block; }
+
 .nsd-v3 .nsd-w-t0 { font-size: 0.62em; }
 .nsd-v3 .nsd-w-t1 { font-size: 1em; }
 .nsd-v3 .nsd-w-t2 { font-size: 1.55em; letter-spacing: -0.01em; }
