@@ -86,6 +86,7 @@ import { initMugshotGenerator } from "./vfx/mugshotGenerator.js";
 import { initDeathPortraitGenerator } from "./vfx/deathPortraitGenerator.js";
 import { createBdaCinematicEditor } from "./vfx/bdaCinematicEditor.js";
 import { createCameraMoveEditor } from "./vfx/cameraMoveEditor.js";
+import { createLineSpawnEditor } from "./vfx/lineSpawnEditor.js";
 import { createExecutionCinematicEditor } from "./vfx/executionCinematicEditor.js";
 import { createVoteResultsController } from "./vfx/voteResults.js";
 import { createVotingScreenController } from "./vfx/votingScreen.js";
@@ -153,6 +154,7 @@ let trialManager = null;
 let vfxCleanup = null;
 let bdaCinematicEditor = null;
 let cameraMoveEditor = null;
+let lineSpawnEditor = null;
 let executionCinematicEditor = null;
 let voteResultsController   = null;
 let votingScreenController  = null;
@@ -17474,6 +17476,17 @@ STATEMENT: <third statement>`;
     const openCameraMoveEditor = () => cameraMoveEditor?.open();
     $(document).on("click", "#dangan_configure_camera_moves", openCameraMoveEditor);
     document.addEventListener("dangan:open-camera-editor", openCameraMoveEditor);
+
+    // Line spawns: user-made spawn / enter / exit variations for debate lines.
+    lineSpawnEditor = createLineSpawnEditor({
+        getSpawns: () => getMonopadSetting("lineSpawns") || [],
+        saveSpawns: (data) => setMonopadSetting("lineSpawns", data),
+        getSettings: () => extension_settings[extensionName] || {},
+        setSetting: (key, value) => setMonopadSetting(key, value),
+    });
+    const openLineSpawnEditor = () => lineSpawnEditor?.open();
+    $(document).on("click", "#dangan_configure_line_spawns", openLineSpawnEditor);
+    document.addEventListener("dangan:open-line-spawn-editor", openLineSpawnEditor);
 
     executionCinematicEditor = createExecutionCinematicEditor({
         getCinematics: () => getMonopadSetting("executionCinematics") || [],

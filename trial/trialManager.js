@@ -1672,6 +1672,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                     </div>
                     <div class="dgn-fx-3d-actions" title="Make your own camera moves (intros, debate shots, talk-phase framings) with keyframes, previewed on the courtroom.">
                         <button type="button" id="dgn-fx-3d-camedit" class="dgn-fx-seating-btn">Camera moves…</button>
+                        <button type="button" id="dgn-fx-spawnedit" class="dgn-fx-seating-btn" title="Make your own ways for debate lines to appear, move and leave.">Line spawns…</button>
                     </div>
                 </div>
             </div>
@@ -9681,6 +9682,9 @@ RULES:
         }
         root.querySelector('#dgn-fx-3d-camedit')?.addEventListener('click', () => {
             document.dispatchEvent(new CustomEvent('dangan:open-camera-editor'));
+        });
+        root.querySelector('#dgn-fx-spawnedit')?.addEventListener('click', () => {
+            document.dispatchEvent(new CustomEvent('dangan:open-line-spawn-editor'));
         });
         let introTimer = 0;
         const INTRO_PREVIEW_MS = 7000; // about as long as the debate's intro video
