@@ -21298,7 +21298,16 @@ const KEYBIND_RUNNERS = {
         else enterPhotoMode();
         return true;
     },
+    trialHideButtons: () => toggleTrialHideFromKeybind('dangan-trial-hide-buttons'),
+    trialHideInput: () => toggleTrialHideFromKeybind('dangan-trial-hide-input'),
 };
+// Trial-only toggles: they do nothing outside a trial, and the CSS is scoped
+// to body.dangan-trial-active (trialManager clears the classes on exit).
+function toggleTrialHideFromKeybind(cls) {
+    if (!document.body.classList.contains('dangan-trial-active')) return false;
+    document.body.classList.toggle(cls);
+    return true;
+}
 let keybindCaptureId = null;
 
 function getKeybinds() {

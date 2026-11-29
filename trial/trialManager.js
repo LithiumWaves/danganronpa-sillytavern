@@ -1517,7 +1517,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
     }
 
     function unmountTrialAesthetic() {
-        document.body.classList.remove('dangan-trial-active');
+        document.body.classList.remove('dangan-trial-active', 'dangan-trial-hide-buttons', 'dangan-trial-hide-input');
         for (const t of TRIAL_THEMES) document.body.classList.remove(`dangan-trial-theme-${t}`);
         document.getElementById('dangan-trial-frame')?.remove();
         document.getElementById('dangan-trial-badge')?.remove();

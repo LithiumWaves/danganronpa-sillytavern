@@ -9,6 +9,8 @@ export const KEYBIND_ACTIONS = Object.freeze([
     { id: "transcript", label: "Transcript", note: "In visual novel mode.", fallback: "KeyL" },
     { id: "expressions", label: "Expression picker", fallback: "KeyE" },
     { id: "hideUi", label: "Hide the interface", note: "Any click brings it back.", fallback: "KeyH" },
+    { id: "trialHideButtons", label: "Hide trial buttons", note: "In trials: the control panel, 3D courtroom, Monopad and debug buttons.", fallback: "KeyJ" },
+    { id: "trialHideInput", label: "Hide trial text box", note: "In trials: hides the box you type in, keeps the dialogue box.", fallback: "KeyK" },
 ]);
 
 // Keys that can't be bound: they are how the binding is cleared or

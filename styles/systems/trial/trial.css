@@ -2615,3 +2615,21 @@ body.dangan-trial-cutscene #dangan-rs .rs-cursor,
 body.dangan-trial-cutscene #dangan-rs svg.rs-aim {
     visibility: hidden !important;
 }
+
+/* ── Trial keybinds: hide the buttons / hide the typing box ───────────── */
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-trial-context-panel,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-trial-pre-debate-notif,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-3d-window,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan_monopad_button,
+body.dangan-trial-active.dangan-trial-hide-buttons #trust-debug-controls,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-seating-debug,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-hud-topright,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-bgm-panel,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-bgm-display,
+body.dangan-trial-active.dangan-trial-hide-buttons #top-bar,
+body.dangan-trial-active.dangan-trial-hide-buttons #top-settings-holder,
+body.dangan-trial-active.dangan-trial-hide-input #send_form,
+body.dangan-trial-active.dangan-trial-hide-input #form_sheld {
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
