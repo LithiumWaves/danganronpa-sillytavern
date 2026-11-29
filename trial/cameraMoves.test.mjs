@@ -150,3 +150,24 @@ console.log("cameraMoves tests passed");
     }
 }
 console.log("pull-in room test passed");
+
+// The pull-in never stalls in the middle: a steady push-in, then a glide to a
+// stop on the player. Until 3 s the camera keeps at least 30% of its average
+// speed (ease-in-out on both halves stopped dead at 2.6 s).
+{
+    const m = BUILTIN_MOVES.find((x) => x.id === "pullInPlayer");
+    for (const d0 of [1.4, 2.0, 2.6]) {
+        const c = { ...ctx(0.8, 1), d0, unit: 2 };
+        const seq = compileMove(m)(c, seeded(5));
+        const speed = (t) => {
+            const a = seq.rigAt(t), b = seq.rigAt(t + 20);
+            return Math.hypot(b.pos[0] - a.pos[0], b.pos[1] - a.pos[1], b.pos[2] - a.pos[2]) / 0.02;
+        };
+        let total = 0;
+        for (let t = 0; t < seq.duration; t += 20) total += speed(t) * 0.02;
+        const avg = total / (seq.duration / 1000);
+        for (let t = 100; t <= 3000; t += 100) assert(speed(t) >= avg * 0.3, `pull-in doesn't stall (d0 ${d0}, t ${t}: ${speed(t).toFixed(2)} vs avg ${avg.toFixed(2)})`);
+        assert(speed(seq.duration - 20) < speed(1500) * 0.1, "pull-in settles at the end");
+    }
+}
+console.log("pull-in stall test passed");

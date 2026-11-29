@@ -10,6 +10,7 @@ import { mountNewGamePanel } from "./titleNewGame.js";
 import { mountOptionsPanel } from "./titleOptions.js";
 import { mountSetupPanel } from "./titleSetup.js";
 import { escapeHtml } from "./titleUtils.js";
+import { mountUpdateToast } from "./titleUpdate.js";
 
 export const TITLE_SCREEN_ID = "dangan-title-screen";
 
@@ -135,6 +136,8 @@ export function showTitleScreen({
         // CONTINUE point there once per visit.
         let setupNeedsAttention = false;
         let setupReminderShown = false;
+        // The "update available" toast, once the check has run (below).
+        let updateToast = null;
 
         const setActive = (index, { silent = false } = {}) => {
             const next = (index + items.length) % items.length;
@@ -210,6 +213,7 @@ export function showTitleScreen({
             leaving = true;
             root.classList.add("is-leaving");
             document.removeEventListener("keydown", onKey, true);
+            updateToast?.destroy?.();
             await new Promise((r) => setTimeout(r, EXIT_DURATION_MS));
             unmountPanel();
             root.remove();
@@ -343,6 +347,10 @@ export function showTitleScreen({
             // the title screen; default actions such as typing still happen.
             ev.stopPropagation();
 
+            // On a focused toast button, Enter / Space press it (they would
+            // otherwise choose a menu item); the title's keys stay out of it.
+            if (ev.target?.closest?.(".dgn-title-toast") && !confirmState) return;
+
             if (confirmState) {
                 onConfirmKey(ev);
                 return;
@@ -412,6 +420,16 @@ export function showTitleScreen({
             Promise.resolve(revealAfter).catch(() => {}).then(reveal);
         } else {
             reveal();
+        }
+
+        // "Update available": a toast in the bottom-right, if the check finds
+        // one. It never blocks the menu, and is optional like the badge below.
+        try {
+            if (services.updates && services.isUpdateCheckEnabled?.() !== false) {
+                updateToast = mountUpdateToast(root, { service: services.updates, sfx, reload: () => (services.reloadPage ? services.reloadPage() : window.location.reload()) });
+            }
+        } catch (e) {
+            console.warn("[Dangan][Title] update toast failed:", e);
         }
 
         // Count of setup requirements that are missing, on the SETUP item, and

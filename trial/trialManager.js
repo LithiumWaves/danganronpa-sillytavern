@@ -4685,6 +4685,8 @@ ${historyText}
     // 2D stage pans to the player and scales in. Resolves when it's done.
     let pullInPending = false;
     let pullInToken = 0;
+    // While it plays, a new chat line mustn't re-frame the camera (talkShot).
+    let pullInUntil = 0;
     function pullInShotOn() {
         return extensionSettings?.[extensionName]?.pullInShot !== false;
     }
@@ -4718,6 +4720,7 @@ ${historyText}
                 } catch { /* ignore */ }
             }
         }
+        pullInUntil = performance.now() + (reduced ? 300 : duration) + 200;
         if (!reduced) {
             // The stage (2D sprites) and the background (the 3D courtroom's
             // canvas lives there) come out of the dark and the blur together.
@@ -6344,6 +6347,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
     const lastTalkShot = { name: null, id: null, at: 0, lineKey: null, linesSince: 0 };
     function talkShot(name, use) {
         if (!gcp3d || !name) return false;
+        if (performance.now() < pullInUntil) return false;
         const spec = pickCameraMove(use, lastTalkShot.id);
         if (!spec) return false;
         if (!gcp3d.playMove(spec, { target: name })) return false;
@@ -6401,6 +6405,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
     // VN box showed a new line of a chat message (index.js renderCurrent).
     function onTalkLine(name, lineKey) {
         if (!trialActive || !talkMovesOn() || isDebateActive() || cutsceneDepth > 0) return;
+        if (performance.now() < pullInUntil) return;   // the pull-in is playing (3D or 2D)
         if (!name || lineKey === lastTalkShot.lineKey) return;
         lastTalkShot.lineKey = lineKey;
         // The speaker change already gave this line its shot.

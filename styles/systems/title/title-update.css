@@ -1,0 +1,171 @@
+/* =========================
+   Title screen: "update available" toast (core/title/titleUpdate.js)
+   Themed like the title's confirm box: dark card, a pink bar on top, a cut
+   corner. It sits in the bottom-right and never blocks the menu: only the
+   toast itself takes pointer events.
+   ========================= */
+
+.dgn-title-toast {
+    position: absolute;
+    right: clamp(12px, 2.4vw, 32px);
+    bottom: clamp(12px, 3vh, 32px);
+    z-index: 2;
+    width: min(340px, calc(100vw - 24px));
+    box-sizing: border-box;
+    padding: 14px 16px 16px;
+    background: #120a18;
+    border: 1px solid rgba(240, 71, 154, 0.55);
+    border-top: 6px solid var(--dgn-title-pink, #f0479a);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6), 0 0 28px rgba(240, 71, 154, 0.22);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%);
+    color: #fff;
+    font-family: "Rajdhani", sans-serif;
+    text-align: left;
+    cursor: default;
+    pointer-events: auto;
+    opacity: 0;
+    transform: translateX(calc(100% + 40px));
+    transition: transform 0.45s cubic-bezier(0.16, 0.84, 0.26, 1), opacity 0.3s ease;
+}
+
+.dgn-title-toast.is-in {
+    opacity: 1;
+    transform: none;
+}
+
+.dgn-title-toast.is-out {
+    opacity: 0;
+    transform: translateX(calc(100% + 40px));
+    pointer-events: none;
+}
+
+/* The panels fill the lower right: the toast tucks away while one is open
+   (it isn't dismissed) and comes back with the menu. */
+#dangan-title-screen.is-panel .dgn-title-toast.is-in,
+#dangan-title-screen.is-leaving .dgn-title-toast.is-in {
+    opacity: 0;
+    transform: translateX(calc(100% + 40px));
+    pointer-events: none;
+}
+
+.dgn-title-toast-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.dgn-title-toast-badge {
+    padding: 1px 8px;
+    background: var(--dgn-title-pink, #f0479a);
+    color: #fff;
+    font: 700 11px "Bruno Ace", "Orbitron", sans-serif;
+    letter-spacing: 0.14em;
+    animation: dgn-title-toast-badge 1.6s ease-in-out infinite;
+}
+
+.dgn-title-toast-title {
+    font-family: "Bruno Ace", "Orbitron", sans-serif;
+    font-size: 15px;
+    letter-spacing: 0.14em;
+}
+
+.dgn-title-toast-text {
+    margin: 0 0 14px;
+    font-size: 15px;
+    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.82);
+    overflow-wrap: anywhere;
+}
+
+.dgn-title-toast[data-state="error"] .dgn-title-toast-text {
+    color: #ff9fc6;
+}
+
+.dgn-title-toast[data-state="done"] .dgn-title-toast-text,
+.dgn-title-toast[data-state="updating"] .dgn-title-toast-text {
+    font-family: "Bruno Ace", "Orbitron", sans-serif;
+    font-size: 13px;
+    letter-spacing: 0.14em;
+    color: #fff;
+}
+
+.dgn-title-toast-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.dgn-title-toast[data-state="done"] .dgn-title-toast-actions {
+    display: none;
+}
+
+/* Pink bars pulsing while the update runs. */
+.dgn-title-toast-bars {
+    display: none;
+    gap: 5px;
+    margin: -6px 0 12px;
+}
+
+.dgn-title-toast.is-busy .dgn-title-toast-bars {
+    display: flex;
+}
+
+.dgn-title-toast-bars i {
+    width: 22px;
+    height: 6px;
+    background: var(--dgn-title-pink, #f0479a);
+    transform: skewX(-24deg);
+    animation: dgn-title-toast-bar 0.9s ease-in-out infinite;
+}
+
+.dgn-title-toast-bars i:nth-child(2) { animation-delay: 0.15s; }
+.dgn-title-toast-bars i:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes dgn-title-toast-bar {
+    0%, 100% { opacity: 0.25; }
+    50% { opacity: 1; }
+}
+
+@keyframes dgn-title-toast-badge {
+    0%, 100% { box-shadow: 0 0 0 rgba(240, 71, 154, 0); }
+    50% { box-shadow: 0 0 12px rgba(240, 71, 154, 0.9); }
+}
+
+/* Phones: a compact full-width bar at the bottom, and the menu moves up by
+   its height so it never covers a menu item. */
+@media (max-width: 600px) {
+    .dgn-title-toast {
+        left: 10px;
+        right: 10px;
+        bottom: 10px;
+        width: auto;
+        padding: 10px 12px 12px;
+    }
+
+    .dgn-title-toast-head { margin-bottom: 4px; }
+    .dgn-title-toast-text { margin-bottom: 10px; font-size: 14px; }
+
+    .dgn-title-toast-actions { flex-wrap: nowrap; }
+    .dgn-title-toast-actions .dgn-title-btn { flex: 1; padding: 8px 10px; }
+
+    #dangan-title-screen.has-update-toast .dgn-title-menu {
+        bottom: calc(clamp(48px, 14vh, 140px) + 92px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dgn-title-toast {
+        transition: opacity 0.2s ease;
+        transform: none;
+    }
+
+    .dgn-title-toast.is-out,
+    #dangan-title-screen.is-panel .dgn-title-toast.is-in,
+    #dangan-title-screen.is-leaving .dgn-title-toast.is-in {
+        transform: none;
+    }
+
+    .dgn-title-toast-badge,
+    .dgn-title-toast-bars i { animation: none; }
+}

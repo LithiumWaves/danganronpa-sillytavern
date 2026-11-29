@@ -3,6 +3,10 @@ import { saveSettingsDebounced, getRequestHeaders, eventSource, event_types } fr
 import { power_user } from "../../../power-user.js";
 // A namespace import so a SillyTavern version missing one of these doesn't stop the extension loading.
 import * as worldInfoApi from "../../../world-info.js";
+// A namespace import: getExtensionType may not exist in an older SillyTavern,
+// and a missing named export would stop this whole file from loading.
+import * as stExtensions from "../../../extensions.js";
+import { createUpdateService } from "./core/title/titleUpdate.js";
 import { openGroupById, editGroup } from "../../../group-chats.js";
 import { executeSlashCommandsWithOptions } from '../../../slash-commands.js';
 import { SlashCommandParser } from '../../../slash-commands/SlashCommandParser.js';
@@ -19412,8 +19416,17 @@ async function importTitleLorebook(file) {
     return true;
 }
 
+// "Update available" on the title screen: SillyTavern's own extension API.
+const titleUpdateService = createUpdateService({
+    folderPath: extensionFolderPath,
+    getRequestHeaders: () => getRequestHeaders(),
+    getExtensionType: (name) => stExtensions.getExtensionType?.(name),
+});
+
 function buildTitleServices() {
     return {
+        updates: titleUpdateService,
+        isUpdateCheckEnabled: () => getMonopadSetting("updateCheckEnabled") !== false,
         getSetupRows,
         countSetupProblems: async () => {
             await sillyTavernReady;

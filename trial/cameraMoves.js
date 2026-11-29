@@ -246,9 +246,13 @@ export const BUILTIN_MOVES = [
     // that settles on the player's standard framing.
     { id: "pullInPlayer", name: "Pull-in to the player", uses: ["pullIn"], weight: 1, mirror: false,
         keys: [
+            // One steady push-in, then a glide to a stop on the player. The
+            // two segments meet at the same speed (linear 1.67/2.4 s ≈ the
+            // start of "out": 3 × 0.33 / 1.4 s), so the camera never slows
+            // to a halt in the middle (it did with ease-in-out on both).
             { t: 0, yaw: [-4, 4], dist: 3.0, height: 2.0, lookHeight: 0.02 },
-            { t: 2600, yaw: 0, dist: 1.4, height: 0.35, ease: "sine" },
-            { t: 3800, dist: 1, height: 0.03, lookHeight: 0, ease: "sine" },
+            { t: 2400, yaw: 0, dist: 1.33, height: 0.35, ease: "linear" },
+            { t: 3800, dist: 1, height: 0.03, lookHeight: 0, ease: "out" },
         ] },
 
     // Debates keep the classic camera: there are no built-in debate shots.

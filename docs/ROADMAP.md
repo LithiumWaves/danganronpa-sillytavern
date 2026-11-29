@@ -340,6 +340,14 @@ picker later). Differences from the plan below:
   camera inside the model.
 - **Keys:** global keybinds are off while a minigame or cutscene is on screen (`runKeybind`).
 
+**Round 3:**
+- **Pull-in stall:** both segments used ease-in-out, so the camera stopped dead at the middle key. Now a linear
+  push-in that meets an "out" glide at the same speed (same path, same 3.8 s); `onTalkLine` / `talkShot` stay
+  out of the way while it plays. Test: no stall before 3 s.
+- **Update toast** (`core/title/titleUpdate.js`, `styles/systems/title/title-update.css`): the title screen checks
+  SillyTavern's `/api/extensions/version` and offers UPDATE NOW (`/api/extensions/update`, then a reload) or DISMISS.
+  Setting `updateCheckEnabled`.
+
 ### The original plan
 - **What the games do:** every trial ends with the crime rebuilt as a manga. Each panel has
   a blank; you pick the right picture from a pool that includes wrong ones. Wrong picks cost

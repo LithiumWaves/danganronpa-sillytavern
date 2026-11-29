@@ -110,6 +110,8 @@ export const defaultSettings = {
     bootAnimations: true,
     settingsSubtab: "audio",
     titleScreenEnabled: true,
+    // A toast on the title screen when a new version of the extension is out.
+    updateCheckEnabled: true,
     setupPulseEnabled: true,
     returningNoticeDismissed: false,
     phaseHudEnabled: true,
