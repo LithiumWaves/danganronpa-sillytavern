@@ -96,9 +96,9 @@ import { createHangmansGambitController } from "./vfx/hangmansGambit.js";
 import { createArgumentArmamentController } from "./vfx/argumentArmament.js";
 import { createScrumDebateController, buildTeams as buildScrumTeams } from "./vfx/scrumDebate.js";
 import { createMindMineController } from "./vfx/mindMine.js";
-import { createClosingArgumentController, resolveComicArt, showExplanationChoice, showArgumentEditor } from "./vfx/closingArgument.js";
+import { createClosingArgumentController, resolveComicArt, showExplainModeScreen } from "./vfx/closingArgument.js";
 import { playClosingPlayback } from "./vfx/closingArgumentPlayback.js";
-import { normalizeComic, defaultFinale, narrationScript, buildClosingNote, renderTemplate as renderClosingTemplate, SAMPLE_COMIC_RAW } from "./trial/closingArgument.js";
+import { normalizeComic, defaultFinale, narrationScript, buildClosingNote, renderTemplate as renderClosingTemplate, SAMPLE_COMIC_RAW, compileExplanation, buildCondensePrompt, trimNote, explainModeFrom } from "./trial/closingArgument.js";
 import { BUNDLED_ITEM_SPRITES } from "./items/bundledItemSprites.js";
 import { createChooseCharacterController } from "./vfx/chooseCharacter.js";
 import { createIntroduceCharacterController } from "./vfx/introduceCharacter.js";
@@ -116,7 +116,7 @@ import { pickCg, showCgByBgName, showCgFromCssUrl, showCgPicker } from "./overwo
 import { buildRoomContextPrompt, resolveRoomLabel, ROOM_CONTEXT_PROMPT_KEY } from "./overworld/roomContextPrompt.js";
 import { isPresenceExtensionPresent } from "./overworld/roomPresence.js";
 import { PRESENCE_URL, PROME_URL, countSetupProblems, countSetupReminders, evaluateSetup } from "./core/setup/setupChecks.js";
-import { configureMinigameSessions, createSkipToken, installSkipKeyHandler, pushSkippable, runSkippableSequence } from "./core/skip/skipRegistry.js";
+import { configureMinigameSessions, createSkipToken, getTopSkippable, installSkipKeyHandler, pushSkippable, runSkippableSequence } from "./core/skip/skipRegistry.js";
 import { confirmLeaveMinigame } from "./core/skip/leaveConfirm.js";
 import { createPlayerInset } from "./core/ui/playerInset.js";
 import { createExpressionPicker } from "./core/ui/expressionPicker.js";
@@ -2479,8 +2479,6 @@ const DEBATE_RULE_SELECTS = [
     ["dangan_silence_reply_lines", "silenceReplyLines", "generic", "ai"],
     ["dangan_silence_self_lines", "silenceSelfLines", "generic", "ai"],
     ["dangan_closing_art", "closingArgumentArt", "composed", "imagegen"],
-    ["dangan_closing_writer", "closingExplainWriter", "me", "ai"],
-    ["dangan_closing_delivery", "closingExplainDelivery", "chat", "note"],
 ];
 
 function getTruthBulletsSnapshot() {
@@ -12282,6 +12280,9 @@ const CLOSING_SFX = {
     panel: "ui/message-move.wav",
     shatter: "trial/screenbreak.mp3",
     complete: "minigames/submission.wav",
+    throw: "minigames/movement.wav",
+    ring: "minigames/hangmans-gambit-light-sheen.wav",
+    flash: "trial/linebreak.mp3",
 };
 function playClosingSfx(name) {
     const file = CLOSING_SFX[name];
@@ -12336,11 +12337,17 @@ async function resolveClosingArt(art) {
     if (art.kind === "sprite" || art.kind === "silhouette") {
         const names = art.who?.length ? art.who : [art.ref];
         const player = getActivePersonaName();
+        // The frame's expression when the sprite has it, else neutral.
+        const labels = [...new Set([art.kind === "sprite" ? art.expression : "", "neutral"].filter(Boolean))];
         out.sprites = await Promise.all(names.slice(0, 2).map(async (name) => {
             const isPlayer = player && normalizeName(name) === normalizeName(player);
-            const url = isPlayer
-                ? await getPlayerSpriteUrlForTrial("neutral")
-                : await getSpriteUrl(name, "neutral").catch(() => null);
+            let url = null;
+            for (const label of labels) {
+                url = isPlayer
+                    ? await getPlayerSpriteUrlForTrial(label)
+                    : await getSpriteUrl(name, label).catch(() => null);
+                if (url) break;
+            }
             return { name, url, silhouette: art.kind === "silhouette" };
         }));
     }
@@ -12456,94 +12463,62 @@ function focusChatInput() {
     input?.focus?.();
 }
 
-async function writeClosingSummary(comic) {
-    const prompt = renderClosingTemplate(closingPromptTemplate("closingSummaryPromptTemplate", "closingSummary"), {
+// A short note from a long argument (the player's own words, or the comic's
+// narration): one quick hidden call, or the words trimmed if it fails.
+async function condenseClosingArgument(text) {
+    const prompt = buildCondensePrompt(closingPromptTemplate("closingCondensePromptTemplate", "closingCondense"), {
+        text,
         playerName: getActivePersonaName() || "the protagonist",
-        culprit: comic.culprit || "the culprit",
-        narration: narrationScript(comic),
-        caseTruth: caseTruthFor("closingArgument"),
     });
     try {
-        const out = String(await generateWithConfiguredSource("closingArgumentLineSource", prompt, { maxTokens: 700, temperature: 0.75 }) || "");
-        return out.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, "").trim();
+        const out = String(await generateWithConfiguredSource("closingArgumentLineSource", prompt, { maxTokens: 360, temperature: 0.4 }) || "")
+            .replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, "").trim();
+        if (out.length > 20) return out;
     } catch (err) {
-        console.warn("[Dangan] Closing Argument summary failed:", err);
-        return "";
+        console.warn("[Dangan] Closing Argument condense failed:", err);
     }
+    return trimNote(text, 600);
 }
 
-// After the playback and the pull-in: how the argument reaches the chat.
-async function runClosingExplanation(comic, { forceAsk = false } = {}) {
+function closingExplainMode() {
+    return explainModeFrom({
+        closingExplainMode: getMonopadSetting("closingExplainMode"),
+        closingExplainWriter: getMonopadSetting("closingExplainWriter"),
+        closingExplainDelivery: getMonopadSetting("closingExplainDelivery"),
+    });
+}
+
+// After the playback and the pull-in: what reaches the chat.
+//   self-note     the player's words, condensed, as a hidden note; their turn
+//   self-message  the player's words, sent as their message
+//   ai            the comic's narration, condensed, as a hidden note; their turn
+async function finishClosingExplanation(comic, mode, playback) {
     const replies = Math.max(1, Math.min(10, Number(getMonopadSetting("closingNoteReplies")) || 3));
-    let writer = getMonopadSetting("closingExplainWriter") === "ai" ? "ai" : "me";
-    let delivery = getMonopadSetting("closingExplainDelivery") === "note" ? "note" : "chat";
-    if (forceAsk || getMonopadSetting("closingExplainAsk") !== false) {
-        const pick = await showExplanationChoice({ writer, delivery, replies });
-        if (!pick) return false;
-        ({ writer, delivery } = pick);
-        setMonopadSetting("closingExplainWriter", writer);
-        setMonopadSetting("closingExplainDelivery", delivery);
-        if (pick.dontAsk) setMonopadSetting("closingExplainAsk", false);
-    }
     const player = getActivePersonaName();
     const culprit = comic.culprit;
-    const note = (mode, text = "") => setTimedPromptNote("dangan_closing_argument",
-        buildClosingNote({ mode, text, culprit, player }), replies);
-
-    let text = "";
-    if (writer === "ai") {
-        const loading = showMinigameLoadingState("Writing your closing argument");
-        text = await writeClosingSummary(comic);
-        loading?.hide?.();
-        if (!text) text = narrationScript(comic).replace(/^Act \d+:$/gm, "").replace(/\n+/g, " ").trim();
-        text = await showArgumentEditor({
-            title: delivery === "chat" ? "Your closing argument" : "The case, as a hidden note",
-            text,
-            confirmLabel: delivery === "chat" ? "SEND" : "USE IT",
-            regenerate: () => writeClosingSummary(comic),
-        });
-        if (!text) return false;
-    } else if (delivery === "note") {
-        text = await showArgumentEditor({
-            title: "Your closing argument",
-            placeholder: "Lay out the whole case: how it started, what the culprit did, how they covered it up…",
-            confirmLabel: "USE IT",
-        });
-        if (!text) return false;
-    }
-
-    if (delivery === "note") {
-        // Not posted: the next replies know the whole case, and it's the
-        // player's turn to speak right away.
-        note("note", text);
-        focusChatInput();
-        window.toastr?.info?.(`The class knows the whole case for the next ${replies} replies. Your turn.`, "Closing Argument", { timeOut: 5000 });
-        return true;
-    }
-    note("chat");
-    if (writer === "ai") {
-        await executeSlashCommandsWithOptions(`/send ${text.replace(/\|/g, "\\|")}`, { handleParserErrors: true });
+    const own = compileExplanation(comic, playback?.lines || [], playback?.finale || "");
+    if (mode === "self-message" && own) {
+        setTimedPromptNote("dangan_closing_argument", buildClosingNote({ mode: "chat", culprit, player }), replies);
+        await executeSlashCommandsWithOptions(`/send ${own.replace(/\|/g, "\\|")}`, { handleParserErrors: true });
         await executeSlashCommandsWithOptions("/trigger await=false", { handleParserErrors: true });
         return true;
     }
-    // Explain it yourself in chat.
-    const notif = document.createElement("div");
-    notif.id = "dangan-closing-notif";
-    notif.className = "dangan-trial-notification rebuttal-active";
-    notif.innerHTML = `<div class="dangan-trial-notif-content"><div class="rebuttal-header">CLOSING ARGUMENT</div>
-        <div class="rebuttal-prompt">Explain the whole case in chat…</div></div>`;
-    document.getElementById("dangan-closing-notif")?.remove();
-    document.body.appendChild(notif);
-    const onSend = () => { notif.remove(); eventSource.removeListener(event_types.MESSAGE_SENT, onSend); };
-    eventSource.on(event_types.MESSAGE_SENT, onSend);
+    // A note: the player's own words, or (AI, or nothing typed) the narration.
+    const source = mode !== "ai" && own ? own : narrationScript(comic).replace(/^Act \d+:$/gm, "").replace(/\n+/g, " ").trim();
+    const loading = showMinigameLoadingState("The class takes it in");
+    let note = "";
+    try { note = await condenseClosingArgument(source); } finally { loading?.hide?.(); }
+    setTimedPromptNote("dangan_closing_argument", buildClosingNote({ mode: "summary", text: note, culprit, player }), replies);
     focusChatInput();
+    window.toastr?.info?.("The class has heard the whole case. Your turn.", "Closing Argument", { timeOut: 4500 });
     return true;
 }
 
 let closingArgumentBusy = false;
 
-// The whole Closing Argument: comic → playback → pull-in → explanation.
-// `comic` given (the test) skips generation.
+// The whole Closing Argument: the comic → how to explain it → the playback
+// (the explanation) → the pull-in → what reaches the chat. `comic` given
+// (the test) skips generation; `playbackOnly` skips the comic.
 async function startClosingArgument({ comic = null, art = null, hearts = null, time = null, playbackOnly = false } = {}) {
     if (closingArgumentBusy || !closingArgumentController) return false;
     closingArgumentBusy = true;
@@ -12579,14 +12554,25 @@ async function startClosingArgument({ comic = null, art = null, hearts = null, t
             if (!result?.won) return false;
             awardXp(XP_REWARDS.closingArgument ?? 25, "closing argument completed");
         }
-        await playClosingPlayback({
+
+        let mode = closingExplainMode();
+        if (getMonopadSetting("closingExplainAsk") !== false) {
+            const pick = await showExplainModeScreen({ mode });
+            if (pick) {
+                mode = pick.mode;
+                setMonopadSetting("closingExplainMode", mode);
+                if (pick.dontAsk) setMonopadSetting("closingExplainAsk", false);
+            }
+        }
+        const playback = await playClosingPlayback({
             comic,
+            mode,
             getSpriteUrl: (name, label) => getSpriteUrl(name, label).catch(() => null),
             getPlayerSpriteUrl: getPlayerSpriteUrlForTrial,
             playSfx: playClosingSfx,
         });
         await trialManager?.playPullInToPlayer?.({ force: true });
-        if (!playbackOnly) await runClosingExplanation(comic);
+        if (!playbackOnly) await finishClosingExplanation(comic, mode, playback);
         return true;
     } finally {
         closingArgumentBusy = false;
@@ -12918,6 +12904,8 @@ function applySettingsTabUI() {
     if (closingLineSourceSelect) {
         closingLineSourceSelect.value = tab.closingArgumentLineSource || defaultSettings.closingArgumentLineSource;
     }
+    const closingModeSelect = document.getElementById("dangan_closing_mode");
+    if (closingModeSelect) closingModeSelect.value = closingExplainMode();
     const closingStyleInput = document.getElementById("dangan_closing_image_style");
     if (closingStyleInput && document.activeElement !== closingStyleInput) {
         closingStyleInput.value = tab.closingArgumentImageStyle ?? defaultSettings.closingArgumentImageStyle;
@@ -15823,6 +15811,9 @@ $(".monopad-icon").on("mouseenter", function () {
             const nextSource = String(this.value || "").trim();
             setMonopadSetting("closingArgumentLineSource", ["main", "openrouter", "profile"].includes(nextSource) ? nextSource : defaultSettings.closingArgumentLineSource);
             applySettingsTabUI();
+        });
+        $("#dangan_closing_mode").on("change", function () {
+            setMonopadSetting("closingExplainMode", explainModeFrom({ closingExplainMode: String(this.value || "") }));
         });
         $("#dangan_closing_image_style").on("input change", function () {
             setMonopadSetting("closingArgumentImageStyle", String(this.value || "").trim());
@@ -21030,6 +21021,10 @@ function runKeybind(binding, target) {
     if (keybindCaptureId || !binding) return false;
     if (isTypingTarget(target)) return false;
     if (document.getElementById(TITLE_SCREEN_ID)) return false;
+    // Minigames and cutscenes own the keyboard: E turns a Closing Argument
+    // page, it mustn't also open the expression picker.
+    const top = getTopSkippable();
+    if (top && (top.kind === "minigame" || top.kind === "cutscene")) return false;
     const action = actionForBinding(getKeybinds(), binding);
     if (!action) return false;
     try { return KEYBIND_RUNNERS[action]?.() !== false; } catch (e) {

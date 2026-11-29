@@ -119,6 +119,8 @@ async function loadModel(url) {
         root.position.set(-centre.x, -box.min.y, -centre.z);
         holder.add(root);
         holder.scale.setScalar(ROOM_RADIUS / radius);
+        // The room's height in scene units, so camera moves stay inside it.
+        holder.userData.roomHeight = size.y * (ROOM_RADIUS / radius);
 
         // Game-rip rooms have their lighting baked into the textures; lit PBR
         // materials come out dark or shiny, so render everything unlit.
@@ -923,9 +925,17 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             // One scratch rig per move (chApply copies out of it), so a
             // running move allocates no vectors per frame.
             const scratch = { pos: new THREE.Vector3(), look: new THREE.Vector3(), roll: 0, fov: cfg.fov };
+            // Keep the camera inside the courtroom model: a far or high key
+            // must never put it behind a wall or above the ceiling.
+            const maxR = ROOM_RADIUS * 0.85;
+            const maxY = (model.userData?.roomHeight || Infinity) * 0.85;
             const rigAt = (t) => {
                 const p = seq.rigAt(t);
-                scratch.pos.set(p.pos[0], p.pos[1], p.pos[2]);
+                let [px, py, pz] = p.pos;
+                const r = Math.hypot(px, pz);
+                if (r > maxR) { px *= maxR / r; pz *= maxR / r; }
+                if (py > maxY) py = maxY;
+                scratch.pos.set(px, py, pz);
                 scratch.look.set(p.look[0], p.look[1], p.look[2]);
                 scratch.roll = p.roll || 0;
                 scratch.fov = p.fov;

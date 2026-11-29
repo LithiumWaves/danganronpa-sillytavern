@@ -246,9 +246,9 @@ export const BUILTIN_MOVES = [
     // that settles on the player's standard framing.
     { id: "pullInPlayer", name: "Pull-in to the player", uses: ["pullIn"], weight: 1, mirror: false,
         keys: [
-            { t: 0, yaw: [-4, 4], dist: 4.6, height: 2.6, lookHeight: 0.02 },
-            { t: 3600, yaw: 0, dist: 1.5, height: 0.4, ease: "sine" },
-            { t: 5400, dist: 1, height: 0.03, lookHeight: 0, ease: "sine" },
+            { t: 0, yaw: [-4, 4], dist: 3.0, height: 2.0, lookHeight: 0.02 },
+            { t: 2600, yaw: 0, dist: 1.4, height: 0.35, ease: "sine" },
+            { t: 3800, dist: 1, height: 0.03, lookHeight: 0, ease: "sine" },
         ] },
 
     // Debates keep the classic camera: there are no built-in debate shots.

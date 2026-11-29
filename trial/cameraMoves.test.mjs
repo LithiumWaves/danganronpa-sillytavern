@@ -133,3 +133,20 @@ assert(BUILTIN_MOVES.every((m) => !m.uses.some((u) => u.startsWith("debate"))), 
 }
 
 console.log("cameraMoves tests passed");
+
+// The pull-in starts high and far but inside the courtroom (radius 10,
+// walls at the edge): never past 85% of the room, even with a long framing.
+{
+    const m = BUILTIN_MOVES.find((x) => x.id === "pullInPlayer");
+    assert(m && m.uses.includes("pullIn"), "pull-in exists");
+    for (const d0 of [1.4, 2.0, 2.6]) {
+        const c = { ...ctx(0.8, 1), d0, unit: 2 };
+        const seq = compileMove(m)(c, seeded(3));
+        assert(seq.duration <= 4000, "pull-in is quick");
+        for (let t = 0; t <= seq.duration; t += 100) {
+            const r = seq.rigAt(t);
+            assert(Math.hypot(r.pos[0], r.pos[2]) <= 8.5, `pull-in inside the room (d0 ${d0}, t ${t})`);
+        }
+    }
+}
+console.log("pull-in room test passed");

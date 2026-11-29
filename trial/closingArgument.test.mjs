@@ -2,6 +2,7 @@ import {
     normalizeComic, normalizeArt, matchCast, createPlayState, placePanel, isLocked, rightNeeded,
     nextOpenPage, splitHighlights, plainNarration, narrationScript, buildClosingNote, renderTemplate,
     SAMPLE_COMIC_RAW, DEFAULT_COMIC_PROMPT, MAX_PAGES, MAX_DECOYS,
+    PAGE_LAYOUTS, pickPageLayout, cellCentre, compileExplanation, buildCondensePrompt, trimNote, explainModeFrom,
 } from "./closingArgument.js";
 
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
@@ -101,6 +102,51 @@ const comic = normalizeComic(SAMPLE_COMIC_RAW, { cast, player: "Shuichi Saihara"
     assert(!buildClosingNote({ mode: "chat" }).includes('"""'), "chat mode doesn't repeat the text");
     assert(renderTemplate("{{a}} {{b}}", { a: 1 }) === "1 {{b}}", "template");
     assert(DEFAULT_COMIC_PROMPT.includes("{{caseTruth}}"), "comic prompt has the truth slot");
+}
+
+// Page layouts: every polygon inside the page, the blank never first, every
+// frame placed exactly once.
+{
+    for (const [n, opts] of Object.entries(PAGE_LAYOUTS)) {
+        for (const cells of opts) {
+            assert(cells.length === Number(n), `layout ${n} has ${n} cells`);
+            for (const poly of cells) assert(poly.length >= 3 && poly.every(([x, y]) => x >= 0 && x <= 100 && y >= 0 && y <= 100), "cells inside the page");
+        }
+    }
+    for (let frames = 0; frames <= 6; frames += 1) {
+        for (let i = 0; i < 9; i += 1) {
+            const page = { frames: Array.from({ length: frames }, () => ({})) };
+            const l = pickPageLayout(page, i);
+            assert(l.blank > 0 && l.blank < l.cells.length, "blank never first");
+            const used = l.frameOf.filter((f) => f >= 0);
+            assert(l.frameOf[l.blank] === -1 && new Set(used).size === used.length, "frames placed once");
+            assert(used.length === l.cells.length - 1, "every other cell has a frame");
+        }
+    }
+    const [cx, cy] = cellCentre([[0, 0], [10, 0], [10, 20], [0, 20]]);
+    assert(cx === 5 && cy === 10, "cell centre");
+}
+
+// New art fields.
+{
+    const a = normalizeArt({ kind: "sprite", ref: "Ryoma", sfx: "KICK!<b>", expression: "Shocked", shot: "close" }, { cast });
+    assert(a.sfx === "KICK!b" && a.expression === "shocked" && a.shot === "close", "sfx, expression, shot");
+    assert(normalizeArt({ kind: "item", ref: "x", shot: "zoom" }).shot === "wide", "unknown shot falls back");
+}
+
+// The player's own explanation.
+{
+    const lines = comic.pages.map((_, i) => (i === 0 ? ["It began at the show.", ""] : i === 2 ? ["The lid was moved."] : []));
+    const out = compileExplanation(comic, lines, "Am I wrong, Kirumi?");
+    assert(out.split("\n\n").length === 3 && out.startsWith("It began at the show.") && out.endsWith("Am I wrong, Kirumi?"), "paragraphs per act");
+    assert(buildCondensePrompt("", { text: "abc", playerName: "S" }).includes("abc"), "condense prompt");
+    const long = "One sentence here. ".repeat(60);
+    const t = trimNote(long, 100);
+    assert(t.length <= 101 && t.endsWith("."), "trimmed at a sentence");
+    assert(explainModeFrom({ closingExplainWriter: "ai" }) === "ai", "old ai");
+    assert(explainModeFrom({ closingExplainWriter: "me", closingExplainDelivery: "chat" }) === "self-message", "old me+chat");
+    assert(explainModeFrom({}) === "self-note", "default");
+    assert(buildClosingNote({ mode: "summary", text: "short" }).includes("short"), "summary note");
 }
 
 console.log("closingArgument tests passed");

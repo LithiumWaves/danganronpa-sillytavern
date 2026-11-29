@@ -326,6 +326,20 @@ picker later). Differences from the plan below:
   Argument, an NSD/MPD refute or agree, and a Rebuttal Showdown win (via `pullInPending` and
   `resumeAfterActivity`). 2D: a zoom on the stage. Setting **pullInShot**; `/trialpullin`.
 
+**Round 2 (the user's review):**
+- **Look:** rebuilt from a frame-by-frame study of the V3 videos. `vfx/closingArgumentArt.js` draws
+  the pages (V3-style polygon cells, `PAGE_LAYOUTS` / `pickPageLayout` in
+  `trial/closingArgument.js`) and the manga panel art (shots, expressions, sound effects, the
+  culprit as a dark figure with red eyes), plus the SVG pieces (splats, hearts, the STOCK arrow,
+  chains). The HUD sits on a 16:9 stage, with a portrait layout for phones.
+- **The explanation is the playback:** modes `self-note`, `self-message` and `ai`
+  (`closingExplainMode`). Self modes narrate page by page through an input; the note is condensed
+  by `closingCondensePromptTemplate`. Replaces the old choice screen after the playback.
+- **Finale:** the culprit reveal, then a canvas glass shatter (`crackWeb`) around "COMPLETE".
+- **Pull-in:** about 3.8 s, starts inside the room, and `courtroom3d.playMove` keeps every move's
+  camera inside the model.
+- **Keys:** global keybinds are off while a minigame or cutscene is on screen (`runKeybind`).
+
 ### The original plan
 - **What the games do:** every trial ends with the crime rebuilt as a manga. Each panel has
   a blank; you pick the right picture from a pool that includes wrong ones. Wrong picks cost

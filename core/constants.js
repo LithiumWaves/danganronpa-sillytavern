@@ -4,7 +4,7 @@ import { DEFAULT_RULES_PROMPT_TEMPLATE, DEFAULT_RULE_CHECK_TEMPLATE, DEFAULT_RUL
 import { DEFAULT_PENALTY_NOTE_TEMPLATE, DEFAULT_RELENT_NOTE_TEMPLATE } from "./case/casePrompts.js";
 import { DEFAULT_EVENT_MARKER_TEMPLATE, DEFAULT_EVENT_PROPOSAL_TEMPLATE } from "./events/groupEvents.js";
 import { DEFAULT_WORLD_TRUTH_TEMPLATE } from "./world/worldTruth.js";
-import { DEFAULT_COMIC_PROMPT, DEFAULT_SUMMARY_PROMPT } from "../trial/closingArgument.js";
+import { DEFAULT_COMIC_PROMPT, DEFAULT_CONDENSE_PROMPT } from "../trial/closingArgument.js";
 export const extensionName = "danganronpa-extension";
 
 function normalizeWebExtensionPath(pathname = "") {
@@ -190,7 +190,7 @@ export const defaultSettings = {
     mpdPromptTemplate: "",
     rsPromptTemplate: "",
     closingArgumentPromptTemplate: "",
-    closingSummaryPromptTemplate: "",
+    closingCondensePromptTemplate: "",
     // Closing Argument: panel art ("composed" from sprites and backgrounds,
     // or "imagegen" through SillyTavern's Image Generation), the style
     // prefix for generated panels, and the explanation defaults (who writes
@@ -198,8 +198,9 @@ export const defaultSettings = {
     // replies the hidden note lasts).
     closingArgumentArt: "composed",
     closingArgumentImageStyle: "black-and-white manga panel, Danganronpa V3 style, dramatic inking, screentone shading",
-    closingExplainWriter: "me",
-    closingExplainDelivery: "chat",
+    // How the comic is explained: "self-note" (you narrate; a short note
+    // follows), "self-message" (you narrate; sent as your message), "ai".
+    closingExplainMode: "self-note",
     closingExplainAsk: true,
     closingNoteReplies: 3,
     // The pull-in to the player after a debate, a showdown or the Closing Argument is won.
@@ -362,7 +363,7 @@ export const defaultSettings = {
 
 export const DEFAULT_TRIAL_PROMPT_TEMPLATES = {
     closingArgument: DEFAULT_COMIC_PROMPT,
-    closingSummary: DEFAULT_SUMMARY_PROMPT,
+    closingCondense: DEFAULT_CONDENSE_PROMPT,
     nsd: `You are {{speakerName}}.
 
 Write the next spoken line for a Danganronpa-style Non-stop Debate.

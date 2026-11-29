@@ -16,7 +16,8 @@ export const ART_KINDS = Object.freeze(["location", "sprite", "silhouette", "ite
 export const MIN_PAGES = 4;
 export const MAX_PAGES = 10;
 export const MAX_DECOYS = 6;
-export const MAX_FRAMES = 3;
+export const MAX_FRAMES = 4;
+export const SHOTS = Object.freeze(["close", "medium", "wide"]);
 
 const text = (v, max = 400) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -53,6 +54,11 @@ export function normalizeArt(raw, { cast = [], culprit = "" } = {}) {
         who,
         location: text(a.location, 120),
         imagePrompt: text(a.imagePrompt, 300),
+        // Manga dressing: an onomatopoeia drawn over the panel, the sprite's
+        // expression, and how close the shot is.
+        sfx: text(a.sfx, 16).replace(/[^\p{L}\p{N}!?.\- ]/gu, ""),
+        expression: text(a.expression, 30).toLowerCase(),
+        shot: SHOTS.includes(a.shot) ? a.shot : (kind === "sprite" || kind === "silhouette" ? "medium" : "wide"),
     };
 }
 
@@ -230,16 +236,10 @@ Culprit: the person the evidence points to (the case truth above, if given).
 
 Write 6 to 9 pages in time order, grouped into 3 to 5 acts. Each page is one beat of the crime: a few frames that set it up, and ONE blank the player must fill with the right panel. The blank asks a short question about that beat ("What was used as a partition in the piranha tank?"); its answer is a short panel name (2-5 words, "Glass tank lid") taken from the evidence. Narration is 1-3 lines in {{playerName}}'s voice, past tense, with key words in [[double brackets]]. Refer to the culprit only as "the culprit" until the finale. Add 4 to 6 decoy panels: plausible pictures from the case that answer no blank.
 
-Art for frames and panels: {"kind": "location" | "sprite" | "silhouette" | "item" | "text", "ref": room name, character name or object, "who": [characters in it], "imagePrompt": one sentence describing the picture}. The culprit is always "silhouette".
+Each page has 1 to 4 frames. Art for frames and panels: {"kind": "location" | "sprite" | "silhouette" | "item" | "text", "ref": room name, character name or object, "who": [characters in it], "location": the room it happens in, "shot": "close" | "medium" | "wide", "expression": the character's face (shocked, angry, sad, smug, scared, determined...), "sfx": an optional manga sound effect for dramatic frames (SPLOOSH, DUN DUN, KICK, WOOSH, THUD, TAP, CHOMP), "imagePrompt": one sentence describing the picture}. The culprit is always "silhouette".
 
 Answer with JSON only:
 {"culprit": "Name", "culpritTitle": "the Ultimate ...", "pages": [{"act": 1, "frames": [{"caption": "...", "art": {...}}], "question": "...?", "answer": {"name": "...", "art": {...}}, "narration": ["..."]}], "decoys": [{"name": "...", "art": {...}}], "finale": "That's the whole story. Am I wrong, [[Name, the Ultimate ...]]!?"}`;
-
-export const DEFAULT_SUMMARY_PROMPT = `You are {{playerName}} at the end of a Danganronpa class trial, delivering the closing argument to the whole courtroom. Retell the case below in first person, as one passionate speech of 120-220 words: how it began, what the culprit did step by step, how they covered it up, ending by naming {{culprit}} directly. Plain prose, no lists, no stage directions, no quotation marks around the whole speech.
-
-THE CASE AS REBUILT
-{{narration}}
-{{caseTruth}}`;
 
 export function renderTemplate(tpl, vars = {}) {
     return String(tpl || "").replace(/\{\{(\w+)\}\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
@@ -254,7 +254,9 @@ export function buildClosingNote({ mode = "chat", text: body = "", culprit = "",
         "[CLOSING ARGUMENT]",
         mode === "note"
             ? `${who} has just delivered the closing argument, laying out the whole case from start to finish:\n"""${text(body, 3000)}"""`
-            : `${who} is delivering (or has just delivered) the closing argument in their message: the whole case, laid out from start to finish.`,
+            : mode === "summary"
+                ? `${who} has just delivered the closing argument out loud, retelling the whole case from start to finish. In short:\n"""${text(body, 900)}"""`
+                : `${who} is delivering (or has just delivered) the closing argument in their message: the whole case, laid out from start to finish.`,
         culprit ? `It names ${culprit} as the culprit.` : "",
         "React in character to the full picture: shock, grief, the pieces finally fitting together.",
         culprit ? `${culprit} responds: denial, a last struggle, or breaking down and confessing.` : "",
@@ -301,3 +303,93 @@ export const SAMPLE_COMIC_RAW = {
         { name: "Wet magic cape", art: { kind: "item", ref: "Cape" } },
     ],
 };
+
+// ── Page layouts ───────────────────────────────────────────────────────
+// V3-style comic pages: cells as polygons in page percentages (x, y), the
+// black gutters built in. Cell 0 is read first (manga order: the right
+// strip or the top right), then right to left, top to bottom.
+export const PAGE_LAYOUTS = Object.freeze({
+    2: [
+        [[[47, 1], [99, 1], [99, 99], [43, 99]], [[1, 1], [45.5, 1], [41.5, 99], [1, 99]]],
+    ],
+    3: [
+        [[[72, 1], [99, 1], [99, 99], [70, 99]], [[1, 1], [70.5, 1], [69.5, 47], [1, 53]], [[1, 55], [69.4, 49], [68.5, 99], [1, 99]]],
+        [[[45, 1], [99, 1], [99, 56], [47, 62]], [[1, 1], [43, 1], [45, 62.5], [1, 66]], [[1, 68], [99, 58], [99, 99], [1, 99]]],
+        [[[60, 1], [99, 1], [99, 99], [52, 99]], [[1, 1], [58, 1], [54, 48], [1, 52]], [[1, 54], [53.6, 50], [50, 99], [1, 99]]],
+    ],
+    4: [
+        [[[74, 1], [99, 1], [99, 99], [72.5, 99]], [[36, 1], [72.5, 1], [71.8, 40], [38, 37]], [[1, 1], [34.5, 1], [36.5, 37], [1, 43]], [[1, 45], [37, 39], [71.5, 42], [70.8, 99], [1, 99]]],
+        [[[62, 1], [99, 1], [99, 44], [62, 44]], [[62, 46], [99, 46], [99, 99], [62, 99]], [[1, 1], [60, 1], [60, 66], [1, 58]], [[1, 60], [60, 68], [60, 99], [1, 99]]],
+        [[[52, 1], [99, 1], [99, 50], [56, 55]], [[1, 1], [50, 1], [54, 55.5], [1, 60]], [[57.5, 57], [99, 52], [99, 99], [61, 99]], [[1, 62], [55.5, 57.5], [59, 99], [1, 99]]],
+    ],
+    5: [
+        [[[76, 1], [99, 1], [99, 99], [74.5, 99]], [[38, 1], [74.5, 1], [73.8, 48], [39, 52]], [[1, 1], [36.5, 1], [37.5, 52], [1, 56]], [[39, 54], [73.7, 50], [73, 99], [40, 99]], [[1, 58], [37.6, 54], [38.5, 99], [1, 99]]],
+        [[[68, 1], [99, 1], [99, 47], [66, 50]], [[35, 1], [66.5, 1], [64.5, 50], [33, 52]], [[1, 1], [33.5, 1], [31.5, 52], [1, 54]], [[45, 54], [99, 49], [99, 99], [48, 99]], [[1, 56], [43.5, 54], [46.5, 99], [1, 99]]],
+    ],
+});
+
+// A page's layout: its cells, which cell is the blank, and which frame
+// (by index) goes in every other cell. Deterministic per page index.
+export function pickPageLayout(page, index = 0) {
+    const n = Math.max(2, Math.min(5, (page?.frames?.length || 0) + 1));
+    const options = PAGE_LAYOUTS[n];
+    const cells = options[index % options.length];
+    // The blank never takes the first cell (the act title lives there on
+    // an act's first page) and moves around from page to page.
+    const blank = 1 + ((index * 2 + 1) % (n - 1));
+    const frameOf = [];
+    let f = 0;
+    for (let c = 0; c < n; c += 1) frameOf.push(c === blank ? -1 : f++);
+    return { cells, blank, frameOf };
+}
+
+// The centre of a polygon (for the reticle and the effects).
+export function cellCentre(poly) {
+    const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+    return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+}
+
+// ── Explanation ────────────────────────────────────────────────────────
+// The player's own lines, page by page ([[line, …], …] plus the finale),
+// as paragraphs: one per act.
+export function compileExplanation(comic, pageLines = [], finale = "") {
+    const acts = new Map();
+    comic.pages.forEach((p, i) => {
+        const lines = (pageLines[i] || []).map((l) => text(l, 600)).filter(Boolean);
+        if (!lines.length) return;
+        if (!acts.has(p.act)) acts.set(p.act, []);
+        acts.get(p.act).push(...lines);
+    });
+    const paras = [...acts.values()].map((ls) => ls.join(" "));
+    const end = text(finale, 300);
+    if (end) paras.push(end);
+    return paras.join("\n\n");
+}
+
+export const DEFAULT_CONDENSE_PROMPT = `Condense this closing argument from a Danganronpa class trial into a short note of 3 to 5 sentences: what happened, in order, and who the culprit is. Keep the speaker's conclusions; add nothing. Plain prose, no lists, no quotation marks.
+
+SPEAKER: {{playerName}}
+CLOSING ARGUMENT:
+{{text}}`;
+
+export function buildCondensePrompt(template, { text: body = "", playerName = "" } = {}) {
+    return renderTemplate(template || DEFAULT_CONDENSE_PROMPT, { text: text(body, 6000), playerName: playerName || "the protagonist" });
+}
+
+// A note's fallback when the condense call fails: the words, trimmed.
+export function trimNote(body, max = 600) {
+    const t = text(body, 10000);
+    if (t.length <= max) return t;
+    const cut = t.slice(0, max);
+    const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+    return (end > max * 0.5 ? cut.slice(0, end + 1) : `${cut.trimEnd()}…`);
+}
+
+export const EXPLAIN_MODES = Object.freeze(["self-note", "self-message", "ai"]);
+// Old saves stored who + how; map them onto the three modes.
+export function explainModeFrom(settings = {}) {
+    if (EXPLAIN_MODES.includes(settings.closingExplainMode)) return settings.closingExplainMode;
+    if (settings.closingExplainWriter === "ai") return "ai";
+    if (settings.closingExplainDelivery === "chat" && settings.closingExplainWriter === "me") return "self-message";
+    return "self-note";
+}

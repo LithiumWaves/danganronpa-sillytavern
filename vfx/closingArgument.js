@@ -1,55 +1,27 @@
 // vfx/closingArgument.js
 //
-// Closing Argument (Danganronpa V3): the comic minigame, the explanation
-// choice screen and the text dialogs that follow it. The rules live in
-// trial/closingArgument.js; the playback in vfx/closingArgumentPlayback.js.
+// Closing Argument (Danganronpa V3): the comic minigame and the screen that
+// picks how the explanation is given. The rules live in
+// trial/closingArgument.js, the drawing kit in vfx/closingArgumentArt.js,
+// the explanation (the playback) in vfx/closingArgumentPlayback.js.
 //
-// The comic's pages each have one pink blank with a question; the player
-// picks the right panel from the stock (left) and places it. A right panel
-// snaps in with a check; a wrong one costs a heart and bounces back. Locked
-// panels open after enough right answers. Styles:
-// styles/systems/trial/closing-argument.css.
+// The look follows the V3 HUD: a white paint-splat "Closing Argument"
+// banner, the blue PAGE band with page thumbnails, the yellow "No.01/10"
+// tag, the comic page in perspective with the previous one behind it, the
+// blue STOCK arrow, the PANEL photo card and its parchment name box, the
+// hearts on a white burst and the pink TIME. Placing a panel throws a white
+// card at the blank; a right one turns pink with a check under a red neon
+// ring, a wrong one cracks, flies back and breaks a heart.
+// Styles: styles/systems/trial/closing-argument.css.
 
-import { createPlayState, placePanel, isLocked, rightNeeded, isPlaced, nextOpenPage } from "../trial/closingArgument.js";
+import { createPlayState, placePanel, isLocked, rightNeeded, isPlaced, nextOpenPage, pickPageLayout, EXPLAIN_MODES } from "../trial/closingArgument.js";
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { ensureBrushFont } from "./nsdRefute.js";
+import { esc, splatSvg, burstSvg, heartHtml, STOCK_ARROW, zigSvg, CHAINS, CHECK, renderPanelArt, renderPage } from "./closingArgumentArt.js";
 
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const reducedMotion = () => { try { return !!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches; } catch { return false; } };
-
-// ── Panel art ──────────────────────────────────────────────────────────
-// `resolved` is what resolveArt() found: { bg, item, gen, sprites: [{ name, url, silhouette }] }.
-// `unmask` shows the culprit's face (the playback's finale).
-export function renderArt(art = {}, resolved = {}, { caption = "", unmask = false } = {}) {
-    const kind = art.kind || "text";
-    const parts = [];
-    if (resolved.gen) {
-        parts.push(`<img class="ca-art-gen" src="${esc(resolved.gen)}" alt="">`);
-    } else {
-        if (resolved.bg) parts.push(`<img class="ca-art-bg" src="${esc(resolved.bg)}" alt="">`);
-        if (kind === "sprite" || kind === "silhouette") {
-            const sprites = (resolved.sprites || []).filter((s) => s.url);
-            if (sprites.length) {
-                parts.push(`<div class="ca-art-sprites">${sprites.map((s) =>
-                    `<img class="ca-art-sprite${s.silhouette && !unmask ? " is-silhouette" : ""}" src="${esc(s.url)}" alt="">`).join("")}</div>`);
-            } else if (kind === "silhouette") {
-                parts.push('<div class="ca-art-shadow"></div><div class="ca-art-eye" style="left:44%;top:22%"></div><div class="ca-art-eye" style="left:52%;top:22%"></div>');
-            } else {
-                parts.push(`<div class="ca-art-word">${esc(art.ref)}</div>`);
-            }
-        } else if (kind === "item") {
-            parts.push(resolved.item ? `<img class="ca-art-item" src="${esc(resolved.item)}" alt="">` : `<div class="ca-art-word">${esc(art.ref)}</div>`);
-        } else if (kind === "location" && !resolved.bg) {
-            parts.push(`<div class="ca-art-word">${esc(art.ref)}</div>`);
-        } else if (kind === "text" && !caption) {
-            parts.push(`<div class="ca-art-word">${esc(art.ref || "")}</div>`);
-        }
-    }
-    if (caption) parts.push(`<div class="ca-caption">${esc(caption)}</div>`);
-    return `<div class="ca-art kind-${esc(kind)}">${parts.join("")}</div>`;
-}
 
 // Resolve every frame's and panel's art once (in parallel), kept on the art
 // object as `_resolved` so the playback reuses it.
@@ -64,12 +36,30 @@ export async function resolveComicArt(comic, resolveArt) {
     return comic;
 }
 
+// The V3 title card: a torn white splat with a cyan spray, the words
+// written in black brush strokes, letter by letter. Resolves when done
+// (a click skips).
+export async function playTitleCard(host, lines, { hold = 900, seed = 7 } = {}) {
+    const card = document.createElement("div");
+    card.className = "ca-titlecard";
+    card.innerHTML = `<div class="ca-titlecard-splat" style="background-image:${splatSvg({ seed })}"></div>
+        <div class="ca-titlecard-words">${lines.map((l, i) => `<div class="ca-titlecard-line l${i}">${[...l].map((ch, k) => `<span style="--k:${k}">${esc(ch)}</span>`).join("")}</div>`).join("")}</div>`;
+    host.appendChild(card);
+    let skip = null;
+    const skipped = new Promise((r) => { skip = r; card.addEventListener("click", r, { once: true }); });
+    const letters = lines.reduce((n, l) => n + l.length, 0);
+    await Promise.race([wait(reducedMotion() ? 300 : 260 + letters * 70 + hold), skipped]);
+    card.classList.add("is-out");
+    await wait(reducedMotion() ? 0 : 220);
+    card.remove();
+    void skip;
+}
+
 export function createClosingArgumentController({
     playBgm = null,
     pauseCurrentBgm = null,
     resumeCurrentBgm = null,
-    playSfx = null,          // (name) => void: 'right' | 'wrong' | 'locked' | 'unlock' | 'page' | 'select' | 'start' | 'win'
-    getPlayerSpriteUrl = null,
+    playSfx = null,          // (name) => void: right | wrong | locked | unlock | page | select | start | win | lose | throw | ring
     onStart = null,
     onEnd = null,
 } = {}) {
@@ -79,12 +69,12 @@ export function createClosingArgumentController({
         if (active || !comic?.pages?.length) return null;
         active = true;
         const totalTime = Math.max(60, Number(time) || comic.pages.length * 40);
-        if (tutorial) await promptMinigameTutorial("closingArgument");
-        await ensureBrushFont().catch(() => false);
-        onStart?.();
-        pauseCurrentBgm?.();
-        try { playBgm?.(); } catch { /* ignore */ }
         try {
+            if (tutorial) await promptMinigameTutorial("closingArgument");
+            await ensureBrushFont().catch(() => false);
+            onStart?.();
+            pauseCurrentBgm?.();
+            try { playBgm?.(); } catch { /* ignore */ }
             for (;;) {
                 const result = await playRound(comic, { hearts, totalTime, skipIntro });
                 if (!result || result.won || result.giveUp) return result;
@@ -100,30 +90,31 @@ export function createClosingArgumentController({
     function playRound(comic, { hearts, totalTime, skipIntro }) {
         return new Promise((resolve) => {
             const state = createPlayState(comic, { hearts });
+            const sfx = (n) => { try { playSfx?.(n); } catch { /* ignore */ } };
             const root = document.createElement("div");
-            root.className = "ca-root";
+            root.className = "ca-root is-intro";
             root.setAttribute("role", "application");
             root.setAttribute("aria-label", "Closing Argument");
             document.body.appendChild(root);
-            requestAnimationFrame(() => root.classList.add("is-on"));
 
-            let page = 0;
-            let sel = 0;               // index into stock order
-            let paused = true;
-            let left = totalTime * 1000;
-            let last = performance.now();
-            let raf = 0;
-            let finished = false;
-            // The stock in a shuffled order, so its order never gives the
-            // answers away (kept between retries of the same comic).
+            // The stock in a shuffled order (kept between retries), so it
+            // never gives the answers away.
             if (!comic._stockOrder || comic._stockOrder.length !== comic.panels.length) {
                 const ids = comic.panels.map((p) => p.id);
                 for (let i = ids.length - 1; i > 0; i -= 1) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
                 comic._stockOrder = ids;
             }
             const stock = comic._stockOrder.map((id) => comic.panels.find((p) => p.id === id)).filter(Boolean);
+            const panelById = (id) => comic.panels.find((p) => p.id === id) || null;
 
-            const sfx = (n) => { try { playSfx?.(n); } catch { /* ignore */ } };
+            let page = 0;
+            let sel = Math.max(0, stock.findIndex((p) => !isLocked(comic, state, p.id)));
+            let paused = true;
+            let busy = false;
+            let left = totalTime * 1000;
+            let last = performance.now();
+            let raf = 0;
+            let finished = false;
 
             const finish = (value) => {
                 if (finished) return;
@@ -131,163 +122,251 @@ export function createClosingArgumentController({
                 cancelAnimationFrame(raf);
                 window.removeEventListener("keydown", onKey, true);
                 endSession?.();
-                root.classList.remove("is-on");
-                setTimeout(() => root.remove(), 350);
+                root.classList.add("is-leaving");
+                setTimeout(() => root.remove(), value?.won ? 0 : 320);
                 resolve(value);
             };
             const endSession = beginMinigame({ label: "THE CLOSING ARGUMENT", abort: () => finish(null) });
 
             root.innerHTML = `
-                <div class="ca-topbar"></div>
-                <div class="ca-banner">Closing Argument</div>
-                <div class="ca-pagestrip">
-                    <button class="ca-pagearrow prev" aria-label="Previous page"></button>
-                    <div class="ca-thumbs"></div>
-                    <button class="ca-pagearrow next" aria-label="Next page"></button>
-                </div>
-                <div class="ca-pageno"></div>
-                <div class="ca-stock"><div class="ca-stock-label">Stock</div><div class="ca-stock-arrow"></div><div class="ca-stock-grid"></div></div>
-                <div class="ca-stage"><div class="ca-page"></div></div>
-                <div class="ca-card"><div class="ca-card-thumbwrap"><div class="ca-card-thumb"></div><div class="ca-card-tag">Panel</div></div><div class="ca-card-name"></div></div>
-                <div class="ca-status"><div class="ca-hearts"></div><div class="ca-time"></div></div>
-                <div class="ca-hint">↑↓ panel · ←→ / Q E page · Enter place · Esc leave</div>`;
+                <div class="ca-stage">
+                    <div class="ca-bgart"></div>
+                    <div class="ca-hud">
+                        <div class="ca-band"><div class="ca-band-page">PAGE</div><div class="ca-thumbs"><div class="ca-thumbrow"></div></div></div>
+                        <div class="ca-banner" style="background-image:${splatSvg({ seed: 11, ink: true })}"><span>Closing Argument</span></div>
+                        <div class="ca-no"><i>No.</i><b class="ca-no-n">01</b><em class="ca-no-of">/10</em></div>
+                        <div class="ca-prevpage"></div>
+                        <div class="ca-book"><div class="ca-pagehold"></div></div>
+                        <div class="ca-stock" style="background-image:${STOCK_ARROW}"><div class="ca-stock-grid"></div><div class="ca-stock-label">STOCK</div></div>
+                        <div class="ca-card">
+                            <div class="ca-card-photo"><div class="ca-card-art"></div><div class="ca-card-chains" style="background-image:${CHAINS}"></div></div>
+                            <div class="ca-card-zig" style="background-image:${zigSvg()}"></div>
+                            <div class="ca-card-name"><span></span></div>
+                            <div class="ca-card-tag" style="background-image:${burstSvg({ seed: 5 })}"><span>PANEL</span></div>
+                        </div>
+                        <div class="ca-status">
+                            <div class="ca-hearts" style="background-image:${burstSvg({ seed: 9, spikes: 30 })}"></div>
+                            <div class="ca-time"><span class="ca-time-label">TIME</span><span class="ca-time-digits"></span></div>
+                        </div>
+                        <div class="ca-question"><div class="ca-question-zig" style="background-image:${zigSvg("#e8178a", "#fff")}"></div><span></span></div>
+                        <div class="ca-reticle"><i></i></div>
+                        <div class="ca-keys">↑↓ panel · Q / E page · Enter place · Esc leave</div>
+                    </div>
+                    <div class="ca-dim"></div>
+                </div>`;
             const $ = (s) => root.querySelector(s);
-            const thumbsEl = $(".ca-thumbs"), pageEl = $(".ca-page"), stockEl = $(".ca-stock-grid");
-            const cardEl = $(".ca-card"), heartsEl = $(".ca-hearts"), timeEl = $(".ca-time"), pagenoEl = $(".ca-pageno");
-
+            const stage = $(".ca-stage");
+            const els = {
+                thumbrow: $(".ca-thumbrow"), noN: $(".ca-no-n"), noOf: $(".ca-no-of"), prev: $(".ca-prevpage"),
+                pagehold: $(".ca-pagehold"), stock: $(".ca-stock-grid"), card: $(".ca-card"), cardArt: $(".ca-card-art"),
+                cardName: $(".ca-card-name span"), hearts: $(".ca-hearts"), time: $(".ca-time-digits"), question: $(".ca-question"),
+                questionText: $(".ca-question span"), reticle: $(".ca-reticle"), bgart: $(".ca-bgart"), dim: $(".ca-dim"),
+            };
             const current = () => stock[sel];
+            const pad = (n) => String(n).padStart(2, "0");
 
+            // ── Rendering ──
+            const pageHtml = (i, opts = {}) => renderPage(comic, i, { solved: panelById(state.placed[i]), captions: true, ...opts });
             function renderThumbs() {
-                thumbsEl.innerHTML = comic.pages.map((_, i) =>
-                    `<div class="ca-thumb ${state.placed[i] ? "is-done" : "is-open"}${i === page ? " is-current" : ""}" data-page="${i}"></div>`).join("");
-                pagenoEl.innerHTML = `<small>No.</small>${String(page + 1).padStart(2, "0")}<b>/${String(comic.pages.length).padStart(2, "0")}</b>`;
+                els.thumbrow.innerHTML = comic.pages.map((_, i) => `
+                    <div class="ca-thumb${i === page ? " is-current" : ""}${state.placed[i] ? " is-done" : ""}${i < page ? " is-past" : ""}" data-page="${i}">
+                        ${i === page ? '<b class="ca-thumb-arrow prev">Q</b>' : ""}
+                        <div class="ca-thumb-page">${renderPage(comic, i, { solved: panelById(state.placed[i]), sfx: false })}</div>
+                        ${i === page ? '<b class="ca-thumb-arrow next">E</b>' : ""}
+                    </div>`).join("");
+                // Keep the current page under the band's frame.
+                const cur = els.thumbrow.children[page];
+                if (cur) els.thumbrow.style.transform = `translateX(${-(cur.offsetLeft + cur.offsetWidth / 2)}px)`;
+                els.noN.textContent = pad(page + 1);
+                els.noOf.textContent = `/${pad(comic.pages.length)}`;
             }
             function renderStock() {
-                stockEl.innerHTML = stock.map((p, i) => {
-                    const cls = isPlaced(state, p.id) ? "is-placed" : isLocked(comic, state, p.id) ? "is-locked" : "is-avail";
-                    return `<div class="ca-chip ${cls}${i === sel ? " is-current" : ""}" data-i="${i}" title="${esc(isLocked(comic, state, p.id) ? "Locked" : p.name)}"></div>`;
+                els.stock.innerHTML = stock.map((p, i) => {
+                    const st = isPlaced(state, p.id) ? "is-placed" : isLocked(comic, state, p.id) ? "is-locked" : "is-avail";
+                    return `<div class="ca-chip ${st}${i === sel ? " is-current" : ""}" data-i="${i}">${st === "is-locked" ? "" : renderPanelArt(p.art, p.art._resolved, { sfx: false })}</div>`;
                 }).join("");
+                els.stock.querySelector(".is-current")?.scrollIntoView?.({ block: "nearest" });
             }
             function renderCard() {
                 const p = current();
+                if (!p) return;
                 const locked = isLocked(comic, state, p.id);
                 const placed = isPlaced(state, p.id);
-                cardEl.classList.toggle("is-locked", locked);
-                cardEl.classList.toggle("is-placed", placed);
-                $(".ca-card-thumb").innerHTML = locked ? '<div class="ca-art kind-text"></div>' : renderArt(p.art, p.art._resolved);
+                els.card.classList.toggle("is-locked", locked);
+                els.card.classList.toggle("is-placed", placed);
+                els.cardArt.innerHTML = locked ? "" : renderPanelArt(p.art, p.art._resolved, { sfx: false });
                 const need = rightNeeded(comic, state, p.id);
-                $(".ca-card-name").textContent = locked ? `In ${need} more right answer${need === 1 ? "" : "s"}, the lock will be released.` : p.name;
+                els.cardName.textContent = locked ? `In ${need} more right answer(s), the lock will be released.` : p.name;
             }
-            function renderPage() {
-                const pg = comic.pages[page];
-                const cells = pg.frames.map((f) => ({ frame: f }));
-                const at = Math.min(cells.length, page % (cells.length + 1));
-                cells.splice(at, 0, { blank: true });
-                const shown = cells.slice(0, 4);
-                pageEl.className = `ca-page layout-${Math.max(2, shown.length)}`;
-                const solvedId = state.placed[page];
-                const solved = solvedId ? comic.panels.find((p) => p.id === solvedId) : null;
-                pageEl.innerHTML = shown.map((c) => {
-                    if (!c.blank) return `<div class="ca-frame">${renderArt(c.frame.art, c.frame.art._resolved, { caption: c.frame.caption })}</div>`;
-                    if (solved) return `<div class="ca-frame is-solved" data-blank="1">${renderArt(solved.art, solved.art._resolved, { caption: solved.name })}</div>`;
-                    return `<div class="ca-frame is-blank" data-blank="1"><div class="ca-q-mark">?</div></div>`;
-                }).join("") + (solved ? "" : `<div class="ca-question">${esc(pg.blank.question)}</div>`);
+            function blankEl() { return els.pagehold.querySelector(".ca-cell.is-blank"); }
+            function placeQuestion() {
+                const solved = !!state.placed[page];
+                els.question.classList.toggle("is-on", !solved && !paused);
+                els.reticle.classList.toggle("is-on", !solved && !paused);
+                const b = blankEl();
+                if (!b || solved) return;
+                els.questionText.textContent = comic.pages[page].blank.question;
+                const s = stage.getBoundingClientRect();
+                const r = b.getBoundingClientRect();
+                const cx = r.left + r.width / 2 - s.left, cy = r.top + r.height / 2 - s.top;
+                els.reticle.style.left = `${cx}px`;
+                els.reticle.style.top = `${cy}px`;
+                // The bubble sits beside the blank, toward the middle of the page.
+                const toLeft = cx > s.width * 0.62;
+                els.question.classList.toggle("tail-right", toLeft);
+                const qw = els.question.offsetWidth || s.width * 0.34;
+                const x = toLeft ? cx - qw - s.width * 0.03 : cx + s.width * 0.03;
+                const y = Math.min(s.height * 0.66, Math.max(s.height * 0.2, cy + r.height * 0.12));
+                els.question.style.left = `${Math.max(s.width * 0.14, Math.min(s.width * 0.98 - qw, x))}px`;
+                els.question.style.top = `${y}px`;
             }
-            function renderHearts(pop = false) {
-                const max = Math.max(hearts, state.hearts);
-                heartsEl.innerHTML = Array.from({ length: max }, (_, i) =>
-                    `<span class="${i < state.hearts ? "" : "lost"}${pop && i === state.hearts ? " ca-heart-pop" : ""}">♥</span>`).join("");
+            function renderPageNow() {
+                // No act titles here: V3 shows them only in the playback.
+                els.pagehold.innerHTML = `<div class="ca-sheet">${pageHtml(page)}</div>`;
+                els.prev.innerHTML = page > 0 ? `<div class="ca-sheet">${pageHtml(page - 1, { sfx: false })}</div>` : "";
+                els.bgart.innerHTML = pageHtml(page, { captions: false, sfx: false });
+                requestAnimationFrame(placeQuestion);
+            }
+            function renderHearts(breakIdx = -1) {
+                els.hearts.innerHTML = Array.from({ length: hearts }, (_, i) =>
+                    `<span class="ca-heartwrap${i === breakIdx ? " is-breaking" : ""}">${heartHtml(i >= state.hearts && i !== breakIdx)}</span>`).join("");
             }
             function renderTime() {
                 const ms = Math.max(0, left);
                 const m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60, cs = Math.floor(ms % 1000);
-                timeEl.innerHTML = `<small>TIME</small>${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}:${String(cs).padStart(3, "0")}`;
-                timeEl.classList.toggle("is-urgent", ms < 20000);
+                els.time.textContent = `${pad(m)}:${pad(s)}:${String(cs).padStart(3, "0")}`;
+                els.time.classList.toggle("is-urgent", ms < 20000);
             }
-            function renderAll() { renderThumbs(); renderStock(); renderCard(); renderPage(); renderHearts(); renderTime(); }
+            function renderAll() { renderThumbs(); renderStock(); renderCard(); renderPageNow(); renderHearts(); renderTime(); }
 
-            function goPage(i, { anim = true } = {}) {
+            // ── Moves ──
+            async function goPage(i) {
                 const n = comic.pages.length;
                 const next = ((i % n) + n) % n;
-                if (next === page) return;
+                if (next === page || busy) return;
+                const forward = next > page;
                 page = next;
                 sfx("page");
-                if (anim && !reducedMotion()) {
-                    pageEl.classList.add("ca-turn");
-                    setTimeout(() => { renderPage(); renderThumbs(); pageEl.classList.remove("ca-turn"); }, 180);
-                } else { renderPage(); renderThumbs(); }
+                if (!reducedMotion()) {
+                    busy = true;
+                    els.question.classList.remove("is-on");
+                    els.reticle.classList.remove("is-on");
+                    const sheet = els.pagehold.firstElementChild;
+                    await sheet?.animate?.([{ transform: "none", opacity: 1 }, { transform: `translateX(${forward ? -38 : 30}%) rotateY(${forward ? 25 : -10}deg)`, opacity: 0 }],
+                        { duration: 200, easing: "ease-in" })?.finished?.catch(() => {});
+                    renderPageNow(); renderThumbs();
+                    await els.pagehold.firstElementChild?.animate?.([{ transform: `translateX(${forward ? 30 : -30}%)`, opacity: 0 }, { transform: "none", opacity: 1 }],
+                        { duration: 220, easing: "cubic-bezier(.2,.8,.3,1)" })?.finished?.catch(() => {});
+                    busy = false;
+                    placeQuestion();
+                } else { renderPageNow(); renderThumbs(); }
             }
             function select(i) {
-                if (!stock.length) return;
+                if (!stock.length || busy) return;
                 sel = ((i % stock.length) + stock.length) % stock.length;
                 sfx("select");
                 renderStock(); renderCard();
             }
-            function ringAt(el, right) {
-                const r = el?.getBoundingClientRect?.();
-                if (!r) return;
-                const ring = document.createElement("div");
-                ring.className = `ca-ring${right ? " is-right" : ""}`;
-                ring.style.left = `${r.left + r.width / 2}px`;
-                ring.style.top = `${r.top + r.height / 2}px`;
-                document.body.appendChild(ring);
-                setTimeout(() => ring.remove(), 700);
+            const rectIn = (el) => {
+                const s = stage.getBoundingClientRect(), r = el.getBoundingClientRect();
+                return { x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height };
+            };
+            // The white card thrown from the PANEL photo to the blank.
+            async function throwCard(back = false) {
+                const from = rectIn($(".ca-card-photo")), to = rectIn(blankEl());
+                const card = document.createElement("div");
+                card.className = "ca-fly";
+                stage.appendChild(card);
+                const a = { x: from.x + from.w / 2, y: from.y + from.h / 2 }, b = { x: to.x + to.w / 2, y: to.y + to.h / 2 };
+                const [p0, p1] = back ? [b, a] : [a, b];
+                sfx("throw");
+                if (!reducedMotion()) {
+                    await card.animate([
+                        { transform: `translate(${p0.x}px, ${p0.y}px) translate(-50%,-50%) rotate(-18deg) scale(1)` },
+                        { transform: `translate(${(p0.x + p1.x) / 2}px, ${Math.min(p0.y, p1.y) - 30}px) translate(-50%,-50%) rotate(${back ? -200 : 160}deg) scale(0.85)`, offset: 0.55 },
+                        { transform: `translate(${p1.x}px, ${p1.y}px) translate(-50%,-50%) rotate(${back ? -360 : 350}deg) scale(0.7)` },
+                    ], { duration: 340, easing: "cubic-bezier(.3,.6,.4,1)" }).finished.catch(() => {});
+                }
+                card.remove();
             }
-            function toast(text) {
-                const t = document.createElement("div");
-                t.className = "ca-toast";
-                t.textContent = text;
-                root.appendChild(t);
-                setTimeout(() => t.remove(), 2300);
+            // Dim the stage and bloom the red neon ring on the blank.
+            async function ringOn(el) {
+                const r = rectIn(el);
+                const ring = document.createElement("div");
+                ring.className = "ca-ring";
+                ring.style.left = `${r.x + r.w / 2}px`;
+                ring.style.top = `${r.y + r.h / 2}px`;
+                stage.appendChild(ring);
+                els.dim.classList.add("is-on");
+                sfx("ring");
+                await wait(reducedMotion() ? 250 : 1000);
+                els.dim.classList.remove("is-on");
+                ring.classList.add("is-out");
+                setTimeout(() => ring.remove(), 300);
             }
 
-            function place(panelId = current()?.id, pageIndex = page) {
-                if (paused || finished || !panelId) return;
-                const blankEl = pageEl.querySelector("[data-blank]");
-                const r = placePanel(comic, state, panelId, pageIndex);
-                if (r.reason === "locked" || r.reason === "used" || r.reason === "filled") {
+            async function place(panelId = current()?.id, pageIndex = page) {
+                if (paused || busy || finished || !panelId) return;
+                const p = panelById(panelId);
+                if (isLocked(comic, state, panelId) || isPlaced(state, panelId) || state.placed[pageIndex]) {
                     sfx("locked");
-                    cardEl.classList.remove("ca-nudge"); void cardEl.offsetWidth; cardEl.classList.add("ca-nudge");
-                    if (r.reason === "used") toast("That panel is already in the comic.");
+                    els.card.classList.remove("is-nudge"); void els.card.offsetWidth; els.card.classList.add("is-nudge");
                     return;
                 }
+                busy = true;
+                els.question.classList.remove("is-on");
+                els.reticle.classList.remove("is-on");
+                await throwCard();
+                const lockedBefore = new Set(comic.panels.filter((x) => isLocked(comic, state, x.id)).map((x) => x.id));
+                const r = placePanel(comic, state, panelId, pageIndex);
+                const b = blankEl();
                 if (r.wrong) {
+                    // It lands, cracks and flies back; a heart breaks.
+                    b.innerHTML = `${renderPanelArt(p.art, p.art._resolved, { sfx: false })}<div class="ca-crack"></div>`;
+                    b.classList.add("is-wrong");
                     sfx("wrong");
-                    ringAt(blankEl, false);
-                    root.classList.remove("ca-shake"); void root.offsetWidth; root.classList.add("ca-shake");
-                    cardEl.classList.remove("ca-bounce"); void cardEl.offsetWidth; cardEl.classList.add("ca-bounce");
-                    renderHearts(true);
-                    if (r.dead) return lose("OUT OF INFLUENCE");
+                    root.classList.remove("is-shake"); void root.offsetWidth; root.classList.add("is-shake");
+                    renderHearts(state.hearts);
+                    await wait(reducedMotion() ? 200 : 520);
+                    renderPageNow();
+                    await throwCard(true);
+                    renderHearts();
+                    busy = false;
+                    if (r.dead) return lose("Out of Influence");
+                    placeQuestion();
                     return;
                 }
-                if (!r.ok) return;
+                if (!r.ok) { busy = false; placeQuestion(); return; }
                 sfx("right");
-                ringAt(blankEl, true);
-                if (r.unlocked.length) { sfx("unlock"); toast("The lock has been released!"); }
-                renderAll();
+                renderPageNow();
+                renderStock(); renderCard(); renderThumbs();
+                const solvedCell = blankEl();
+                solvedCell?.classList.add("is-pop");
+                await ringOn(solvedCell || els.pagehold);
+                if (r.unlocked.length) {
+                    sfx("unlock");
+                    const idx = stock.findIndex((x) => r.unlocked.includes(x.id) && lockedBefore.has(x.id));
+                    if (idx >= 0) { sel = idx; renderStock(); renderCard(); els.card.classList.add("is-unchaining"); setTimeout(() => els.card.classList.remove("is-unchaining"), 700); }
+                }
+                busy = false;
                 if (r.done) return win();
-                // Move on to the next open page, and a free panel.
-                setTimeout(() => {
-                    if (finished || paused) return;
-                    const np = nextOpenPage(state, page + 1);
-                    if (np >= 0) goPage(np);
-                    const free = stock.findIndex((p, i) => i >= sel && !isPlaced(state, p.id) && !isLocked(comic, state, p.id));
-                    const any = free >= 0 ? free : stock.findIndex((p) => !isPlaced(state, p.id) && !isLocked(comic, state, p.id));
-                    if (any >= 0 && any !== sel) { sel = any; renderStock(); renderCard(); }
-                }, 650);
+                const np = nextOpenPage(state, page + 1);
+                if (np >= 0) await goPage(np);
+                if (isPlaced(state, current().id) || isLocked(comic, state, current().id)) {
+                    const free = stock.findIndex((x) => !isPlaced(state, x.id) && !isLocked(comic, state, x.id));
+                    if (free >= 0) { sel = free; renderStock(); renderCard(); }
+                }
+                placeQuestion();
             }
 
             async function win() {
                 paused = true;
                 sfx("win");
-                await wait(500);
-                const url = await Promise.resolve(getPlayerSpriteUrl?.("determined")).catch(() => null)
-                    || await Promise.resolve(getPlayerSpriteUrl?.("neutral")).catch(() => null);
-                const cut = document.createElement("div");
-                cut.className = "ca-cutin";
-                cut.innerHTML = `${url ? `<img src="${esc(url)}" alt="">` : ""}<div class="ca-cutin-text">It all fits together!</div>`;
-                root.appendChild(cut);
-                await wait(reducedMotion() ? 600 : 1700);
+                els.question.classList.remove("is-on");
+                els.reticle.classList.remove("is-on");
+                // Out of the HUD: a teal flash, then black.
+                root.classList.add("is-done");
+                await wait(reducedMotion() ? 200 : 900);
                 finish({ won: true, wrong: state.wrong, hearts: state.hearts, timeLeft: Math.round(left / 1000) });
             }
 
@@ -297,18 +376,25 @@ export function createClosingArgumentController({
                 lost = true;
                 paused = true;
                 sfx("lose");
+                els.question.classList.remove("is-on");
+                els.reticle.classList.remove("is-on");
                 const end = document.createElement("div");
                 end.className = "ca-end";
-                end.innerHTML = `<div class="ca-end-title">${esc(title)}</div>
-                    <div class="ca-btns"><button class="ca-btn primary" data-act="retry">RETRY</button><button class="ca-btn" data-act="leave">GIVE UP</button></div>`;
-                root.appendChild(end);
-                end.querySelector('[data-act="retry"]').focus();
-                end.addEventListener("click", (ev) => {
-                    const act = ev.target?.closest?.("[data-act]")?.dataset.act;
-                    if (act === "retry") finish({ won: false, retry: true });
-                    else if (act === "leave") finish({ won: false, giveUp: true });
-                });
+                end.innerHTML = `<div class="ca-end-word" style="background-image:${splatSvg({ seed: 23, fill: "#111", glow: "#ff2340" })}"><span>${esc(title)}</span></div>
+                    <div class="ca-end-btns"><button class="ca-pick is-on" data-act="retry"><b>RETRY</b></button><button class="ca-pick" data-act="leave"><b>GIVE UP</b></button></div>`;
+                stage.appendChild(end);
+                const btns = [...end.querySelectorAll(".ca-pick")];
+                let at = 0;
+                const paint = () => btns.forEach((b, i) => b.classList.toggle("is-on", i === at));
+                const choose = (act) => finish(act === "retry" ? { won: false, retry: true } : { won: false, giveUp: true });
+                end.addEventListener("click", (ev) => { const a = ev.target.closest?.("[data-act]")?.dataset.act; if (a) choose(a); });
+                endKeys = (k) => {
+                    if (k === "ArrowLeft" || k === "ArrowRight" || k === "ArrowUp" || k === "ArrowDown") { at = 1 - at; paint(); return true; }
+                    if (k === "Enter" || k === " ") { choose(btns[at].dataset.act); return true; }
+                    return false;
+                };
             }
+            let endKeys = null;
 
             function tick(now) {
                 if (finished) return;
@@ -317,87 +403,95 @@ export function createClosingArgumentController({
                 if (!paused) {
                     left -= dt;
                     renderTime();
-                    if (left <= 0) { left = 0; renderTime(); lose("TIME'S UP"); }
+                    if (left <= 0) { left = 0; renderTime(); lose("Time's Up"); }
                 }
                 raf = requestAnimationFrame(tick);
             }
 
+            // Keys: our keys stop here, so global keybinds (E: expressions,
+            // M: Monopad…) never fire under the minigame.
             function onKey(ev) {
-                if (finished || paused) return;
+                if (finished) return;
                 if (ev.target?.closest?.("input, textarea, select")) return;
                 const k = ev.key;
-                const handled = (() => {
-                    if (k === "ArrowUp" || k === "w" || k === "W") return select(sel - 1), true;
-                    if (k === "ArrowDown" || k === "s" || k === "S") return select(sel + 1), true;
-                    if (k === "ArrowLeft" || k === "q" || k === "Q" || k === "a" || k === "A") return goPage(page - 1), true;
-                    if (k === "ArrowRight" || k === "e" || k === "E" || k === "d" || k === "D") return goPage(page + 1), true;
-                    if (k === "Enter" || k === " ") return place(), true;
-                    return false;
-                })();
-                if (handled) { ev.preventDefault(); ev.stopPropagation(); }
+                let handled = false;
+                if (endKeys) handled = endKeys(k);
+                else if (!paused) {
+                    const code = ev.code;
+                    if (k === "ArrowUp" || code === "KeyW") { select(sel - 1); handled = true; }
+                    else if (k === "ArrowDown" || code === "KeyS") { select(sel + 1); handled = true; }
+                    else if (k === "ArrowLeft" || code === "KeyQ" || code === "KeyA") { void goPage(page - 1); handled = true; }
+                    else if (k === "ArrowRight" || code === "KeyE" || code === "KeyD") { void goPage(page + 1); handled = true; }
+                    else if (k === "Enter" || k === " ") { void place(); handled = true; }
+                }
+                if (handled || (k !== "Escape" && !ev.ctrlKey && !ev.metaKey && !ev.altKey)) {
+                    ev.preventDefault();
+                    ev.stopImmediatePropagation();
+                }
             }
 
-            // Mouse: chips, thumbnails, arrows, the blank, the wheel, dragging the card.
+            // Mouse: chips, thumbnails, the arrows, the blank, the wheel, dragging the card.
             root.addEventListener("click", (ev) => {
+                if (paused || busy) return;
                 const t = ev.target;
                 const chip = t.closest?.(".ca-chip");
                 if (chip) return select(Number(chip.dataset.i));
+                if (t.closest?.(".ca-thumb-arrow.prev")) return void goPage(page - 1);
+                if (t.closest?.(".ca-thumb-arrow.next")) return void goPage(page + 1);
                 const th = t.closest?.(".ca-thumb");
-                if (th) return goPage(Number(th.dataset.page));
-                if (t.closest?.(".ca-pagearrow.prev")) return goPage(page - 1);
-                if (t.closest?.(".ca-pagearrow.next")) return goPage(page + 1);
-                if (t.closest?.(".ca-frame.is-blank, .ca-question")) return place();
+                if (th) return void goPage(Number(th.dataset.page));
+                if (t.closest?.(".ca-cell.is-blank:not(.is-solved), .ca-question, .ca-reticle")) return void place();
             });
             root.addEventListener("wheel", (ev) => {
-                if (paused) return;
+                if (paused || busy) return;
                 ev.preventDefault();
-                if (ev.target.closest?.(".ca-stage")) goPage(page + (ev.deltaY > 0 ? 1 : -1));
+                if (ev.target.closest?.(".ca-book, .ca-band")) void goPage(page + (ev.deltaY > 0 ? 1 : -1));
                 else select(sel + (ev.deltaY > 0 ? 1 : -1));
             }, { passive: false });
-            cardEl.addEventListener("pointerdown", (ev) => {
-                if (paused || isLocked(comic, state, current().id) || isPlaced(state, current().id)) return;
+            $(".ca-card-photo").addEventListener("pointerdown", (ev) => {
+                if (paused || busy || isLocked(comic, state, current().id) || isPlaced(state, current().id)) return;
                 ev.preventDefault();
                 const ghost = document.createElement("div");
-                ghost.className = "ca-drag-ghost";
-                ghost.innerHTML = renderArt(current().art, current().art._resolved);
+                ghost.className = "ca-drag";
+                ghost.innerHTML = renderPanelArt(current().art, current().art._resolved, { sfx: false });
                 document.body.appendChild(ghost);
                 const move = (e) => {
                     ghost.style.left = `${e.clientX}px`; ghost.style.top = `${e.clientY}px`;
-                    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".ca-frame.is-blank");
-                    pageEl.querySelector(".ca-frame.is-blank")?.classList.toggle("is-drop", !!over);
+                    blankEl()?.classList.toggle("is-drop", !!document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".ca-cell.is-blank"));
                 };
                 const up = (e) => {
                     window.removeEventListener("pointermove", move);
                     window.removeEventListener("pointerup", up);
                     ghost.remove();
-                    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".ca-frame.is-blank, .ca-question");
-                    pageEl.querySelector(".ca-frame.is-blank")?.classList.remove("is-drop");
-                    if (over) place();
+                    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".ca-cell.is-blank, .ca-question, .ca-reticle");
+                    blankEl()?.classList.remove("is-drop");
+                    if (over) void place();
                 };
                 move(ev);
                 window.addEventListener("pointermove", move);
                 window.addEventListener("pointerup", up);
             });
             window.addEventListener("keydown", onKey, true);
+            const onResize = () => { if (!finished) { renderThumbs(); placeQuestion(); } else window.removeEventListener("resize", onResize); };
+            window.addEventListener("resize", onResize);
 
-            // Start on the first available panel.
-            sel = Math.max(0, stock.findIndex((p) => !isLocked(comic, state, p.id)));
             renderAll();
             raf = requestAnimationFrame(tick);
 
             (async () => {
                 if (!skipIntro) {
-                    const title = document.createElement("div");
-                    title.className = "ca-title";
-                    title.innerHTML = '<div class="ca-title-word">Closing</div><div class="ca-title-word">Argument</div>';
-                    root.appendChild(title);
                     sfx("start");
-                    await Promise.race([wait(reducedMotion() ? 500 : 1900), new Promise((r) => title.addEventListener("click", r, { once: true }))]);
-                    title.remove();
+                    await playTitleCard(root, ["Closing", "Argument"], { seed: 3 });
+                    if (finished) return;
+                    root.classList.add("is-black");
+                    await playTitleCard(root, ["Start!"], { seed: 8, hold: 500 });
                 }
                 if (finished) return;
+                root.classList.remove("is-intro", "is-black");
+                await wait(reducedMotion() ? 0 : 300);
                 last = performance.now();
                 paused = false;
+                placeQuestion();
             })();
         });
     }
@@ -405,80 +499,70 @@ export function createClosingArgumentController({
     return { run, isActive: () => !!active };
 }
 
-// ── Explanation choice ─────────────────────────────────────────────────
-// Who explains (me / ai) and how it's sent (chat / note). Resolves
-// { writer, delivery, dontAsk } or null when dismissed.
-export function showExplanationChoice({ writer = "me", delivery = "chat", replies = 3 } = {}) {
+// ── The explanation's mode ─────────────────────────────────────────────
+// Three V3 panel cards: explain it yourself (a note follows), explain it
+// yourself (sent as your message), or let the AI narrate. Resolves
+// { mode, dontAsk } or null (Escape).
+const MODE_CARDS = [
+    { mode: "self-note", title: "I'll explain it", sub: "You narrate the comic page by page. The class gets a short note of it, then it's your turn to speak.", icon: "✎" },
+    { mode: "self-message", title: "I'll explain it (as my message)", sub: "You narrate the comic page by page; everything you said is sent as your message.", icon: "❝" },
+    { mode: "ai", title: "Let it play out", sub: "The comic plays back with its own narration. The class gets a short note of it, then it's your turn to speak.", icon: "▶" },
+];
+
+export function showExplainModeScreen({ mode = "self-note" } = {}) {
     return new Promise((resolve) => {
-        const box = document.createElement("div");
-        box.className = "ca-choice";
-        box.innerHTML = `
-            <div class="ca-choice-box" role="dialog" aria-label="Closing argument">
-                <div class="ca-choice-title">This is the truth!</div>
-                <div class="ca-choice-sub">How does your closing argument reach the courtroom?</div>
-                <div class="ca-choice-row"><div class="ca-choice-label">WHO EXPLAINS</div><div class="ca-opts" data-group="writer">
-                    <button class="ca-opt" data-v="me"><b>I'll explain it myself</b><span>You write the whole case in your own words.</span></button>
-                    <button class="ca-opt" data-v="ai"><b>Summarize it for me</b><span>The AI writes it in your voice from the comic. You can edit it first.</span></button>
-                </div></div>
-                <div class="ca-choice-row"><div class="ca-choice-label">HOW IT'S SENT</div><div class="ca-opts" data-group="delivery">
-                    <button class="ca-opt" data-v="chat"><b>As my message in chat</b><span>Posted as your message; the class reacts to it.</span></button>
-                    <button class="ca-opt" data-v="note"><b>As a hidden note</b><span>Not posted. The next ${Number(replies) || 3} replies know the whole case, and it's your turn to speak.</span></button>
-                </div></div>
-                <div class="ca-choice-foot">
-                    <label class="ca-check"><input type="checkbox" class="ca-dontask"> Don't ask again (change it in Settings)</label>
-                    <button class="ca-btn primary" data-act="go">CONTINUE</button>
-                </div>
-            </div>`;
-        document.body.appendChild(box);
-        const pick = { writer, delivery };
-        const paint = () => box.querySelectorAll(".ca-opts").forEach((g) =>
-            g.querySelectorAll(".ca-opt").forEach((o) => o.classList.toggle("is-on", o.dataset.v === pick[g.dataset.group])));
+        const root = document.createElement("div");
+        root.className = "ca-root ca-modes";
+        let at = Math.max(0, MODE_CARDS.findIndex((c) => c.mode === mode));
+        root.innerHTML = `<div class="ca-stage">
+            <div class="ca-banner" style="background-image:${splatSvg({ seed: 11, ink: true })}"><span>Closing Argument</span></div>
+            <div class="ca-modes-head">How will you lay out the truth?</div>
+            <div class="ca-modes-list">${MODE_CARDS.map((c, i) => `
+                <button class="ca-modecard" data-i="${i}">
+                    <span class="ca-modecard-photo"><span>${c.icon}</span></span>
+                    <span class="ca-modecard-zig" style="background-image:${zigSvg()}"></span>
+                    <span class="ca-modecard-name"><b>${esc(c.title)}</b><small>${esc(c.sub)}</small></span>
+                </button>`).join("")}</div>
+            <label class="ca-modes-ask"><input type="checkbox"> Don't ask again (Settings → Trials → Closing Argument)</label>
+            <div class="ca-keys">↑↓ choose · Enter confirm</div>
+        </div>`;
+        document.body.appendChild(root);
+        requestAnimationFrame(() => root.classList.add("is-on"));
+        const cards = [...root.querySelectorAll(".ca-modecard")];
+        const paint = () => cards.forEach((c, i) => c.classList.toggle("is-on", i === at));
         paint();
-        const done = (v) => { window.removeEventListener("keydown", onKey, true); box.remove(); resolve(v); };
+        const done = (v) => {
+            window.removeEventListener("keydown", onKey, true);
+            root.classList.add("is-leaving");
+            setTimeout(() => root.remove(), 250);
+            resolve(v);
+        };
+        const confirm = () => done({ mode: MODE_CARDS[at].mode, dontAsk: !!root.querySelector(".ca-modes-ask input")?.checked });
         const onKey = (ev) => {
-            if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); done(null); }
+            if (ev.target?.matches?.("input[type=checkbox]") && (ev.key === " ")) return;
+            const k = ev.key;
+            if (k === "ArrowUp" || ev.code === "KeyW") at = (at + cards.length - 1) % cards.length;
+            else if (k === "ArrowDown" || ev.code === "KeyS") at = (at + 1) % cards.length;
+            else if (k === "Enter" || k === " ") { confirm(); }
+            else if (k === "Escape") { done(null); }
+            else {
+                // Any other key stays here (E mustn't open the expression picker).
+                if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) ev.stopImmediatePropagation();
+                return;
+            }
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            paint();
         };
         window.addEventListener("keydown", onKey, true);
-        box.addEventListener("click", (ev) => {
-            const opt = ev.target.closest?.(".ca-opt");
-            if (opt) { pick[opt.closest(".ca-opts").dataset.group] = opt.dataset.v; paint(); return; }
-            if (ev.target.closest?.('[data-act="go"]')) done({ ...pick, dontAsk: !!box.querySelector(".ca-dontask")?.checked });
+        root.addEventListener("click", (ev) => {
+            const c = ev.target.closest?.(".ca-modecard");
+            if (!c) return;
+            const i = Number(c.dataset.i);
+            if (i === at) confirm(); else { at = i; paint(); }
         });
-        box.querySelector('[data-act="go"]').focus();
+        cards.forEach((c, i) => c.addEventListener("mouseenter", () => { at = i; paint(); }));
     });
 }
 
-// A text box for the argument (write your own, or edit the AI's).
-// Resolves the text, or null when cancelled. `regenerate` adds a button
-// that replaces the text with a new draft.
-export function showArgumentEditor({ title = "Your closing argument", text = "", placeholder = "", confirmLabel = "SEND", regenerate = null } = {}) {
-    return new Promise((resolve) => {
-        const box = document.createElement("div");
-        box.className = "ca-choice";
-        box.innerHTML = `
-            <div class="ca-choice-box" role="dialog" aria-label="${esc(title)}">
-                <div class="ca-choice-title">${esc(title)}</div>
-                <textarea class="ca-text" placeholder="${esc(placeholder)}"></textarea>
-                <div class="ca-choice-foot">
-                    <div class="ca-btns">${regenerate ? '<button class="ca-btn" data-act="regen">REWRITE</button>' : ""}<button class="ca-btn" data-act="cancel">CANCEL</button></div>
-                    <button class="ca-btn primary" data-act="ok">${esc(confirmLabel)}</button>
-                </div>
-            </div>`;
-        document.body.appendChild(box);
-        const ta = box.querySelector(".ca-text");
-        ta.value = text;
-        const done = (v) => { box.remove(); resolve(v); };
-        box.addEventListener("click", async (ev) => {
-            const act = ev.target.closest?.("[data-act]")?.dataset.act;
-            if (act === "cancel") done(null);
-            else if (act === "ok") { const v = ta.value.trim(); if (v) done(v); else ta.focus(); }
-            else if (act === "regen" && regenerate) {
-                const btn = ev.target.closest("[data-act]");
-                btn.disabled = true; btn.textContent = "WRITING…";
-                try { const t = await regenerate(); if (t) ta.value = t; } finally { btn.disabled = false; btn.textContent = "REWRITE"; }
-            }
-        });
-        ta.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); done(null); } });
-        ta.focus();
-    });
-}
+export { EXPLAIN_MODES, pickPageLayout, CHECK };
