@@ -486,8 +486,8 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
 
     // ── Projection / picking ─────────────────────────────────────────────
     const v = new THREE.Vector3();
-    function screenRectOf(meshes) {
-        const rect = court.canvas.getBoundingClientRect();
+    function screenRectOf(meshes, canvasRect = null) {
+        const rect = canvasRect || court.canvas.getBoundingClientRect();
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         for (const m of meshes) {
             m.updateMatrixWorld();
@@ -505,23 +505,40 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         return { left: minX, top: minY, width: maxX - minX, height: maxY - minY };
     }
 
+    // Canvas rect from this frame's proxy pass (screenCenter is read every
+    // frame by the white-noise anchors: no extra layout reads).
+    let lastCanvasRect = null;
     function projectCenter(ph) {
-        const r = screenRectOf(ph.meshes);
+        const r = screenRectOf(ph.meshes, lastCanvasRect);
         return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
     }
 
+    // Hit-test stand-ins follow their words. All rects are computed first
+    // (one canvas measure per frame), then written, so the page lays out at
+    // most once. Each proxy keeps its rect in `_rect` for readers that must
+    // not touch layout (the white-noise anchors).
     function updateProxies() {
+        let any = false;
+        for (const ph of live) if (ph.markup.length) { any = true; break; }
+        if (!any) return;
+        const canvasRect = court.canvas.getBoundingClientRect();
+        lastCanvasRect = canvasRect;
+        const out = [];
         for (const ph of live) {
             for (const mk of ph.markup) {
-                const st = mk.el.style;
-                const r = ph.leaving ? null : screenRectOf(ph.meshes.filter((m) => m.userData.word === mk.word));
-                if (!r) { st.display = "none"; continue; }
-                st.display = "";
-                st.left = `${r.left.toFixed(1)}px`;
-                st.top = `${r.top.toFixed(1)}px`;
-                st.width = `${r.width.toFixed(1)}px`;
-                st.height = `${r.height.toFixed(1)}px`;
+                const r = ph.leaving ? null : screenRectOf(ph.meshes.filter((m) => m.userData.word === mk.word), canvasRect);
+                out.push([mk.el, r]);
             }
+        }
+        for (const [el, r] of out) {
+            const st = el.style;
+            el._rect = r;
+            if (!r) { st.display = "none"; continue; }
+            st.display = "";
+            st.left = `${r.left.toFixed(1)}px`;
+            st.top = `${r.top.toFixed(1)}px`;
+            st.width = `${r.width.toFixed(1)}px`;
+            st.height = `${r.height.toFixed(1)}px`;
         }
     }
 

@@ -851,9 +851,9 @@ export function createTrialManager(deps) {
         }
         let found = null;
         for (const el of activeWhiteNoiseEls) {
-            if (!document.body.contains(el) || el.classList.contains('breaking')) continue;
-            const r = el.getBoundingClientRect();
-            if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) { found = el; break; }
+            if (!el.isConnected || el.classList.contains('breaking')) continue;
+            const r = el._hit;      // kept by runWnPool each frame (no layout read)
+            if (r && cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) { found = el; break; }
         }
         if (found !== hoveredWhiteNoise) {
             hoveredWhiteNoise?.classList.remove('hovered');
@@ -3959,9 +3959,14 @@ ${historyText}
         }
         // 3D: he's on the throne at the back of the room (his sprite reaches
         // the billboard through the overlay img); 2D: the centred overlay.
-        if (gcp3d && trialActive) { if (!talkMovesOn() || !talkShot(THRONE_ACTOR, 'monokuma')) gcp3d.throne(); }
+        // Only frame him when he starts talking: every VN render (streaming
+        // included) comes through here, and re-shooting each time restarted
+        // the move (a visible twitch, and wasted work).
+        const alreadyOn = document.body.classList.contains('dangan-mono-speaker');
+        if (alreadyOn) { /* keep the current shot */ }
+        else if (gcp3d && trialActive) { if (!talkMovesOn() || !talkShot(THRONE_ACTOR, 'monokuma')) gcp3d.throne(); }
         else if (trialActive) {
-            if (talkMovesOn()) talkShot2d([overlay, gcpBgLoopEl], 'monokuma');
+            if (talkMovesOn()) talkShot2d([overlay, gcpBgLoopEl], 'monokuma', THRONE_ACTOR);
             else applyCamShot(overlay, gcpBgLoopEl);
         }
         document.body.classList.add('dangan-mono-speaker');
@@ -5609,7 +5614,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                     if (cancelled || currentState !== TrialPhases.MASS_PANIC_DEBATE) return;
                     if (!whiteNoise) return;
                     const wpm = handle.markup.find(m => m.kind === 'weak');
-                    spawnWhiteNoiseSet(whiteNoise, wpm ? wnAnchorOf(wpm.el) : () => handle.screenCenter());
+                    spawnWhiteNoiseSet(whiteNoise, wpm ? wnAnchorOf(wpm.el) : () => handle.screenCenter(), { max: wpm ? 3 : 2 });
                 });
                 // Reading time on the debate clock, about as long as the DOM lines.
                 const hold = Math.min(8600, 4800 + plainLen * 32 + (isWeakPoint ? 900 : 0));
@@ -5794,7 +5799,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         const isScreaming = isAllCapsLine(el.textContent);
 
         if (Array.isArray(whiteNoise) && whiteNoise.length) {
-            spawnWhiteNoiseSet(whiteNoise, wnAnchorOf(el.querySelector('.dangan-weak-point, .mpd-weak-point') || el));
+            { const wpEl = el.querySelector('.dangan-weak-point, .mpd-weak-point'); spawnWhiteNoiseSet(whiteNoise, wnAnchorOf(wpEl || el), { max: wpEl ? 3 : 2 }); }
         }
 
         return new Promise(resolve => {
@@ -6475,7 +6480,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                     if (cancelled || !isDebateActive()) return;
                     if (!whiteNoise) return;
                     const wpm = handle.markup.find(m => m.kind === 'weak');
-                    spawnWhiteNoiseSet(whiteNoise, wpm ? wnAnchorOf(wpm.el) : () => handle.screenCenter());
+                    spawnWhiteNoiseSet(whiteNoise, wpm ? wnAnchorOf(wpm.el) : () => handle.screenCenter(), { max: wpm ? 3 : 2 });
                 });
                 // Reading time on the debate clock (slow-mo / hit-stop aware).
                 // A statement's phrases follow each other closely; only the
@@ -6612,7 +6617,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         const isScreaming = isAllCapsLine(el.textContent);
 
         if (Array.isArray(whiteNoise) && whiteNoise.length) {
-            spawnWhiteNoiseSet(whiteNoise, wnAnchorOf(el.querySelector('.dangan-weak-point, .mpd-weak-point') || el));
+            { const wpEl = el.querySelector('.dangan-weak-point, .mpd-weak-point'); spawnWhiteNoiseSet(whiteNoise, wnAnchorOf(wpEl || el), { max: wpEl ? 3 : 2 }); }
         }
 
         return new Promise(resolve => {
@@ -7015,12 +7020,15 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
     // stays on the statement while the camera and text move; it waits its
     // turn (staggered pop-in), drifts slowly and fades out at the end.
     function runWnPool(now) {
-        let i = wnAnimPool.length;
         const W = window.innerWidth || 1200, H = window.innerHeight || 800;
-        while (i--) {
+        const debateOn = isDebateActive();
+        // Pass 1 — reads only: anchors (3D anchors use the rect nsdText3d
+        // already computed, no layout), and each noise's size once on show.
+        const live = [];
+        for (let i = wnAnimPool.length - 1; i >= 0; i--) {
             const it = wnAnimPool[i];
             if (!it.el.isConnected) { wnAnimPool.splice(i, 1); continue; }
-            if (!isDebateActive()) {
+            if (!debateOn) {
                 it.el.remove();
                 activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== it.el);
                 if (hoveredWhiteNoise === it.el) hoveredWhiteNoise = null;
@@ -7029,15 +7037,19 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             const dt = Math.min(now - it.lastNow, 100);
             it.elapsed += debateDelta(dt);
             it.lastNow = now;
-            const t = it.elapsed - it.delay;
-            if (t < 0) continue;
-            if (!it.shown) {
-                it.shown = true;
-                it.el.style.visibility = '';
-                activeWhiteNoiseEls.push(it.el);
-            }
+            if (it.elapsed - it.delay < 0) continue;
             const a = it.anchor?.() || null;
             if (a && Number.isFinite(a.x) && Number.isFinite(a.y)) it.last = a;
+            live.push(it);
+        }
+        // Sizes of newly shown noise: measured together, after the reads.
+        const fresh = live.filter(it => !it.shown);
+        for (const it of fresh) { it.el.style.visibility = ''; }
+        for (const it of fresh) { it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; }
+        // Pass 2 — writes only.
+        for (const it of live) {
+            if (!it.shown) { it.shown = true; activeWhiteNoiseEls.push(it.el); }
+            const t = it.elapsed - it.delay;
             const p = Math.min(1, t / it.duration);
             const x = Math.max(70, Math.min(W - 70, it.last.x + it.ox + it.dx * p));
             const y = Math.max(50, Math.min(H - 50, it.last.y + it.oy + it.dy * p));
@@ -7046,11 +7058,15 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             const opacity = p > 0.9 ? Math.max(0, (1 - p) / 0.1) : 1;
             it.el.style.opacity = String(opacity);
             it.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) rotate(${it.rot.toFixed(1)}deg) scale(${pop.toFixed(3)})`;
+            // Hit box for the hover test (rotated box's bounds), no DOM read.
+            const c = Math.abs(Math.cos(it.rot * Math.PI / 180)), sn = Math.abs(Math.sin(it.rot * Math.PI / 180));
+            const hw = ((it.w || 120) * c + (it.h || 34) * sn) / 2, hh = ((it.w || 120) * sn + (it.h || 34) * c) / 2;
+            it.el._hit = { left: x - hw, right: x + hw, top: y - hh, bottom: y + hh };
             if (p >= 1) {
                 it.el.remove();
                 activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== it.el);
                 if (hoveredWhiteNoise === it.el) hoveredWhiteNoise = null;
-                wnAnimPool.splice(i, 1);
+                wnAnimPool = wnAnimPool.filter(n => n !== it);
             }
         }
         wnPoolRafId = wnAnimPool.length ? requestAnimationFrame(runWnPool) : null;
@@ -7060,13 +7076,18 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
     function wnAnchorOf(el) {
         return () => {
             if (!el?.isConnected) return null;
+            // 3D proxies carry the rect nsdText3d projected this frame.
+            if (el.classList?.contains('nsd3d-proxy')) {
+                const q = el._rect;
+                return q ? { x: q.left + q.width / 2, y: q.top + q.height / 2, w: q.width, h: q.height } : null;
+            }
             const r = el.getBoundingClientRect();
             if (!r.width && !r.height) return null;
             return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
         };
     }
 
-    const WHITE_NOISE_MAX = 8;   // on screen at once
+    const WHITE_NOISE_MAX = 6;   // on screen at once
     // One noise. opts: { anchor: () => {x,y,w,h}|null, ox, oy, rot, delay }
     function spawnWhiteNoise(text, opts = {}) {
         if (!text || !isDebateActive()) return false;
@@ -7099,10 +7120,10 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
     // A statement's noise: 2-4 short reactions over and around the weak span,
     // appearing one after another while the line is spoken (V3). Each sits in
     // its own direction around the anchor, tilted (sometimes vertical).
-    function spawnWhiteNoiseSet(texts, anchor) {
+    function spawnWhiteNoiseSet(texts, anchor, { max = 3 } = {}) {
         const list = (Array.isArray(texts) ? texts : [texts]).map(t => String(t || '').trim()).filter(Boolean);
         if (!list.length || !isDebateActive()) return;
-        const n = 2 + Math.floor(Math.random() * 3);
+        const n = Math.min(max, 2 + Math.floor(Math.random() * 2));
         const a0 = anchor?.() || { w: 200, h: 50 };
         const rx = Math.max(110, Math.min(260, (a0.w || 200) * 0.55 + 40));
         const ry = Math.max(55, Math.min(130, (a0.h || 50) * 0.8 + 30));
@@ -11001,6 +11022,8 @@ RULES:
             state: currentState,
             cutsceneDepth,
             whiteNoise: document.querySelectorAll('.dangan-white-noise').length,
+            whiteNoisePool: wnAnimPool.length,
+            whiteNoiseLoop: !!wnPoolRafId,
             statementsInDom: document.querySelectorAll('.dangan-floating-statement').length,
             vPoint: !!vPointMarker?.visible,
             text3d: nsdText3d?.stats?.() ?? null,

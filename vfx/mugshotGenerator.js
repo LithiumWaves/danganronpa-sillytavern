@@ -529,6 +529,43 @@ function saveStyleSoon() {
 
 // Read an uploaded image as a data URL, scaled down to at most `max` px on
 // its long side (they're stored in the settings).
+// Store an uploaded style image as a user file (SillyTavern /api/files/upload)
+// and keep only its path in the settings: a data URL there was re-serialised
+// on every settings save. Falls back to the data URL if the upload fails.
+async function storeStyleImage(dataUrl, kind = "image") {
+    const m = /^data:image\/[a-z+.-]+;base64,(.+)$/i.exec(String(dataUrl || ""));
+    if (!m) return dataUrl;
+    try {
+        const name = `dangan_mugshot_${kind}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.png`;
+        const resp = await fetch("/api/files/upload", {
+            method: "POST",
+            headers: getRequestHeaders(),
+            body: JSON.stringify({ name, data: m[1] }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const out = await resp.json();
+        const path = String(out?.path || "");
+        if (!path) throw new Error("no path");
+        return path.startsWith("/") || /^https?:/i.test(path) ? path : `/${path}`;
+    } catch (err) {
+        console.warn("[Dangan][Mugshot] couldn't store the image as a file; keeping it in the settings:", err);
+        return dataUrl;
+    }
+}
+
+// Images stored inline by an older version: move them out to files.
+async function migrateInlineImages() {
+    let moved = false;
+    for (const [path, kind] of [["background.image", "bg"], ["overlay.image", "overlay"]]) {
+        const v = getPath(state.style, path);
+        if (typeof v === "string" && v.startsWith("data:")) {
+            const stored = await storeStyleImage(v, kind);
+            if (stored !== v) { setPath(state.style, path, stored); moved = true; }
+        }
+    }
+    if (moved) saveStyleSoon();
+}
+
 function readImageFile(file, max = 1024) {
     return new Promise((resolve, reject) => {
         const fr = new FileReader();
@@ -736,7 +773,7 @@ export function initMugshotGenerator({
     let pendingUpload = null;
 
     const onClick = (e) => {
-        if (e.target.closest("#dangan_generate_mugshots")) { loadSaved(); openModal(); return; }
+        if (e.target.closest("#dangan_generate_mugshots")) { loadSaved(); openModal(); void migrateInlineImages(); return; }
 
         const overlay = document.getElementById(OVERLAY_ID);
         if (!overlay || !overlay.classList.contains("open")) return;
@@ -839,7 +876,8 @@ export function initMugshotGenerator({
             e.target.value = "";
             if (!file || !pendingUpload) return;
             try {
-                const url = await readImageFile(file, pendingUpload === "overlay.image" ? 2048 : 1024);
+                const dataUrl = await readImageFile(file, pendingUpload === "overlay.image" ? 2048 : 1024);
+                const url = await storeStyleImage(dataUrl, pendingUpload === "overlay.image" ? "overlay" : "bg");
                 setPath(state.style, pendingUpload, url);
                 if (pendingUpload === "background.image") state.style.background.type = "image";
                 state.style = normalizeMugshotStyle(state.style);

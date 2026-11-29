@@ -1579,7 +1579,7 @@ body.dangan-mpd-active #dangan-bullet-intro-cylinder .dangan-cyl-line {
     letter-spacing: -0.02em;
     line-height: 1;
     color: var(--wn-fill);
-    -webkit-text-stroke: 0.3em #ffffff;
+    -webkit-text-stroke: 0.24em #ffffff;
     paint-order: stroke fill;
     text-shadow: 0.06em 0.1em 0 rgba(30, 0, 18, 0.6);
     pointer-events: none;
@@ -1607,10 +1607,10 @@ body.dangan-mpd-active #dangan-bullet-intro-cylinder .dangan-cyl-line {
     animation: none;
 }
 
+/* No will-change here: it made one composited layer per letter. */
 .dangan-white-noise .dangan-wn-shard {
     display: inline-block;
     white-space: pre;
-    will-change: transform, opacity;
 }
 
 /* ─── NSD truth bullet projectile ────────────── */

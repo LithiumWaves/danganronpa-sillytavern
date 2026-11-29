@@ -885,7 +885,17 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             if (!spec) return null;
             let seq;
             try { seq = compiledMove(spec)(moveCtx(target), rand); } catch (err) { console.warn('[Dangan][3D] bad camera move:', err); return null; }
-            const rigAt = (t) => toRig(seq.rigAt(t));
+            // One scratch rig per move (chApply copies out of it), so a
+            // running move allocates no vectors per frame.
+            const scratch = { pos: new THREE.Vector3(), look: new THREE.Vector3(), roll: 0, fov: cfg.fov };
+            const rigAt = (t) => {
+                const p = seq.rigAt(t);
+                scratch.pos.set(p.pos[0], p.pos[1], p.pos[2]);
+                scratch.look.set(p.look[0], p.look[1], p.look[2]);
+                scratch.roll = p.roll || 0;
+                scratch.fov = p.fov;
+                return scratch;
+            };
             const loop = spec.end === 'loop';
             main.drift = null;
             if (reducedMotion) { const r = rigAt(0); setShot(() => r); }
