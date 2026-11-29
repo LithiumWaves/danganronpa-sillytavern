@@ -437,8 +437,9 @@ vec3 hue(float h) { return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3
 void main() {
     float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.6);
     vec3 col = mix(vec3(1.0), hue(f * 0.9 + time * 0.15 + vP.y * 0.25 + vP.x * 0.15), 0.55);
-    float fade = 1.0 - smoothstep(380.0, 700.0, length(vV));
-    gl_FragColor = vec4(col * (0.35 + 1.1 * f) * fade, 1.0);
+    float d = length(vV);
+    float fade = (1.0 - smoothstep(380.0, 700.0, d)) * smoothstep(3.0, 12.0, d);
+    gl_FragColor = vec4(col * (0.22 + 0.85 * f) * fade, 1.0);
 }`;
 
 // Traffic: ghostly, purple, bright at the silhouette.
@@ -874,7 +875,10 @@ export async function createPsycheTaxiScene({ container, road, passengerUrls = [
     function syncChunks(s) {
         const a = Math.max(0, Math.floor((s - BEHIND) / CHUNK)), b = Math.floor((s + AHEAD) / CHUNK);
         for (const i of [...chunks.keys()]) if (i < a || i > b) dropChunk(i);
-        for (let i = a; i <= b; i++) if (!chunks.has(i)) buildChunk(i);
+        // Nearest first, a couple per frame, so a scene change doesn't stall
+        // (the first frame fills everything).
+        let budget = chunks.size ? 2 : Infinity;
+        for (let i = a; i <= b && budget > 0; i++) if (!chunks.has(i)) { buildChunk(i); budget--; }
     }
 
     function setBiome(name) {
@@ -979,7 +983,7 @@ export async function createPsycheTaxiScene({ container, road, passengerUrls = [
     const cubeGeo = keep(new THREE.BoxGeometry(1.6, 1.6, 1.6));
     const cubeEdges = keep(new THREE.EdgesGeometry(cubeGeo));
     const cubeEdgeMat = keep(new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
-    const cubeGlowMat = keep(new THREE.SpriteMaterial({ map: softTex, color: 0xcfe8ff, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const cubeGlowMat = keep(new THREE.SpriteMaterial({ map: softTex, color: 0xcfe8ff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false }));
     const cubeMeshes = new Map();
     function cubeMesh(id) {
         let m = cubeMeshes.get(id);
