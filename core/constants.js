@@ -160,7 +160,8 @@ export const defaultSettings = {
     silenceSelfLines: "generic",
     playerThinkingSprite: "thinking",
     debateCameraMoves: true,        // Nonstop Debate: statement shots from the move library
-    talkCameraMoves: true,          // talk phase: a new V3-style framing per line (trial/cameraMoves.js)
+    talkCameraMoves: true,          // talk phase: V3-style framings (trial/cameraMoves.js)
+    talkCameraRefresh: "long",      // new framing: "speaker" changes only, "long" also once in a long speech, "line" every line
     builtinCameraMoves: true,       // include the built-in shots alongside user camera moves
     cameraMoves: [],                // user camera moves (camera move editor)
     hangmansGambitLineSource: "main",

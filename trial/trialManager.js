@@ -6210,14 +6210,23 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         return pickMove(use, { extra: userCameraMoves(), avoid, builtins: settings.builtinCameraMoves !== false })
             || (use === 'talkSpeaker' ? pickMove('talkLine', { extra: userCameraMoves(), avoid }) : null);
     }
-    const lastTalkShot = { name: null, id: null, at: 0, lineKey: null };
+    const lastTalkShot = { name: null, id: null, at: 0, lineKey: null, linesSince: 0 };
     function talkShot(name, use) {
         if (!gcp3d || !name) return false;
         const spec = pickCameraMove(use, lastTalkShot.id);
         if (!spec) return false;
         if (!gcp3d.playMove(spec, { target: name })) return false;
-        Object.assign(lastTalkShot, { name, id: spec.id, at: performance.now() });
+        Object.assign(lastTalkShot, { name, id: spec.id, at: performance.now(), linesSince: 0 });
         return true;
+    }
+    // When the talk phase re-frames while one person keeps talking:
+    // "speaker" never (only on speaker changes), "long" once in a long
+    // speech (3+ new lines and 15 s since the last shot), "line" every line.
+    const TALK_REFRESH_MS = 15000;
+    const TALK_REFRESH_LINES = 3;
+    function talkRefreshMode() {
+        const v = extensionSettings?.[extensionName]?.talkCameraRefresh;
+        return v === 'speaker' || v === 'line' ? v : 'long';
     }
     // 2D stage: the same shot data as a transform animation on the stage
     // (and, softer, on the background).
@@ -6256,7 +6265,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                 talk2dAnims.set(el, el.animate(kf, { duration: dur, fill: 'forwards', iterations: spec.end === 'loop' ? Infinity : 1 }));
             } catch { /* ignore */ }
         });
-        Object.assign(lastTalkShot, { name, id: spec.id, at: performance.now() });
+        Object.assign(lastTalkShot, { name, id: spec.id, at: performance.now(), linesSince: 0 });
     }
     // VN box showed a new line of a chat message (index.js renderCurrent).
     function onTalkLine(name, lineKey) {
@@ -6265,6 +6274,17 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         lastTalkShot.lineKey = lineKey;
         // The speaker change already gave this line its shot.
         if (performance.now() - lastTalkShot.at < 1600) return;
+        // Same speaker: keep the current shot unless the refresh mode says
+        // it's time for a new angle.
+        const sameSpeaker = isMonokuma(name)
+            ? lastTalkShot.name === THRONE_ACTOR || lastTalkShot.name === null
+            : (gcp3d ? gcp3dActorName(name) : name) === lastTalkShot.name;
+        if (sameSpeaker) {
+            lastTalkShot.linesSince++;
+            const mode = talkRefreshMode();
+            if (mode === 'speaker') return;
+            if (mode === 'long' && (lastTalkShot.linesSince < TALK_REFRESH_LINES || performance.now() - lastTalkShot.at < TALK_REFRESH_MS)) return;
+        }
         if (isMonokuma(name)) {
             if (gcp3d) talkShot(THRONE_ACTOR, 'monokuma');
             else talkShot2d([document.getElementById('dangan-monokuma-overlay'), gcpBgLoopEl], 'monokuma');
@@ -6741,11 +6761,19 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         if (gcp3d && debateMovesOn()) {
             const sec = debateSectionsActive?.[debateSectionIndex % (debateSectionsActive?.length || 1)];
             const actor = gcp3dActorName(sec?.speakerName || '');
-            if (playDebateMove(debatePartIndex > 0 ? 'debatePhrase' : 'debateStatement', actor)) return;
+            // One shot per statement: later phrases keep it (unless the user
+            // made moves of their own for phrases).
+            if (debatePartIndex > 0) {
+                if (userCameraMoves().some(m => m?.uses?.includes?.('debatePhrase'))) playDebateMove('debatePhrase', actor);
+                return;
+            }
+            playDebateMove('debateStatement', actor);
+            return;
         }
         if (!gcp3d && debateMovesOn()) {
+            if (debatePartIndex > 0) return;     // the statement's drift carries on
             // 2D: the end framing of a debate shot, as a slow stage drift.
-            const spec = pickCameraMove(debatePartIndex > 0 ? 'debatePhrase' : 'debateStatement', debateMove.id);
+            const spec = pickCameraMove('debateStatement', debateMove.id);
             if (spec && spec.anchor !== 'ring') {
                 debateMove.id = spec.id;
                 const { keys } = resolveMoveKeys(spec);

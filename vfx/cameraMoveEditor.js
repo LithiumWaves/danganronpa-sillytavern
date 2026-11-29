@@ -176,7 +176,12 @@ export function createCameraMoveEditor({ getMoves, saveMoves, getSettings = () =
                 <div class="dce-keypanel"></div>
                 <div class="dce-warn"></div>
                 <div class="dce-section">USE</div>
-                <label class="dce-check"><input type="checkbox" data-set="talkCameraMoves"><span>Talk phase: new framing on every line</span></label>
+                <label class="dce-check"><input type="checkbox" data-set="talkCameraMoves"><span>Talk phase: camera moves</span></label>
+                <label class="dce-field"><span>Talk phase: new framing…</span><select class="dce-select" data-setsel="talkCameraRefresh">
+                    <option value="speaker">Only when the speaker changes</option>
+                    <option value="long">On speaker changes, and once in a long speech</option>
+                    <option value="line">On every line</option>
+                </select></label>
                 <label class="dce-check"><input type="checkbox" data-set="debateCameraMoves"><span>Nonstop Debate: statement shots</span></label>
                 <label class="dce-check"><input type="checkbox" data-set="builtinCameraMoves"><span>Include the built-in moves (off: only yours)</span></label>
             </div>`;
@@ -213,11 +218,12 @@ export function createCameraMoveEditor({ getMoves, saveMoves, getSettings = () =
         q("weight").value = current.weight;
         q("mirror").checked = current.mirror;
         root.querySelectorAll("[data-use]").forEach((cb) => { cb.checked = current.uses.includes(cb.dataset.use); });
-        root.querySelectorAll(".dce-body input:not([data-set]):not(.dce-scrub), .dce-body select:not([data-f='target'])").forEach((el) => { el.disabled = ro; });
+        root.querySelectorAll(".dce-body input:not([data-set]):not(.dce-scrub), .dce-body select:not([data-f='target']):not([data-setsel])").forEach((el) => { el.disabled = ro; });
         root.querySelector('[data-act="del"]').disabled = ro;
         root.querySelector('[data-act="export"]').disabled = false;
         const s = getSettings() || {};
         root.querySelectorAll("[data-set]").forEach((cb) => { cb.checked = s[cb.dataset.set] !== false; });
+        root.querySelectorAll("[data-setsel]").forEach((sel) => { sel.value = ["speaker", "long", "line"].includes(s[sel.dataset.setsel]) ? s[sel.dataset.setsel] : "long"; sel.disabled = false; });
     }
 
     function renderTimeline() {
@@ -401,7 +407,7 @@ export function createCameraMoveEditor({ getMoves, saveMoves, getSettings = () =
                 if (!handle) preview(false);
                 return;
             }
-            if (el.dataset.set) return;
+            if (el.dataset.set || el.dataset.setsel) return;
             if (isBuiltin()) return;
             const f = el.dataset.f;
             if (f === "name") { current.name = el.value; renderMoveSelect(); persist(); return; }
@@ -423,6 +429,7 @@ export function createCameraMoveEditor({ getMoves, saveMoves, getSettings = () =
         root.addEventListener("change", (e) => {
             const el = e.target;
             if (el.dataset.set) { setSetting(el.dataset.set, el.checked); return; }
+            if (el.dataset.setsel) { setSetting(el.dataset.setsel, el.value); return; }
             if (el.dataset.f === "move") { selectMove(el.value); return; }
             if (el.dataset.f === "target") { previewTarget = el.value; preview(false); return; }
             if (isBuiltin()) return;

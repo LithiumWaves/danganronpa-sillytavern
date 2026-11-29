@@ -198,69 +198,67 @@ export function cutTimes(rawSpec) {
 // statements stay closer to the standard framing (the text is placed
 // against it) with a stronger tilt and a slow arc.
 export const BUILTIN_MOVES = [
+    // Every built-in is framed on the speaker: target (or throne) anchor,
+    // camera at or above the standard eye level, the aim never turned more
+    // than a few degrees off them (cameraMoves.test.mjs enforces this).
+
     // ── Talk phase ──
-    { id: "mcuLowDutch", name: "Medium close-up, low Dutch", uses: ["talkLine", "talkSpeaker"], weight: 3,
+    { id: "standard", name: "Standard, slow push-in", uses: ["talkLine", "talkSpeaker"], weight: 3,
         keys: [
-            { t: 0, yaw: [-8, -3], dist: 0.86, height: -0.08, lookYaw: [4, 7], lookHeight: 0.2, roll: [4, 8] },
-            { t: 5200, yaw: [2, 5], dist: 0.72, roll: [3, 6], ease: "sine" },
+            { t: 0, yaw: [-3, 3], dist: 1.04, height: 0.02 },
+            { t: 6000, dist: 0.94, ease: "sine" },
         ] },
-    { id: "waistNeighbour", name: "Waist-up with neighbour", uses: ["talkLine"], weight: 2,
+    { id: "mcuDutch", name: "Medium close-up, Dutch tilt", uses: ["talkLine", "talkSpeaker"], weight: 2,
         keys: [
-            { t: 0, yaw: [15, 20], dist: 1.45, height: -0.04, lookYaw: [-5, -2], roll: [-3, 1] },
-            { t: 5600, yaw: [9, 12], dist: 1.38, ease: "sine" },
+            { t: 0, yaw: [-6, -2], dist: 0.86, height: 0.04, lookHeight: 0.14, roll: [4, 7] },
+            { t: 5200, yaw: [1, 4], dist: 0.76, roll: [3, 6], ease: "sine" },
         ] },
-    { id: "highRow3", name: "High angle across three podiums", uses: ["talkLine", "talkSpeaker"], weight: 1.5,
+    { id: "angledMedium", name: "Angled medium", uses: ["talkLine", "talkSpeaker"], weight: 2,
         keys: [
-            { t: 0, yaw: [-14, -8], dist: 1.85, height: 0.62, lookHeight: -0.16, roll: [-4, 4], fov: 46 },
-            { t: 6000, yaw: [2, 8], dist: 1.78, ease: "sine" },
+            { t: 0, yaw: [10, 14], dist: 1.2, height: 0.04, lookYaw: [-2, 0], roll: [-2, 2] },
+            { t: 5600, yaw: [8, 11], dist: 1.12, ease: "sine" },
         ] },
-    { id: "lowArcWide", name: "Low wide of the podium arc", uses: ["talkLine"], weight: 1,
-        anchor: "ring",
+    { id: "highAngle", name: "Slightly from above", uses: ["talkLine", "talkSpeaker"], weight: 1.2,
         keys: [
-            { t: 0, yaw: [-10, -4], dist: 0.15, height: -0.3, lookYaw: 0, lookR: 1, lookHeight: -0.22, roll: [-5, 5], fov: 58 },
-            { t: 6500, yaw: [3, 8], ease: "sine" },
+            { t: 0, yaw: [-8, 8], dist: 1.35, height: 0.3, lookHeight: 0.04, roll: [-3, 3] },
+            { t: 6000, dist: 1.26, ease: "sine" },
         ] },
-    { id: "closeUpPush", name: "Close-up push-in", uses: ["talkLine", "talkSpeaker"], weight: 1.5,
+    { id: "closeUpPush", name: "Close-up push-in", uses: ["talkLine", "talkSpeaker"], weight: 1.2,
         keys: [
             { t: 0, yaw: [-4, 4], dist: 0.76, height: 0.08, lookHeight: 0.32, roll: [-3, 3] },
-            { t: 4500, dist: 0.64, ease: "sine" },
+            { t: 4500, dist: 0.66, ease: "sine" },
         ] },
-    { id: "panAcross", name: "Slow lateral pan", uses: ["talkLine"], weight: 1,
+    { id: "slowOrbit", name: "Slow orbit", uses: ["talkLine"], weight: 1,
         keys: [
-            { t: 0, yaw: [-12, -9], dist: 1.1, lookYaw: [5, 8], roll: [1, 3] },
-            { t: 6000, yaw: [9, 12], lookYaw: [-4, -2], ease: "sine" },
+            { t: 0, yaw: -8, dist: 1.08, height: 0.04, roll: [-2, 2] },
+            { t: 7000, yaw: 8, ease: "sine" },
         ] },
-    { id: "throneLow", name: "Monokuma from below", uses: ["monokuma"], weight: 1, anchor: "throne",
+    { id: "throneLevel", name: "Monokuma, level push-in", uses: ["monokuma"], weight: 1, anchor: "throne",
         keys: [
-            { t: 0, yaw: [-8, 8], dist: 0.85, height: -0.35, lookHeight: 0.05, roll: [-6, 6] },
-            { t: 6000, dist: 0.75, ease: "sine" },
+            { t: 0, yaw: [-5, 5], dist: 1.0, height: 0, roll: [-3, 3] },
+            { t: 6000, dist: 0.9, ease: "sine" },
         ] },
 
-    // ── Nonstop Debate ──
+    // ── Nonstop Debate (one shot per statement) ──
     { id: "arcDutch", name: "Arc with Dutch tilt", uses: ["debateStatement"], weight: 3,
         keys: [
-            { t: 0, yaw: [-12, -8], dist: 1.0, height: -0.05, lookHeight: 0.07, roll: [8, 14] },
-            { t: 4200, yaw: [6, 10], dist: 0.94, roll: [10, 16], ease: "sine" },
+            { t: 0, yaw: [-12, -8], dist: 1.0, height: 0, lookHeight: 0.07, roll: [8, 12] },
+            { t: 4200, yaw: [6, 10], dist: 0.94, roll: [9, 13], ease: "sine" },
         ] },
-    { id: "lowRise", name: "Low angle, rising", uses: ["debateStatement"], weight: 2,
-        keys: [
-            { t: 0, yaw: [-6, 6], dist: 1.0, height: -0.3, lookHeight: 0.02, roll: [-10, -5] },
-            { t: 4000, height: -0.08, roll: [-6, -3], ease: "sine" },
-        ] },
-    { id: "pullAcross", name: "Pull back across", uses: ["debatePhrase"], weight: 2,
-        keys: [
-            { t: 0, yaw: [-4, 2], dist: 0.92, roll: [5, 10] },
-            { t: 3400, yaw: [10, 14], dist: 1.22, roll: [9, 14], ease: "sine" },
-        ] },
-    { id: "pushTilt", name: "Push in, tilting", uses: ["debatePhrase", "debateStatement"], weight: 1.5,
+    { id: "pushTilt", name: "Push in, tilting", uses: ["debateStatement"], weight: 2,
         keys: [
             { t: 0, yaw: [3, 8], dist: 1.1, lookHeight: 0.06, roll: [-6, -2] },
-            { t: 3600, yaw: [-2, 2], dist: 0.9, roll: [-14, -9], ease: "sine" },
+            { t: 3600, yaw: [-2, 2], dist: 0.9, roll: [-13, -9], ease: "sine" },
         ] },
-    { id: "wideArc", name: "Wide down the podium arc", uses: ["debateStatement"], weight: 0.8, anchor: "ring",
+    { id: "highTilt", name: "Slightly above, tilted", uses: ["debateStatement"], weight: 1.5,
         keys: [
-            { t: 0, yaw: [-6, -2], dist: 0.55, height: 0.55, lookHeight: -0.1, roll: [-6, 6], fov: 50 },
-            { t: 4500, yaw: [3, 6], dist: 0.5, ease: "sine" },
+            { t: 0, yaw: [-6, 6], dist: 1.05, height: 0.22, lookHeight: 0.04, roll: [6, 10] },
+            { t: 4000, height: 0.12, roll: [4, 8], ease: "sine" },
+        ] },
+    { id: "pullBack", name: "Pull back", uses: ["debateStatement"], weight: 1.5,
+        keys: [
+            { t: 0, yaw: [-4, 4], dist: 0.95, roll: [-6, 6] },
+            { t: 4200, dist: 1.25, ease: "sine" },
         ] },
 ].map((m) => Object.freeze(normalizeMove({ ...m, builtin: true })));
 

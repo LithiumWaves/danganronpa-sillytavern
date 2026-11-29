@@ -74,12 +74,43 @@ const ctx = (targetAng = 0.8, dir = 1) => ({
     }
 }
 
-// Debate statement shots stay near the standard framing (3D text is placed against it).
+// Built-ins stay on the speaker: target / throne anchors only, never below
+// the standard eye level, the aim barely turned, modest yaw and roll.
 {
-    for (const m of BUILTIN_MOVES.filter((x) => x.anchor === "target" && x.uses.some((u) => u.startsWith("debate")))) {
+    const vals = (v) => (Array.isArray(v) ? v : v === undefined ? [] : [v]);
+    for (const m of BUILTIN_MOVES) {
+        assert(m.anchor === "target" || m.anchor === "throne", `${m.id} is framed on someone`);
         for (const k of m.keys) {
-            const yaw = Array.isArray(k.yaw) ? Math.max(...k.yaw.map(Math.abs)) : Math.abs(k.yaw ?? 0);
-            assert(yaw <= 16, `${m.id} yaw stays small`);
+            assert(vals(k.height).every((h) => h >= 0), `${m.id} never low`);
+            assert(vals(k.lookYaw).every((y) => Math.abs(y) <= 3), `${m.id} aim stays on the speaker`);
+            assert(vals(k.yaw).every((y) => Math.abs(y) <= 16), `${m.id} yaw stays modest`);
+            assert(vals(k.roll).every((r) => Math.abs(r) <= 14), `${m.id} roll stays modest`);
+        }
+    }
+}
+
+// Geometric focus check: through the whole move the speaker is centred
+// horizontally (view direction within 6 deg of the speaker), the aim sits on
+// their figure (chest to head), and the camera is never below eye level.
+{
+    const rand = seeded(29);
+    for (const m of BUILTIN_MOVES) {
+        for (const [ang, dir] of [[0.8, 1], [2.4, -1], [5.5, 1]]) {
+            const c = ctx(ang, dir);
+            const f = m.anchor === "throne" ? c.throne : { ang: c.targetAng, r: c.targetR, lookY: c.lookY, camY: c.camY };
+            const T = [Math.sin(f.ang) * f.r, f.lookY, Math.cos(f.ang) * f.r];
+            for (let s = 0; s < 4; s++) {
+                const seq = compileMove(m)(c, rand);
+                for (let t = 0; t <= seq.duration + 500; t += 100) {
+                    const r = seq.rigAt(t);
+                    const vx = r.look[0] - r.pos[0], vz = r.look[2] - r.pos[2];
+                    const tx = T[0] - r.pos[0], tz = T[2] - r.pos[2];
+                    const off = Math.abs(Math.atan2(vx * tz - vz * tx, vx * tx + vz * tz)) * 180 / Math.PI;
+                    assert(off <= 6, `${m.id} keeps the speaker centred (${off.toFixed(1)} deg off at ${t})`);
+                    assert(r.look[1] >= f.lookY - 0.3 * c.unit && r.look[1] <= f.lookY + 0.4 * c.unit, `${m.id} aims at the speaker's figure`);
+                    assert(r.pos[1] >= f.camY - 1e-9, `${m.id} never below eye level at ${t}`);
+                }
+            }
         }
     }
 }
