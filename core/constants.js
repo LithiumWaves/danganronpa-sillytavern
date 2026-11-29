@@ -5,6 +5,7 @@ import { DEFAULT_PENALTY_NOTE_TEMPLATE, DEFAULT_RELENT_NOTE_TEMPLATE } from "./c
 import { DEFAULT_EVENT_MARKER_TEMPLATE, DEFAULT_EVENT_PROPOSAL_TEMPLATE } from "./events/groupEvents.js";
 import { DEFAULT_WORLD_TRUTH_TEMPLATE } from "./world/worldTruth.js";
 import { DEFAULT_COMIC_PROMPT, DEFAULT_CONDENSE_PROMPT } from "../trial/closingArgument.js";
+import { DEFAULT_HANGMAN_PROMPT } from "../vfx/hangmansGambitCore.js";
 export const extensionName = "danganronpa-extension";
 
 function normalizeWebExtensionPath(pathname = "") {
@@ -192,6 +193,7 @@ export const defaultSettings = {
     mpdPromptTemplate: "",
     rsPromptTemplate: "",
     closingArgumentPromptTemplate: "",
+    hangmanPromptTemplate: "",
     closingCondensePromptTemplate: "",
     // Closing Argument: panel art ("composed" from sprites and backgrounds,
     // or "imagegen" through SillyTavern's Image Generation), the style
@@ -298,6 +300,9 @@ export const defaultSettings = {
     // What kind of motives Monokuma hands out: "announcement" only, or
     // "mixed" (announcements, personal items and conditions).
     motiveKinds: "mixed",
+    // Which game's version of a trial minigame plays: "follow" (the text box
+    // style), "dr1", "dr2" or "v3". See core/minigameStyle.js.
+    trialMinigameStyle: "follow",
     // The last case's shape, so the same twist doesn't come twice in a row.
     caseHistory: null,
     // The body discovery announcement waits until three people besides the
@@ -366,6 +371,7 @@ export const defaultSettings = {
 export const DEFAULT_TRIAL_PROMPT_TEMPLATES = {
     closingArgument: DEFAULT_COMIC_PROMPT,
     closingCondense: DEFAULT_CONDENSE_PROMPT,
+    hangman: DEFAULT_HANGMAN_PROMPT,
     nsd: `You are {{speakerName}}.
 
 Write the next spoken line for a Danganronpa-style Non-stop Debate.

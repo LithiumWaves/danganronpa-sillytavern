@@ -1,6 +1,7 @@
 import { attachCursorSway } from "./cursorSway.js";
 import { promptMinigameTutorial, destroyMinigameGuideUi } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
+import { buildLetterPool, normalizeAnswer } from "./hangmansGambitCore.js";
 
 const HG_ID    = "dangan-hg-overlay";
 const HG_STYLE = "dangan-hg-style";
@@ -50,12 +51,76 @@ function getDifficultyPreset(d) {
     return presets[Math.min(5, Math.max(1, (d | 0) || 2))];
 }
 
-function buildLetterPool(answer, fillerCount) {
-    const upper  = answer.toUpperCase().replace(/\s/g, '');
-    const needed = [...new Set(upper.split(''))];
-    const others = shuffle('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(l => !needed.includes(l)));
-    return needed.concat(others.slice(0, fillerCount));
+// Damage flash, screen shake and the GOT IT banner, shared with the DR1/DR2
+// version (hangmansGambitClassic.js).
+export const HG_EFFECTS_CSS = `
+/* ─── Damage flash ───────────────────── */
+#hg-damage-flash {
+    position: fixed; inset: 0; z-index: 2147483646;
+    pointer-events: none;
+    background: rgba(220, 0, 0, 0.55);
+    animation: hgDamageFlash 0.2s ease-out forwards;
 }
+@keyframes hgDamageFlash {
+    0%  { opacity: 0; }
+    20% { opacity: 1; }
+    100% { opacity: 0; }
+}
+body.hg-shaking { animation: hgScreenShake 80ms steps(2,end) infinite; }
+@keyframes hgScreenShake {
+    0%   { translate: 0px 0px; }
+    14%  { translate: -5px  3px; }
+    28%  { translate:  4px -3px; }
+    42%  { translate: -3px  2px; }
+    57%  { translate:  5px -2px; }
+    71%  { translate: -4px  3px; }
+    85%  { translate:  3px -2px; }
+    100% { translate:  0px  0px; }
+}
+
+/* ─── GOT IT banner ──────────────────── */
+#dangan-hg-prefill {
+    position: fixed;
+    top: 33.33%; left: 0; right: 0; height: 33.34%;
+    z-index: 2147483646; background: #000;
+    pointer-events: none;
+    transform: scaleX(0); transform-origin: center;
+    transition: transform 0.045s ease-out;
+}
+#dangan-hg-banner {
+    position: fixed;
+    top: 33.33%; left: 0; right: 0; height: 33.34%;
+    z-index: 2147483647;
+    pointer-events: none; overflow: visible;
+    opacity: 1; transition: opacity 0.5s ease;
+    border-top: 6px solid #000;
+    border-bottom: 6px solid #000;
+    animation: hgBannerShadowPulse 1.2s ease-in-out infinite;
+}
+@keyframes hgBannerShadowPulse {
+    0%, 100% {
+        box-shadow:
+            0 -12px 32px rgba(0,0,0,0.95), 0 -4px 10px rgba(0,0,0,1),
+            0  12px 32px rgba(0,0,0,0.95), 0  4px 10px rgba(0,0,0,1);
+    }
+    50% {
+        box-shadow:
+            0 -24px 60px rgba(0,0,0,1), 0 -8px 20px rgba(0,0,0,1),
+            0  24px 60px rgba(0,0,0,1), 0  8px 20px rgba(0,0,0,1);
+    }
+}
+#dangan-hg-banner-inner {
+    position: absolute;
+    top: 0; bottom: 0; left: 100%; width: 100%;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+    transition: left 0.325s cubic-bezier(0.22,0.61,0.36,1);
+}
+.hg-banner-img {
+    width: 100%; height: 100%;
+    object-fit: cover; object-position: center; display: block;
+}
+`;
 
 function buildStyles(extPath = "") {
     const cursorUrl = extPath ? `${extPath}/assets/classtrial/trialcursor.png` : "";
@@ -523,73 +588,62 @@ body.hg-sheen-on #hg-sheen-overlay::before {
 }
 #hg-concentration-light.hg-light-on { opacity: 1; }
 
-/* ─── Damage flash ───────────────────── */
-#hg-damage-flash {
-    position: fixed; inset: 0; z-index: 2147483646;
-    pointer-events: none;
-    background: rgba(220, 0, 0, 0.55);
-    animation: hgDamageFlash 0.2s ease-out forwards;
-}
-@keyframes hgDamageFlash {
-    0%  { opacity: 0; }
-    20% { opacity: 1; }
-    100% { opacity: 0; }
-}
-body.hg-shaking { animation: hgScreenShake 80ms steps(2,end) infinite; }
-@keyframes hgScreenShake {
-    0%   { translate: 0px 0px; }
-    14%  { translate: -5px  3px; }
-    28%  { translate:  4px -3px; }
-    42%  { translate: -3px  2px; }
-    57%  { translate:  5px -2px; }
-    71%  { translate: -4px  3px; }
-    85%  { translate:  3px -2px; }
-    100% { translate:  0px  0px; }
+${HG_EFFECTS_CSS}
+    `;
 }
 
-/* ─── GOT IT banner ──────────────────── */
-#dangan-hg-prefill {
-    position: fixed;
-    top: 33.33%; left: 0; right: 0; height: 33.34%;
-    z-index: 2147483646; background: #000;
-    pointer-events: none;
-    transform: scaleX(0); transform-origin: center;
-    transition: transform 0.045s ease-out;
-}
-#dangan-hg-banner {
-    position: fixed;
-    top: 33.33%; left: 0; right: 0; height: 33.34%;
-    z-index: 2147483647;
-    pointer-events: none; overflow: visible;
-    opacity: 1; transition: opacity 0.5s ease;
-    border-top: 6px solid #000;
-    border-bottom: 6px solid #000;
-    animation: hgBannerShadowPulse 1.2s ease-in-out infinite;
-}
-@keyframes hgBannerShadowPulse {
-    0%, 100% {
-        box-shadow:
-            0 -12px 32px rgba(0,0,0,0.95), 0 -4px 10px rgba(0,0,0,1),
-            0  12px 32px rgba(0,0,0,0.95), 0  4px 10px rgba(0,0,0,1);
+// The GOT IT banner with the player's approval sprite. `onJingleEnd` runs
+// when the jingle finishes (or fails), to fade the BGM.
+export async function showHangmanGotItBanner({ extensionFolderPath = "", getPlayerSpriteUrl = null, onJingleEnd = null } = {}) {
+    const audio = new Audio(`${extensionFolderPath}/assets/monokuma/question-answered-correctly.wav`);
+    audio.addEventListener('ended', () => onJingleEnd?.(), { once: true });
+    audio.addEventListener('error',  () => onJingleEnd?.(), { once: true });
+    audio.play().catch(() => onJingleEnd?.());
+
+    document.getElementById("dangan-hg-prefill")?.remove();
+    const prefill = document.createElement("div");
+    prefill.id = "dangan-hg-prefill";
+    document.body.appendChild(prefill);
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    prefill.style.transform = "scaleX(1)";
+    await new Promise(r => setTimeout(r, 55));
+
+    document.getElementById("dangan-hg-banner")?.remove();
+    document.body.insertAdjacentHTML("beforeend", `
+        <div id="dangan-hg-banner">
+            <div id="dangan-hg-banner-inner">
+                <img class="hg-banner-img" src="${extensionFolderPath}/assets/images/minigames/got-it-banner.png" alt="Got It"/>
+            </div>
+        </div>
+    `);
+    const banner = document.getElementById("dangan-hg-banner");
+    const inner  = document.getElementById("dangan-hg-banner-inner");
+
+    // Player approval sprite overlay
+    if (typeof getPlayerSpriteUrl === 'function') {
+        const spriteUrl = await getPlayerSpriteUrl('approval');
+        if (spriteUrl) {
+            const spriteEl = document.createElement('img');
+            spriteEl.src = spriteUrl;
+            spriteEl.alt = '';
+            spriteEl.style.cssText = 'position:absolute;bottom:-1475px;left:70%;transform:translateX(-50%);height:650%;width:auto;object-fit:contain;object-position:center bottom;pointer-events:none;filter:drop-shadow(rgb(255,255,255) 0px 0px 50px);';
+            inner.appendChild(spriteEl);
+        }
     }
-    50% {
-        box-shadow:
-            0 -24px 60px rgba(0,0,0,1), 0 -8px 20px rgba(0,0,0,1),
-            0  24px 60px rgba(0,0,0,1), 0  8px 20px rgba(0,0,0,1);
-    }
-}
-#dangan-hg-banner-inner {
-    position: absolute;
-    top: 0; bottom: 0; left: 100%; width: 100%;
-    display: flex; align-items: center; justify-content: center;
-    overflow: hidden;
-    transition: left 0.325s cubic-bezier(0.22,0.61,0.36,1);
-}
-.hg-banner-img {
-    width: 100%; height: 100%;
-    object-fit: cover; object-position: center; display: block;
-}
-    `;
+
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    inner.style.transition = "left 0.325s cubic-bezier(0.22,0.61,0.36,1)";
+    inner.style.left = "0%";
+    await new Promise(r => setTimeout(r, 350));
+
+    await new Promise(r => setTimeout(r, 3000));
+
+    banner.style.opacity = "0";
+    prefill.style.transition = "opacity 0.5s ease";
+    prefill.style.opacity    = "0";
+    await new Promise(r => setTimeout(r, 520));
+    banner.remove();
+    prefill.remove();
 }
 
 export function createHangmansGambitController({
@@ -643,56 +697,8 @@ export function createHangmansGambitController({
         document.body.classList.remove("hg-sheen-on");
     }
 
-    async function showGotItBanner() {
-        const audio = new Audio(`${extensionFolderPath}/assets/monokuma/question-answered-correctly.wav`);
-        audio.addEventListener('ended', () => fadeBgmOut(600), { once: true });
-        audio.addEventListener('error',  () => fadeBgmOut(600), { once: true });
-        audio.play().catch(() => fadeBgmOut(600));
-
-        document.getElementById("dangan-hg-prefill")?.remove();
-        const prefill = document.createElement("div");
-        prefill.id = "dangan-hg-prefill";
-        document.body.appendChild(prefill);
-        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        prefill.style.transform = "scaleX(1)";
-        await new Promise(r => setTimeout(r, 55));
-
-        document.getElementById("dangan-hg-banner")?.remove();
-        document.body.insertAdjacentHTML("beforeend", `
-            <div id="dangan-hg-banner">
-                <div id="dangan-hg-banner-inner">
-                    <img class="hg-banner-img" src="${extensionFolderPath}/assets/images/minigames/got-it-banner.png" alt="Got It"/>
-                </div>
-            </div>
-        `);
-        const banner = document.getElementById("dangan-hg-banner");
-        const inner  = document.getElementById("dangan-hg-banner-inner");
-
-        // Player approval sprite overlay
-        if (typeof getPlayerSpriteUrl === 'function') {
-            const spriteUrl = await getPlayerSpriteUrl('approval');
-            if (spriteUrl) {
-                const spriteEl = document.createElement('img');
-                spriteEl.src = spriteUrl;
-                spriteEl.alt = '';
-                spriteEl.style.cssText = 'position:absolute;bottom:-1475px;left:70%;transform:translateX(-50%);height:650%;width:auto;object-fit:contain;object-position:center bottom;pointer-events:none;filter:drop-shadow(rgb(255,255,255) 0px 0px 50px);';
-                inner.appendChild(spriteEl);
-            }
-        }
-
-        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        inner.style.transition = "left 0.325s cubic-bezier(0.22,0.61,0.36,1)";
-        inner.style.left = "0%";
-        await new Promise(r => setTimeout(r, 350));
-
-        await new Promise(r => setTimeout(r, 3000));
-
-        banner.style.opacity = "0";
-        prefill.style.transition = "opacity 0.5s ease";
-        prefill.style.opacity    = "0";
-        await new Promise(r => setTimeout(r, 520));
-        banner.remove();
-        prefill.remove();
+    function showGotItBanner() {
+        return showHangmanGotItBanner({ extensionFolderPath, getPlayerSpriteUrl, onJingleEnd: () => fadeBgmOut(600) });
     }
 
     async function run({ question, answer, time, health: maxHealth, difficulty, spotlightScale = 1, resolveSpeed = null, concDrain = 1 / 3, concRegen = 1 / 10 }) {
@@ -700,7 +706,7 @@ export function createHangmansGambitController({
         pauseDynamicAudio?.();
 
         const preset      = getDifficultyPreset(difficulty);
-        const answerUpper = answer.toUpperCase();
+        const answerUpper = normalizeAnswer(answer);
         const letterPool  = buildLetterPool(answer, preset.fillers);
         const speed       = typeof resolveSpeed === "function" ? resolveSpeed(preset.speed) : preset.speed;
         const safeHealth  = Math.max(1, (maxHealth | 0) || 7);

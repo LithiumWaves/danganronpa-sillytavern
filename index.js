@@ -99,6 +99,9 @@ import { createVotingScreenController } from "./vfx/votingScreen.js";
 import { createQuestionTimeController } from "./vfx/questionTime.js";
 import { createQuestionTruthController } from "./vfx/questionTruth.js";
 import { createHangmansGambitController } from "./vfx/hangmansGambit.js";
+import { createHangmansGambitClassicController } from "./vfx/hangmansGambitClassic.js";
+import { hangmanAnswerRules, parseHangmanPuzzle } from "./vfx/hangmansGambitCore.js";
+import { normalizeMinigameStyle, resolveMinigameStyle } from "./core/minigameStyle.js";
 import { createArgumentArmamentController } from "./vfx/argumentArmament.js";
 import { createScrumDebateController, buildTeams as buildScrumTeams } from "./vfx/scrumDebate.js";
 import { createMindMineController } from "./vfx/mindMine.js";
@@ -12159,6 +12162,35 @@ function playHGBgm() {
     return playMinigameBgmPath(pickBgmTrackFromSetting('trialHangmanTracks'));
 }
 
+// Which Hangman's Gambit plays: a `style=` argument, else the Trial minigame
+// style setting (which can follow the text box style).
+function hangmanStyle(requested = "") {
+    const style = String(requested || "").trim() ? requested : getMonopadSetting("trialMinigameStyle");
+    return resolveMinigameStyle(style, getMonopadSetting("vnSkin"));
+}
+
+// The run options with the player's skills applied, shared by the trial and
+// /hangmansgambit.
+function hangmanRunOptions({ question, answer, style, time, health, difficulty } = {}) {
+    return {
+        question,
+        answer,
+        style,
+        time: resolveSkillParam("hangmanTimer", Math.max(120, Number(time) || 120)),
+        health: resolveSkillParam("hangmanHealth", Math.max(1, Number(health) || 7)),
+        difficulty: Math.min(5, Math.max(1, Number(difficulty) || 2)),
+        spotlightScale: resolveSkillParam("hangmanSpotlight", 1),
+        resolveSpeed: (base) => resolveSkillParam("hangmanSpeed", base),
+        concDrain: resolveSkillParam("hangmanConcDrain", 1 / 3),
+        concRegen: resolveSkillParam("hangmanConcRegen", 1 / 10),
+    };
+}
+
+function hangmanPromptTemplate() {
+    const edited = getMonopadSetting("hangmanPromptTemplate");
+    return typeof edited === "string" && edited.trim() ? edited : getDefaultPromptTemplate("hangman");
+}
+
 function showHangmanLoadingState() {
     return showMinigameLoadingState("Loading Hangman's Gambit", { command: '/hangmansgambit' });
 }
@@ -13168,6 +13200,8 @@ function applySettingsTabUI() {
         const raw = String(tab.caseTwists || "sometimes");
         twistsSelect.value = ["off", "sometimes", "often"].includes(raw) ? raw : "sometimes";
     }
+    const minigameStyleSelect = document.getElementById("dangan_trial_minigame_style");
+    if (minigameStyleSelect) minigameStyleSelect.value = normalizeMinigameStyle(tab.trialMinigameStyle);
     const motiveKindsSelect = document.getElementById("dangan_motive_kinds");
     if (motiveKindsSelect) motiveKindsSelect.value = tab.motiveKinds === "announcement" ? "announcement" : "mixed";
     const finalChapterSelect = document.getElementById("dangan_final_chapter");
@@ -16098,6 +16132,10 @@ $(".monopad-icon").on("mouseenter", function () {
             setMonopadSetting("caseTwists", ["off", "sometimes", "often"].includes(next) ? next : "sometimes");
         });
 
+        $("#dangan_trial_minigame_style").on("change", function () {
+            setMonopadSetting("trialMinigameStyle", normalizeMinigameStyle(this.value));
+        });
+
         $("#dangan_motive_kinds").on("change", function () {
             setMonopadSetting("motiveKinds", this.value === "announcement" ? "announcement" : "mixed");
         });
@@ -16811,8 +16849,9 @@ debugSTGlobals();
 
                 // Generate a contextual question/answer from the trial context.
                 // Falls back to the generic culprit prompt if generation fails
-                // or the model returns something that doesn't match the
-                // single-word, A-Z, 5-10-letter constraint.
+                // or the answer doesn't fit the style's rules (V3: one word;
+                // DR1/DR2: up to three words, like the games' CHESS PIECE).
+                const style = hangmanStyle();
                 let question = 'Identify the culprit';
                 let answer   = 'BLACKENED';
                 try {
@@ -16835,42 +16874,23 @@ debugSTGlobals();
                         return blocks.length ? `\n\n${blocks.join('\n\n')}` : '';
                     })();
 
-                    const prompt = `You are generating a Hangman's Gambit puzzle for a Danganronpa-style class trial.
-
-TRIAL CONTEXT
-Topic: ${topic}
-Goal: ${goal}
-Suspects: ${suspects}${caseTruthFor('hangman')}
-
-Generate ONE puzzle: a short question relevant to this trial, with a single-word answer.
-
-REQUIREMENTS
-- Question is 4–12 words and ends with a question mark.
-- Answer is a SINGLE English word, 5–10 letters, UPPERCASE, letters A–Z only (no spaces, hyphens, numbers, or punctuation).
-- The answer must plausibly answer the question.
-
-Respond in EXACTLY this format and nothing else:
-QUESTION: <your question>
-ANSWER: <UPPERCASEWORD>${hangmanExtraContextBlocks}`;
+                    const prompt = renderClosingTemplate(hangmanPromptTemplate(), {
+                        topic, goal, suspects,
+                        caseTruth: caseTruthFor('hangman'),
+                        answerRules: hangmanAnswerRules(style),
+                        extraContext: hangmanExtraContextBlocks,
+                    });
 
                     const out = await generateWithConfiguredSource("hangmansGambitLineSource", prompt, { maxTokens: 80, temperature: 0.85 });
-                    const qMatch = out.match(/QUESTION:\s*(.+)/i);
-                    const aMatch = out.match(/ANSWER:\s*([A-Za-z]+)/i);
-                    if (qMatch && aMatch) {
-                        const cleanAnswer = aMatch[1].toUpperCase().replace(/[^A-Z]/g, '');
-                        const cleanQuestion = qMatch[1].trim().replace(/^["']|["']$/g, '');
-                        if (cleanAnswer.length >= 5 && cleanAnswer.length <= 10 && cleanQuestion.length > 0) {
-                            question = cleanQuestion;
-                            answer   = cleanAnswer;
-                        }
-                    }
+                    const puzzle = parseHangmanPuzzle(out, style);
+                    if (puzzle) ({ question, answer } = puzzle);
                 } catch (err) {
                     console.warn('[danganronpa] Failed to generate Hangman puzzle, using fallback:', err);
                 } finally {
                     loadingEl?.hide?.();
                 }
 
-                const hangmanRun = hangmansGambitController?.run({ question, answer, time: 120, health: 7, difficulty: 2 });
+                const hangmanRun = hangmansGambitController?.run(hangmanRunOptions({ question, answer, style }));
                 hangmanRun?.then(() => trialManager?.resumeAfterActivity?.());
             },
             onStartArgumentArmament: async () => {
@@ -18175,7 +18195,13 @@ STATEMENT: <third statement>`;
     };
     questionTimeController   = createQuestionTimeController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, getPlayerSpriteUrl });
     questionTruthController  = createQuestionTruthController({ extensionFolderPath, getTruthBullets: getTruthBulletsSnapshot, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, getPlayerSpriteUrl });
-    hangmansGambitController  = createHangmansGambitController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playHGBgm, getPlayerSpriteUrl });
+    // V3's Hangman's Gambit and the DR1/DR2 one behind one run(); `style`
+    // picks the version (hangmanStyle()).
+    const hangmanV3 = createHangmansGambitController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playHGBgm, getPlayerSpriteUrl });
+    const hangmanClassic = createHangmansGambitClassicController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playHGBgm, getPlayerSpriteUrl });
+    hangmansGambitController = {
+        run: (args = {}) => (args.style === "dr1" || args.style === "dr2" ? hangmanClassic : hangmanV3).run(args),
+    };
     argumentArmamentController = createArgumentArmamentController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, getPlayerSpriteUrl });
     mindMineController        = createMindMineController({
         extensionFolderPath,
@@ -22605,31 +22631,38 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
 
 SlashCommandParser.addCommandObject(SlashCommand.fromProps({
     name: 'hangmansgambit',
-    callback: async (args) => {
-        const question   = String(args.question   || '').trim();
-        const answer     = String(args.answer     || '').trim();
-        const time       = resolveSkillParam("hangmanTimer",  Math.max(120, Number(args.time)   || 120));
-        const health     = resolveSkillParam("hangmanHealth", Math.max(1,   Number(args.health) || 7));
-        const difficulty = Math.min(5, Math.max(1, Number(args.difficulty) || 2));
+    callback: async (args, value) => {
+        // `/hangmansgambit test` plays a sample puzzle (a phrase for DR1/DR2).
+        const test = String(value || '').trim().toLowerCase() === 'test';
+        const rawStyle   = String(args.style || '').trim();
+        if (rawStyle && normalizeMinigameStyle(rawStyle) === 'follow' && rawStyle.toLowerCase() !== 'follow') {
+            console.warn(`[HangmansGambit] unknown style "${rawStyle}"; use dr1, dr2 or v3.`);
+        }
+        const style      = hangmanStyle(rawStyle);
+        const sample     = style === 'v3'
+            ? { question: 'What did the killer use to block the blood?', answer: 'TABLECLOTH' }
+            : { question: 'Where did the killer hide during the murder?', answer: 'UNDER THE FLOOR' };
+        const question   = String(args.question || '').trim() || (test ? sample.question : '');
+        const answer     = String(args.answer   || '').trim() || (test ? sample.answer : '');
         if (!question || !answer) {
-            console.warn('[HangmansGambit] question and answer are required.');
+            console.warn('[HangmansGambit] question and answer are required (or use /hangmansgambit test).');
             return '';
         }
-        const spotlightScale = resolveSkillParam("hangmanSpotlight", 1);
-        const resolveSpeed = (base) => resolveSkillParam("hangmanSpeed", base);
-        const concDrain = resolveSkillParam("hangmanConcDrain", 1 / 3);
-        const concRegen = resolveSkillParam("hangmanConcRegen", 1 / 10);
-        const won = await hangmansGambitController?.run({ question, answer, time, health, difficulty, spotlightScale, resolveSpeed, concDrain, concRegen });
+        const won = await hangmansGambitController?.run(hangmanRunOptions({ question, answer, style, time: args.time, health: args.health, difficulty: args.difficulty }));
         if (won) awardXp(XP_REWARDS.hangmansGambit ?? 15, "hangman's gambit completed");
         return '';
     },
-    helpString: 'Displays a Danganronpa-style Hangman\'s Gambit minigame. Letters scroll across the screen; pick a letter into your Stock, then click the same letter to match it against the current target character in the anagram. Correct matches reveal letters; wrong picks or timeout deduct health.',
+    helpString: 'Plays Hangman\'s Gambit. style=dr1: letters float by; shoot the next letter of the answer. style=dr2: letters cross from every side; the same letters merge into a big one that fills the next blank, different letters explode; click to capture and drop a letter, right-click or X destroys a big one. style=v3: spheres in the dark; pair two of the same letter in your Stock. With no style, the Trial minigame style setting decides. <code>/hangmansgambit test</code> plays a sample puzzle.',
+    unnamedArgumentList: [
+        SlashCommandArgument.fromProps({ description: '"test" for a sample puzzle', typeList: [ARGUMENT_TYPE.STRING], isRequired: false, enumList: ['test'] }),
+    ],
     namedArgumentList: [
-        SlashCommandNamedArgument.fromProps({ name: 'question',   description: 'Title/prompt shown to the player',             typeList: [ARGUMENT_TYPE.STRING], isRequired: true }),
-        SlashCommandNamedArgument.fromProps({ name: 'answer',     description: 'The word/phrase to unscramble (the anagram)',   typeList: [ARGUMENT_TYPE.STRING], isRequired: true }),
-        SlashCommandNamedArgument.fromProps({ name: 'time',       description: 'Time limit in seconds (default 60)',            typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
-        SlashCommandNamedArgument.fromProps({ name: 'health',     description: 'Number of health points (default 3)',           typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
-        SlashCommandNamedArgument.fromProps({ name: 'difficulty', description: 'Difficulty 1–5: controls speed, bubble count, and letter variety (default 2)', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'question',   description: 'Title/prompt shown to the player',             typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'answer',     description: 'The word or phrase to find',                   typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'style',      description: 'Which game\'s version: dr1, dr2 or v3 (default: the Trial minigame style setting)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false, enumList: ['dr1', 'dr2', 'v3'] }),
+        SlashCommandNamedArgument.fromProps({ name: 'time',       description: 'Time limit in seconds (default 120)',           typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'health',     description: 'Health / Influence (default 7)',                typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'difficulty', description: 'Difficulty 1–5: letter speed and count (default 2)', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
     ],
 }));
 

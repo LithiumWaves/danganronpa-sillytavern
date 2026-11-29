@@ -190,6 +190,11 @@ Supplied in this extension are a wide array of minigames, including:
 - **Scrum Debates (SCD):** Splits the group into two teams based on emotion, where the opposition will present an opposing theory; completing a Scrum Debate will align all the characters on your team in terms of thinking and preformat your next response.  Commenced either via the UI, or through the `/scrumdebate` command.
 - **Argument Armament (AA):** Acts as a 'boss fight' of sorts against a character; this is purely for roleplay purposes, but rewards Monocoins. Commenced either via the UI, or through the `/argumentarmament` command.
 - **Hangman's Gambit (HMG):** Presents a term or sentence that is critical to the current Class Trial, and tasks the user with solving it by matching letters in order. Commenced either via the UI, or through the `/hangmansgambit` command.
+  - **Three versions,** picked by Settings → Trials → Minigames → **Trial minigame style** (*Follow text box style* by default: Trigger Happy Havoc plays DR1's, Goodbye Despair DR2's, Killing Harmony and Classic V3's):
+    - **DR1:** letters float across Makoto's mind. Aim the swaying reticle and shoot the next letter of the answer with a click or Space; the blanks fill in order. Any other letter costs Influence and 3 seconds; letters you let drift by cost nothing.
+    - **DR2 (Improved):** letters cross the screen from every side. Two of the same letter touching merge into a big letter; click a big letter to put it in the next blank. Different letters touching explode and cost Influence. Click a small letter to capture it (nothing can hit it while you hold it) and click again to drop it, ideally on its twin. Right-click or X destroys a big letter you don't need.
+    - **V3:** spheres in the dark under a spotlight; pair two of the same letter in your Stock.
+  - DR1 and DR2 answers can be a short phrase (up to three words, like CHESS PIECE or UNDER THE FLOOR); V3's stay one word. Hold Shift to concentrate in all three. The puzzle prompt is editable under Settings → Trials → **EDIT HANGMAN'S GAMBIT PROMPT**.
 - **Question Truth (QTT):** Gets your LLM to generate a question revolving around the current Class Trial that has an associated Truth Bullet answer. Can help you figure new branches of discussion. Commenced either via the UI, or through the `/questiontruth` command.
 - **Question Time (QTM):** Gets your LLM to generate a four-answer question revolving around the current Class Trial that has a definitive answer. Can help you figure new branches of discussion. Commenced either via the UI, or through the `/questiontime` command.
 - **Suspect Choosing (SCC):** Single out a suspect to direct the flow of the conversation towards them. Commenced either via the UI, or through the `/suspectchoosing` command.
@@ -501,14 +506,15 @@ Starts a Argument Armament boss-fight sequence against the current speaker chara
 ---
 
 #### `/hangmansgambit`
-Starts a Hangman's Gambit — letters scroll across the screen; stock a letter then match it against the current target position in the anagram to reveal it.
+Starts a Hangman's Gambit in the DR1, DR2 or V3 version (see Class Trials above). `/hangmansgambit test` plays a sample puzzle.
 | Option | Required | Default | Description |
 |---|---|---|---|
-| `question` | **Yes** | — | Title or prompt shown to the player |
-| `answer` | **Yes** | — | The word or phrase to unscramble |
-| `time` | No | `60` | Time limit in seconds |
-| `health` | No | `3` | Number of health points |
-| `difficulty` | No | `2` | Difficulty 1–5 — controls scroll speed, bubble count, and letter variety |
+| `question` | Yes, unless `test` | — | Title or prompt shown to the player |
+| `answer` | Yes, unless `test` | — | The word or phrase to find |
+| `style` | No | the setting | `dr1`, `dr2` or `v3` |
+| `time` | No | `120` | Time limit in seconds (at least 120; skills can change it) |
+| `health` | No | `7` | Health (V3) or Influence (DR1, DR2) |
+| `difficulty` | No | `2` | Difficulty 1–5: letter speed and how many letters are on screen |
 ---
 
 #### `/questiontime`

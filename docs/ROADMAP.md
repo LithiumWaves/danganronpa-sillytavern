@@ -29,7 +29,7 @@ They are **proposed**: confirm a phase with the user before building it.
 | P | Logic Dive (DR2) | ⬜ To do |
 | Q | Psyche Taxi (V3) | ⬜ To do |
 | R | Rhythm duels: Bullet Time Battle (DR1) and Panic Talk Action (DR2) | ⬜ To do |
-| S | Hangman's Gambit, DR1 and DR2 versions; DR2 Rebuttal Showdown | ⬜ To do |
+| S | Hangman's Gambit, DR1 and DR2 versions | ✅ Done (DR2 Rebuttal Showdown dropped) |
 | T | Report Card and Hope Fragments (Free Time → skills) | ⬜ To do |
 | U | Optional: Pets (DR2), Monopad themes (V3) | ⬜ To do |
 
@@ -66,10 +66,12 @@ Monopad Themes).
   the Universe), Death Road of Despair, the Ultimate Talent Development Plan and Hotel
   Kumasutra. Side modes are out of scope (see the decisions above).
 
-### Minigame "game" picker (used by M, P, Q, R, S)
-- Where a minigame exists in several games' versions, a Gameplay setting **Trial minigame
-  style**: *Follow text box style* (the default; `vnSkin` `thh` → DR1, `sdr2` → DR2,
-  `v3`/`current` → V3), or a fixed DR1 / DR2 / V3.
+### Minigame "game" picker (built in S; for P, Q, R)
+- `core/minigameStyle.js` (+ test): `resolveMinigameStyle(style, vnSkin, supported)`.
+- A **Trial minigame style** select in Settings → **TRIALS** → Minigames (setting
+  `trialMinigameStyle`): *Follow text box style* (the default; `vnSkin` `thh` → DR1,
+  `sdr2` → DR2, `v3`/`current` → V3), or a fixed DR1 / DR2 / V3. A minigame without the
+  chosen version falls back to the first one it has (pass its list as `supported`).
 - The slash command for each minigame also takes `style=dr1|dr2|v3`.
 
 ### Reading the Danganronpa Wiki from a cloud session
@@ -476,18 +478,35 @@ Built, with these decisions from the user:
   - **v3:** today's Argument Armament.
 - **Debug:** `/argumentarmament style=dr1|dr2|v3`.
 
-## Phase S: Hangman's Gambit (DR1, DR2) and DR2's Rebuttal Showdown
-- **Hangman's Gambit:** `vfx/hangmansGambit.js` today is V3's (hidden orbs, a spotlight).
-  - **DR1:** letters fall or drift across the screen; shoot the right letters in order.
-    A wrong letter costs Influence.
-  - **DR2:** letters drift and collide. Different letters explode and hurt; matching
-    letters merge into a big one that can be placed. Unwanted big letters can be
-    destroyed.
-- **Rebuttal Showdown:** `vfx/rebuttalShowdown.js` is V3's (an aimed blade with
-  "advantage" range).
-  - **DR2:** directional slashes with a limited number of cuts, a Blade Lock button-mash
-    on a near-perfect phase, and a Retreat that costs Influence.
-- Both follow the minigame picker and take `style=`.
+## Phase S: Hangman's Gambit, DR1 and DR2 versions — ✅ done
+Built, with DR2's Rebuttal Showdown dropped by the user. From the wiki (Class Trials/Danganronpa 1
+and 2): DR1 shoots letters floating across the screen, a wrong letter is a penalty; DR2's letters
+cross the screen from all sides, different letters colliding explode and hurt Influence, identical
+letters merge into a big one that goes into the blanks, small letters can be captured and
+deposited, unwanted big ones destroyed harmlessly. Both games' answers are often phrases (CHESS
+PIECE, UNDER THE FLOOR, KILL US ALL).
+- **Picker:** see "Minigame game picker" above. Hangman's Gambit has all three versions.
+- **Rules** (`vfx/hangmansGambitCore.js` + test, no DOM): answer slots for phrases (blanks fill in
+  order, spaces skipped), the letter pool, per-difficulty presets, DR1 spawns that bring the next
+  letter within a few spawns, DR2 waves (twins of the needed letter), edge spawns, collisions
+  (`merge` / `absorb` / `explode` / `none`), `placeLetter`.
+- **Overlay** (`vfx/hangmansGambitClassic.js`): one controller with the V3 one's contract
+  (true / false / null on Escape). The question top-left, the blanks along the bottom, an
+  Influence gauge in segments, a Focus gauge (hold Shift: letters ×0.4, the timer ×0.5), the
+  timer. **DR1:** a starfield; letters drift in waves and fade in and out; a swaying reticle;
+  Click/Space shoots; a wrong letter costs Influence and 3 s. **DR2:** a neon grid; click a small
+  letter to capture it (it can't collide while held), click to drop it; click a big letter to
+  place it; right-click / X destroys a big one. Crashes within 1.5 s cost Influence once, and a
+  phone screen gets fewer, slower letters (an idle 30 s at difficulty 2 costs about one).
+  Touch: FOCUS and DESTROY buttons. Tutorial pages `hangmansGambitDr1` / `hangmansGambitDr2`.
+- **Shared with V3** (`vfx/hangmansGambit.js`): `HG_EFFECTS_CSS` (damage flash, shake, banner)
+  and `showHangmanGotItBanner`; V3 now normalizes its answer the same way.
+- **index.js:** `hangmansGambitController` routes by `style`; `hangmanStyle()`,
+  `hangmanRunOptions()` (skills now apply in the trial too, not only the command),
+  `hangmanPromptTemplate()`. The puzzle prompt moved to `DEFAULT_TRIAL_PROMPT_TEMPLATES.hangman`
+  (EDIT HANGMAN'S GAMBIT PROMPT in Settings → Trials) with `{{answerRules}}`: one word for V3, up
+  to three for DR1/DR2; `parseHangmanPuzzle` checks the reply.
+- **Debug:** `/hangmansgambit test [style=dr1|dr2|v3]`.
 
 ## Phase T: Report Card and Hope Fragments (Free Time → skills)
 - **What the games do:** the Report Card lists each classmate with their Free Time Event

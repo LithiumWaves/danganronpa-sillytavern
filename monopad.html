@@ -1960,6 +1960,21 @@
 
             <section data-settings-tab="trials" class="settings-section settings-section-trials">
                 <div class="settings-group">
+                    <div class="settings-group-title">Minigames</div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_trial_minigame_style">Trial minigame style</label>
+                            <div class="settings-note">Which game's version plays where a minigame has more than one. Follow text box style: Trigger Happy Havoc plays DR1's, Goodbye Despair DR2's, Killing Harmony and Classic V3's. For now this picks the Hangman's Gambit: DR1 shoots floating letters, DR2 merges letters that cross the screen, V3 pairs spheres in the dark.</div>
+                        </div>
+                        <select id="dangan_trial_minigame_style" class="settings-select">
+                            <option value="follow">Follow text box style</option>
+                            <option value="dr1">Danganronpa 1</option>
+                            <option value="dr2">Danganronpa 2</option>
+                            <option value="v3">Danganronpa V3</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="settings-group">
                     <div class="settings-group-title">Debates</div>
                     <div class="settings-item">
                         <div class="settings-text">
@@ -2330,6 +2345,17 @@
                             <textarea id="dangan_closing_condense_prompt_template" class="settings-prompt-textarea" data-setting="closingCondensePromptTemplate" data-template-key="closingCondense" rows="8" spellcheck="false"></textarea>
                             <div class="settings-prompt-actions">
                                 <button type="button" class="settings-small-button settings-prompt-reset" data-setting="closingCondensePromptTemplate" data-template-key="closingCondense">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT HANGMAN'S GAMBIT PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Writes the puzzle (QUESTION / ANSWER lines). Uses the Hangman's Gambit line source. Placeholders: <code>{{topic}}</code>, <code>{{goal}}</code>, <code>{{suspects}}</code>, <code>{{caseTruth}}</code>, <code>{{answerRules}}</code> (one word for V3, up to three for DR1 and DR2), <code>{{extraContext}}</code></div>
+                            <textarea id="dangan_hangman_prompt_template" class="settings-prompt-textarea" data-setting="hangmanPromptTemplate" data-template-key="hangman" rows="16" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="hangmanPromptTemplate" data-template-key="hangman">RESET TO DEFAULT</button>
                             </div>
                         </div>
                     </details>
