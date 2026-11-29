@@ -723,7 +723,9 @@ function shatterScreen(layer, web, texture, pal, reduce) {
 }
 
 // ── 6. Break card ───────────────────────────────────────────────────────────
-function buildBreakCard(layer, pal) {
+// `text` and `size` let other screens paint their own word the same way
+// (Logic Dive's "Complete!"); the debate's is "Break".
+function buildBreakCard(layer, pal, text = "Break", size = "min(28vw,40vh)") {
     const card = el("div", "position:fixed;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;", layer);
     const wrap = el("div", "position:relative;transform:rotate(-4deg);", card);
     // Motion trail: a copy smeared sideways only (directional blur), dragging left.
@@ -732,20 +734,20 @@ function buildBreakCard(layer, pal) {
     defs.style.cssText = "position:absolute;width:0;height:0;";
     const f = svgEl("filter", { id: fid, x: "-60%", y: "-20%", width: "220%", height: "140%" }, svgEl("defs", {}, defs));
     svgEl("feGaussianBlur", { stdDeviation: "38 1.5" }, f);
-    const trail = el("div", `position:absolute;inset:0;font-family:"${BRUSH_FAMILY}","Spell of Asia",cursive;font-size:min(28vw,40vh);
-        line-height:1;color:${pal.brk};opacity:0;filter:url(#${fid});transform-origin:100% 50%;`, wrap);
-    trail.textContent = "Break";
-    const word = el("div", `position:relative;font-family:"${BRUSH_FAMILY}","Spell of Asia",cursive;font-size:min(28vw,40vh);
+    const trail = el("div", `position:absolute;inset:0;font-family:"${BRUSH_FAMILY}","Spell of Asia",cursive;font-size:${size};
+        line-height:1;color:${pal.brk};opacity:0;filter:url(#${fid});transform-origin:100% 50%;white-space:nowrap;`, wrap);
+    trail.textContent = text;
+    const word = el("div", `position:relative;font-family:"${BRUSH_FAMILY}","Spell of Asia",cursive;font-size:${size};white-space:nowrap;
         line-height:1;color:${pal.brk};letter-spacing:-.01em;
         text-shadow:0 0 14px ${pal.brkGlow},0 0 40px ${pal.brkGlow};clip-path:inset(-30% 100% -30% -10%);`, wrap);
-    word.textContent = "Break";
+    word.textContent = text;
     // The light streak that paints it on.
     const streak = el("div", `position:absolute;top:30%;height:40%;left:-30%;width:24%;border-radius:50%;
         background:radial-gradient(ellipse at center, #fff 0%, ${pal.brk} 40%, transparent 72%);filter:blur(6px);opacity:0;mix-blend-mode:screen;`, wrap);
     return { card, word, trail, streak };
 }
 
-async function playBreak(b, token, shards = null) {
+async function playBreak(b, token, shards = null, hold = 0) {
     if (reducedMotion()) {
         b.word.style.clipPath = "none";
         await token.delay(900);
@@ -758,7 +760,7 @@ async function playBreak(b, token, shards = null) {
     b.trail.animate([{ opacity: 0, transform: "scaleX(1)" }, { opacity: 1, transform: "scaleX(1.35) translateX(-6%)", offset: 0.35 }, { opacity: 0.55, transform: "scaleX(1.2) translateX(-3%)" }],
         { duration: 900, delay: 120, easing: "ease-out", fill: "forwards" });
     b.word.animate([{ filter: "brightness(.85)" }, { filter: "brightness(1.35)" }], { duration: 700, delay: 380, easing: "ease-in", fill: "forwards" });
-    await token.delay(1150);
+    await token.delay(1150 + hold);
     if (token.skipped) return;
     // Out: a horizontal smear; the last shards fade to black with it.
     shards?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "forwards" });
@@ -888,6 +890,71 @@ export async function playRefuteSequence({
                 }
                 shat.stop();
             }
+        }
+    } finally {
+        window.removeEventListener("keydown", onSkipInput, true);
+        release();
+        layer.style.pointerEvents = "none";
+        try {
+            await layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: token.skipped ? 160 : 260, fill: "forwards" }).finished;
+        } catch { /* element removed */ }
+        layer.remove();
+    }
+}
+
+// The debate's ending on its own, for other screens (Logic Dive's
+// "Complete!"): the glass strains, cracks race out from the centre, the
+// screen shatters (with `snapshot()`'s canvas printed on the pieces), and
+// `text` is painted on in the brush lettering. Skippable like the refute.
+export async function playShatterWord({
+    text = "Break",
+    size = "min(28vw,40vh)",
+    snapshot = null,
+    tint = null,
+    playSfx = null,
+    hold = 0,           // extra ms to keep the word up before fading
+} = {}) {
+    loadBrushFont();
+    const token = createSkipToken();
+    const release = pushSkippable({ kind: "sequence", skip: () => token.skip() });
+    const pal = palette(false, tint);
+    const reduce = reducedMotion();
+    const W = window.innerWidth, H = window.innerHeight;
+    let texture = null;
+    try { texture = typeof snapshot === "function" ? snapshot() : null; } catch { texture = null; }
+
+    const layer = el("div", `position:fixed;inset:0;z-index:${Z};pointer-events:auto;overflow:hidden;`, document.body);
+    layer.id = "dangan-shatter-word";
+    // The scene, frozen, under the strain (the pieces come from it).
+    if (texture) {
+        const still = el("canvas", "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;", layer);
+        still.width = texture.width;
+        still.height = texture.height;
+        still.getContext("2d").drawImage(texture, 0, 0);
+    }
+    const onSkipInput = (e) => {
+        if (e.type === "keydown" && e.key === "Escape") return;
+        token.skip();
+    };
+    window.addEventListener("keydown", onSkipInput, true);
+    layer.addEventListener("pointerdown", onSkipInput);
+    try {
+        const stress = glassStress(layer, pal);
+        await token.delay(650);
+        if (!token.skipped) {
+            const web = crackWeb(W, H, W * 0.5, H * 0.5);
+            const shat = shatterScreen(layer, web, texture, pal, reduce);
+            playSfx?.("screenbreak");
+            await token.delay(shat.crackMs);
+            stress.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" });
+            if (!reduce) layer.animate([{ translate: "0 0" }, { translate: "-9px 6px" }, { translate: "7px -5px" }, { translate: "-3px 2px" }, { translate: "0 0" }], { duration: 160 });
+            await token.delay(360);
+            if (!token.skipped) {
+                await Promise.race([brushFontPromise, new Promise((r) => setTimeout(r, 400))]);
+                const b = buildBreakCard(layer, pal, text, size);
+                await playBreak(b, token, null, hold);
+            }
+            shat.stop();
         }
     } finally {
         window.removeEventListener("keydown", onSkipInput, true);

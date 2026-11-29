@@ -13,6 +13,7 @@ export function createOpenRouterSettingsManager({ extensionName, extension_setti
         const hadScrumDebateLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "scrumDebateLineSource");
         const hadMindMineLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "mindMineLineSource");
         const hadClosingArgumentLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "closingArgumentLineSource");
+        const hadLogicDiveLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "logicDiveLineSource");
         extension_settings[extensionName] ||= {};
         extension_settings[extensionName] = {
             ...defaultSettings,
@@ -74,6 +75,11 @@ export function createOpenRouterSettingsManager({ extensionName, extension_setti
 
         if (!hadClosingArgumentLineSource || !["main", "openrouter", "profile"].includes(extension_settings[extensionName].closingArgumentLineSource)) {
             extension_settings[extensionName].closingArgumentLineSource = generationProvider;
+            settingsChanged = true;
+        }
+
+        if (!hadLogicDiveLineSource || !["main", "openrouter", "profile"].includes(extension_settings[extensionName].logicDiveLineSource)) {
+            extension_settings[extensionName].logicDiveLineSource = generationProvider;
             settingsChanged = true;
         }
 

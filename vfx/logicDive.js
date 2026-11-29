@@ -11,8 +11,8 @@
 //   squares spinning with the speed; bottom-right the LIFE heart in magenta
 //   pixels; the question on a plate under the timer while it's asked;
 // - at the end DIVE RESULTS (each question and its answer), the player's eyes
-//   on a blue speed-line band, a burst of light and COMPLETE! over shattering
-//   black glass.
+//   on a blue speed-line band, a burst of light, then the screen shatters
+//   and "Complete!" is painted on in the Non-Stop Debate's brush lettering.
 //
 // Controls: ←/→ (A/D) steer round the tube, Space (or ↑/W) jumps, Shift (or
 // ↓/S) brakes. Touch: ◀ ▶ JUMP BRAKE. Escape backs out.
@@ -20,6 +20,7 @@
 import { promptMinigameTutorial, destroyMinigameGuideUi } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { HG_EFFECTS_CSS } from "./hangmansGambit.js";
+import { playShatterWord, ensureBrushFont } from "./nsdRefute.js";
 import { createLogicDiveScene } from "./logicDiveScene.js";
 import {
     buildCourse, createRider, stepRider, respawn, respawnPoint, sectorOf, fmtDiveTime,
@@ -140,9 +141,11 @@ function buildStyles() {
 .ld-white.ld-show { opacity: 1; }
 .ld-fallflash { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle, rgba(255,255,255,.0) 30%, rgba(255,40,90,.45)); animation: ldFall .5s ease-out forwards; }
 @keyframes ldFall { from { opacity: 1; } to { opacity: 0; } }
-.ld-pop { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); pointer-events: none; font: 900 clamp(22px, 4vw, 40px) "Arial Black", sans-serif; letter-spacing: 3px; animation: ldPopText 1.1s ease-out forwards; }
-.ld-pop.ld-good { color: #8ff8ff; text-shadow: 0 0 12px #1fa0ff; }
-.ld-pop.ld-bad { color: #ff7a6a; text-shadow: 0 0 12px #ff2a1a; }
+.ld-pop { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+    font: 700 clamp(22px, 4vw, 42px)/1.1 "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; letter-spacing: 4px;
+    -webkit-text-stroke: 1px rgba(10,10,30,.85); paint-order: stroke fill; animation: ldPopText 1.1s ease-out forwards; }
+.ld-pop.ld-good { color: #8ff8ff; text-shadow: 0 0 10px #1fa0ff, 0 2px 0 #05204a; }
+.ld-pop.ld-bad { color: #ff8a5a; text-shadow: 0 0 10px #ff2a1a, 0 2px 0 #4a0a00; }
 @keyframes ldPopText { 0% { opacity: 0; transform: translate(-50%, 10px) scale(1.4); } 20% { opacity: 1; transform: translate(-50%, 0) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -14px); } }
 
 /* DIVE RESULTS */
@@ -168,15 +171,6 @@ function buildStyles() {
 @keyframes ldEyes { 0% { transform: scaleY(0); } 14% { transform: scaleY(1); } 85% { transform: scaleY(1); opacity: 1; } 100% { transform: scaleY(1); opacity: 0; } }
 .ld-burst { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 45%, #fff 0, rgba(255,255,255,.9) 12%, rgba(255,120,240,.5) 30%, transparent 60%); animation: ldBurst .9s ease-out forwards; }
 @keyframes ldBurst { from { transform: scale(.2); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
-
-/* COMPLETE! */
-.ld-complete { position: absolute; inset: 0; background: #000; display: flex; align-items: center; justify-content: center; pointer-events: none; overflow: hidden; }
-.ld-complete span { position: relative; z-index: 2; font: 900 clamp(40px, 10vw, 110px)/1 "Arial Black", "Segoe UI", sans-serif; letter-spacing: 4px;
-    color: #5ff0ff; text-shadow: 0 0 8px #1fb0ff, 0 0 24px #1f70ff; animation: ldComp .5s ease-out; }
-@keyframes ldComp { from { transform: scale(1.6); opacity: 0; filter: blur(6px); } to { transform: none; opacity: 1; filter: none; } }
-.ld-shard { position: absolute; left: 50%; top: 50%; width: var(--w); height: var(--h); background: linear-gradient(135deg, #f4f4dc, #9a9a7a);
-    clip-path: polygon(0 0, 100% 35%, 30% 100%); animation: ldShard 1.4s cubic-bezier(.1,.7,.3,1) forwards; }
-@keyframes ldShard { from { transform: translate(-50%, -50%) rotate(0deg) scale(.4); opacity: 1; } to { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--r)) scale(1); opacity: 0; } }
 
 ${HG_EFFECTS_CSS}
 `;
@@ -222,6 +216,7 @@ export function createLogicDiveController({
     async function run({ questions = [], time = DEFAULT_TIME_S, life = DEFAULT_LIFE, physics = {}, seed = null, tutorial = true } = {}) {
         destroy();
         pauseDynamicAudio?.();
+        ensureBrushFont(); // for "Complete!" at the end
         const qs = (questions && questions.length ? questions : SAMPLE_QUESTIONS).slice(0, 3);
         const course = buildCourse({ questions: qs, seed: seed ?? ((Date.now() & 0xffff) + 1) });
         const time0 = Math.max(20, Number(time) || DEFAULT_TIME_S) * 1000;
@@ -545,19 +540,20 @@ export function createLogicDiveController({
                 setTimeout(() => burst.remove(), 500);
             }
 
+            // COMPLETE!: the Non-Stop Debate's ending. The tube shatters
+            // into glass pieces carrying the frame, then "Complete!" is
+            // painted on in the same brush lettering as the debate's "Break".
             async function showComplete() {
-                const box = document.createElement("div");
-                box.className = "ld-complete";
-                let shards = "";
-                for (let i = 0; i < 18; i++) {
-                    const a = (i / 18) * Math.PI * 2 + (i % 3) * 0.3;
-                    const d = 30 + (i * 53) % 40;
-                    shards += `<i class="ld-shard" style="--w:${40 + (i * 29) % 90}px;--h:${50 + (i * 41) % 110}px;--dx:${Math.cos(a) * d}vw;--dy:${Math.sin(a) * d}vh;--r:${(i % 2 ? 1 : -1) * (90 + i * 25)}deg"></i>`;
-                }
-                box.innerHTML = `${shards}<span>COMPLETE!</span>`;
-                overlay.appendChild(box);
-                sfx("aa-end.wav");
-                await wait(1900);
+                const playSfx = (name) => {
+                    if (name === "screenbreak") new Audio(`${extensionFolderPath}/assets/sfx/trial/screenbreak.mp3`).play().catch(() => {});
+                };
+                const done = playShatterWord({ text: "Complete!", size: "min(17vw,30vh)", snapshot: () => scene.snapshot(), playSfx, hold: 400 });
+                // The shatter layer now shows the frozen frame; behind it, go black
+                // so nothing of the tube shows as it fades out.
+                await wait(50);
+                overlay.style.background = "#000";
+                overlay.querySelector(".ld-stage")?.style.setProperty("visibility", "hidden");
+                await done;
             }
 
             function onAbort() {

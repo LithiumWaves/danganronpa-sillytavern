@@ -363,6 +363,7 @@ const SOURCE_PROFILE_KEYS = {
     argumentArmamentLineSource: "argumentArmamentProfileId",
     scrumDebateLineSource: "scrumDebateProfileId",
     mindMineLineSource: "mindMineProfileId",
+    logicDiveLineSource: "logicDiveProfileId",
     closingArgumentLineSource: "closingArgumentProfileId",
 };
 
@@ -380,6 +381,7 @@ const PROFILE_PICKER_PAIRS = [
     ["dangan_argumentarmament_line_source", "dangan_argumentarmament_profile", "argumentArmamentProfileId"],
     ["dangan_scrum_line_source", "dangan_scrum_profile", "scrumDebateProfileId"],
     ["dangan_mindmine_line_source", "dangan_mindmine_profile", "mindMineProfileId"],
+    ["dangan_logicdive_line_source", "dangan_logicdive_profile", "logicDiveProfileId"],
     ["dangan_closing_line_source", "dangan_closing_profile", "closingArgumentProfileId"],
 ];
 
@@ -7152,6 +7154,7 @@ const BGM_TRACK_TABS = [
     { key: "trial-hangman",          settingKey: "trialHangmanTracks",        listId: "trial-hangman-tracks-list",          selectedId: "trial-hangman-selected-list" },
     { key: "trial-rebuttal",         settingKey: "trialRebuttalTracks",       listId: "trial-rebuttal-tracks-list",         selectedId: "trial-rebuttal-selected-list" },
     { key: "trial-mindmine",         settingKey: "trialMindMineTracks",       listId: "trial-mindmine-tracks-list",         selectedId: "trial-mindmine-selected-list" },
+    { key: "trial-logicdive",        settingKey: "trialLogicDiveTracks",      listId: "trial-logicdive-tracks-list",        selectedId: "trial-logicdive-selected-list" },
     { key: "trial-closing",          settingKey: "trialClosingTracks",        listId: "trial-closing-tracks-list",          selectedId: "trial-closing-selected-list" },
     { key: "trial-interjection",     settingKey: "trialInterjectionTracks",   listId: "trial-interjection-tracks-list",     selectedId: "trial-interjection-selected-list" },
     { key: "trial-suspect-choice",   settingKey: "trialSuspectChoiceTracks",  listId: "trial-suspect-choice-tracks-list",   selectedId: "trial-suspect-choice-selected-list" },
@@ -7218,6 +7221,7 @@ const BGM_PLAYLIST_LABELS = {
     trialHangmanTracks:      'HANGMAN\'S GAMBIT',
     trialRebuttalTracks:     'REBUTTAL SHOWDOWN',
     trialMindMineTracks:     'MIND MINE',
+    trialLogicDiveTracks:    'LOGIC DIVE',
     trialClosingTracks:      'CLOSING ARGUMENT',
     trialInterjectionTracks: 'INTERJECTION',
     trialSuspectChoiceTracks:'SUSPECT CHOICE',
@@ -7250,6 +7254,7 @@ const BGM_PLAYLIST_PARENTS = {
     trialHangmanTracks:      'TRIAL',
     trialRebuttalTracks:     'TRIAL',
     trialMindMineTracks:     'TRIAL',
+    trialLogicDiveTracks:    'TRIAL',
     trialClosingTracks:      'TRIAL',
     trialInterjectionTracks: 'TRIAL',
     trialSuspectChoiceTracks:'TRIAL',
@@ -12157,6 +12162,10 @@ function playMindMineBgm() {
     return playMinigameBgmPath(pickBgmTrackFromSetting('trialMindMineTracks'));
 }
 
+function playLogicDiveBgm() {
+    return playMinigameBgmPath(pickBgmTrackFromSetting('trialLogicDiveTracks'));
+}
+
 function playClosingBgm() {
     return playMinigameBgmPath(pickBgmTrackFromSetting('trialClosingTracks'));
 }
@@ -13205,6 +13214,10 @@ function applySettingsTabUI() {
     if (mindMineLineSourceSelect) {
         mindMineLineSourceSelect.value = tab.mindMineLineSource || defaultSettings.mindMineLineSource;
     }
+    const logicDiveLineSourceSelect = document.getElementById("dangan_logicdive_line_source");
+    if (logicDiveLineSourceSelect) {
+        logicDiveLineSourceSelect.value = tab.logicDiveLineSource || defaultSettings.logicDiveLineSource;
+    }
 
     const closingLineSourceSelect = document.getElementById("dangan_closing_line_source");
     if (closingLineSourceSelect) {
@@ -13345,7 +13358,8 @@ function applySettingsTabUI() {
         (qtruthLineSourceSelect?.value || tab.questionTruthLineSource) === "openrouter" ||
         (argumentArmamentLineSourceSelect?.value || tab.argumentArmamentLineSource) === "openrouter" ||
         (scrumLineSourceSelect?.value || tab.scrumDebateLineSource) === "openrouter" ||
-        (mindMineLineSourceSelect?.value || tab.mindMineLineSource) === "openrouter";
+        (mindMineLineSourceSelect?.value || tab.mindMineLineSource) === "openrouter" ||
+        (logicDiveLineSourceSelect?.value || tab.logicDiveLineSource) === "openrouter";
     document.querySelectorAll(".settings-openrouter-only").forEach(el => {
         el.classList.toggle("is-hidden", !showOpenRouterControls);
     });
@@ -16132,6 +16146,16 @@ $(".monopad-icon").on("mouseenter", function () {
             this.value = String(n);
         });
 
+        $("#dangan_logicdive_line_source").on("change", function () {
+            const nextSource = String(this.value || "").trim();
+            const normalizedSource = ["main", "openrouter", "profile"].includes(nextSource)
+                ? nextSource
+                : defaultSettings.logicDiveLineSource;
+            setMonopadSetting("logicDiveLineSource", normalizedSource);
+            applySettingsTabUI();
+            mapPanelController?.handleSettingsChanged?.();
+        });
+
         $("#dangan_mindmine_line_source").on("change", function () {
             const nextSource = String(this.value || "").trim();
             const normalizedSource = ["main", "openrouter", "profile"].includes(nextSource)
@@ -17512,7 +17536,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                         caseTruth: caseTruthFor('logicDive'),
                         extraContext: extra.length ? `\n\n${extra.join('\n\n')}` : '',
                     });
-                    const out = await generateWithConfiguredSource("questionTimeLineSource", prompt, { maxTokens: 360, temperature: 0.8 });
+                    const out = await generateWithConfiguredSource("logicDiveLineSource", prompt, { maxTokens: 360, temperature: 0.8 });
                     questions = parseLogicDive(out, 3);
                 } catch (err) {
                     console.warn('[danganronpa] Failed to generate Logic Dive questions, using the sample:', err);
@@ -18373,8 +18397,8 @@ STATEMENT: <third statement>`;
             document.getElementById('dangan_monopad_button')?.style.removeProperty('display');
         },
     });
-    // Logic Dive (DR2): the trial's Hangman's Gambit music.
-    logicDiveController = createLogicDiveController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playHGBgm, getPlayerSpriteUrl });
+    // Logic Dive (DR2): its own playlist (Settings → BGM → Trial → LOGIC DIVE).
+    logicDiveController = createLogicDiveController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playLogicDiveBgm, getPlayerSpriteUrl });
     instrumentMinigame(logicDiveController, "logicDive", a => Math.max(30, Number(a.time) || 240) * 1000);
     instrumentMinigame(questionTimeController, "questionTime", a => (Number(a.time) || 0) * 1000);
     instrumentMinigame(questionTruthController, "questionTruth", a => (Number(a.time) || 0) * 1000);

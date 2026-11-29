@@ -463,11 +463,15 @@ Moonsault) and DR2 Chapter 2 footage the user supplied.
 - **Overlay** (`vfx/logicDive.js`): the "Logic Dive" banner on an orange band, a blue-ringed
   3-2-1, DIVE START. HUD: the 1/2/3 diamond, the timer pill (mm:ss:mmm) with TIME, nested
   squares spinning with speed, the LIFE pixel heart, the question plate. The end: a white
-  flash, DIVE RESULTS, the eyes cut-in, a burst, COMPLETE! over shattering glass. ←/→ or A/D,
+  flash, DIVE RESULTS, the eyes cut-in, a burst, then the Non-Stop Debate's ending
+  (`playShatterWord` in `vfx/nsdRefute.js`): the tube shatters into glass carrying the frame
+  (`scene.snapshot()`) and "Complete!" is painted on in the brush lettering of "Break". The
+  WRONG ROUTE / CLEAR pop-ups use the question plate's serif. ←/→ or A/D,
   Space, Shift; touch buttons. A fall costs 5 s and a piece of LIFE; a wrong branch 10 s.
 - **Wiring:** a Start Logic Dive button in the trial controls; `onStartLogicDive` writes the
-  questions with the Question Time line source (`DEFAULT_TRIAL_PROMPT_TEMPLATES.logicDive`,
-  EDIT LOGIC DIVE PROMPT, the case truth's `logicDive` rule), plays Hangman's Gambit's music,
+  questions with its own line source (`logicDiveLineSource` / `logicDiveProfileId`,
+  `DEFAULT_TRIAL_PROMPT_TEMPLATES.logicDive`, EDIT LOGIC DIVE PROMPT, the case truth's
+  `logicDive` rule), plays its own playlist (`trialLogicDiveTracks`, BGM → Trial → LOGIC DIVE),
   and sends the chain of answers to the AI (`dangan_logicdive_result`). Trial results kind
   `logicDive`; skills `logicDiveTimer|Accel|Speed|Turn|Jump|Life`; tutorial page `logicDive`.
 - **Debug:** `/logicdive test`, `/logicdive q1=… a1=*right|wrong … seed=N`.

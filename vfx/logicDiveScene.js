@@ -655,5 +655,17 @@ export async function createLogicDiveScene({ container, course, questions = [], 
         cv.remove();
     }
 
-    return { update, resize, dispose, canvas: cv, wrapAngle, hazardAt };
+    // A copy of the current frame as a 2D canvas. Rendered and copied in the
+    // same task, so the drawing buffer is intact without preserveDrawingBuffer.
+    function snapshot() {
+        if (disposed || !cv.width || !cv.height) return null;
+        renderer.render(scene, camera);
+        const copy = document.createElement("canvas");
+        copy.width = cv.width;
+        copy.height = cv.height;
+        copy.getContext("2d").drawImage(cv, 0, 0);
+        return copy;
+    }
+
+    return { update, resize, dispose, snapshot, canvas: cv, wrapAngle, hazardAt };
 }
