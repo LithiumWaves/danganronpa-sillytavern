@@ -18198,7 +18198,7 @@ STATEMENT: <third statement>`;
     // V3's Hangman's Gambit and the DR1/DR2 one behind one run(); `style`
     // picks the version (hangmanStyle()).
     const hangmanV3 = createHangmansGambitController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playHGBgm, getPlayerSpriteUrl });
-    const hangmanClassic = createHangmansGambitClassicController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playHGBgm, getPlayerSpriteUrl });
+    const hangmanClassic = createHangmansGambitClassicController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playHGBgm, getPlayerSpriteUrl, getPlayerName: getActivePersonaName });
     hangmansGambitController = {
         run: (args = {}) => (args.style === "dr1" || args.style === "dr2" ? hangmanClassic : hangmanV3).run(args),
     };

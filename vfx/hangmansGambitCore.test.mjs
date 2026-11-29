@@ -88,3 +88,25 @@ assert.equal(parseHangmanPuzzle("QUESTION: Where?\nANSWER: <UNDER THE FLOOR>", "
 assert.equal(parseHangmanPuzzle("ANSWER: WOLF", "dr1"), null);
 assert.equal(parseHangmanPuzzle("QUESTION: x?\nANSWER: CAT", "dr1"), null, "too short");
 console.log("hangman prompt tests passed");
+
+// DR1's shown letters and DR2's gems
+import { pickRevealed, dr2GemFor } from "./hangmansGambitCore.js";
+const rev = pickRevealed("SCHIZO", seq(0.5, 0.1, 0.9, 0.3));
+assert.equal(rev.length, 2);
+assert.ok(!rev.includes(0), "never the first letter");
+assert.deepEqual(rev, [...rev].sort((a, b) => a - b));
+assert.deepEqual(pickRevealed("AB"), []);
+assert.equal(pickRevealed("UNDER THE FLOOR").every((i) => "UNDER THE FLOOR"[i] !== " "), true);
+assert.deepEqual(letterTargets("SCHIZO", [2, 3]), [0, 1, 4, 5]);
+assert.equal(nextNeededLetter("SCHIZO", 2, [2, 3]), "Z");
+assert.deepEqual(placeLetter("SCHIZO", 3, "o", [2, 3]), { ok: true, done: true, filledCount: 4, index: 5 });
+assert.deepEqual(dr2GemFor("A"), { shape: "pentagon", color: "pink" });
+assert.deepEqual(dr2GemFor("w"), { shape: "clover", color: "purple" });
+assert.ok(dr2GemFor("Q").shape);
+console.log("DR1 reveal / DR2 gem tests passed");
+
+import { pathsClash } from "./hangmansGambitCore.js";
+assert.equal(pathsClash({ x: 0, y: 0, vx: 10, vy: 0, r: 5 }, { x: 100, y: 0, vx: -10, vy: 0, r: 5 }), true, "head-on");
+assert.equal(pathsClash({ x: 0, y: 0, vx: 10, vy: 0, r: 5 }, { x: 0, y: 100, vx: 10, vy: 0, r: 5 }), false, "parallel");
+assert.equal(pathsClash({ x: 0, y: 0, vx: 1, vy: 0, r: 5 }, { x: 1000, y: 0, vx: -1, vy: 0, r: 5 }, 6), false, "too far to meet in time");
+console.log("pathsClash tests passed");

@@ -36,21 +36,32 @@ export function answerSlots(answer) {
     return normalizeAnswer(answer).split("").map((char, index) => ({ char, space: char === " ", index }));
 }
 
-// The answer's letter positions, in order (spaces left out).
-export function letterTargets(answer) {
-    return answerSlots(answer).filter((s) => !s.space).map((s) => s.index);
+// The answer's letter positions still to fill, in order (spaces and the
+// letters DR1 shows from the start left out).
+export function letterTargets(answer, revealed = []) {
+    const shown = new Set(revealed);
+    return answerSlots(answer).filter((s) => !s.space && !shown.has(s.index)).map((s) => s.index);
 }
 
 // The slot index of the next blank, or -1 once the answer is complete.
-export function nextBlankIndex(answer, filledCount) {
-    const targets = letterTargets(answer);
+export function nextBlankIndex(answer, filledCount, revealed = []) {
+    const targets = letterTargets(answer, revealed);
     return filledCount >= 0 && filledCount < targets.length ? targets[filledCount] : -1;
 }
 
 // The letter that fills the next blank, or null once the answer is complete.
-export function nextNeededLetter(answer, filledCount) {
-    const idx = nextBlankIndex(answer, filledCount);
+export function nextNeededLetter(answer, filledCount, revealed = []) {
+    const idx = nextBlankIndex(answer, filledCount, revealed);
     return idx < 0 ? null : normalizeAnswer(answer)[idx];
+}
+
+// DR1 shows some letters from the start (SCHIZO began as ??HI??). About a
+// third of them, never the first letter and never all but one.
+export function pickRevealed(answer, rng = Math.random, ratio = 1 / 3) {
+    const letters = answerSlots(answer).filter((s) => !s.space).map((s) => s.index);
+    const count = Math.min(Math.floor(letters.length * ratio), Math.max(0, letters.length - 2));
+    const pool = shuffle(letters.slice(1), rng);
+    return pool.slice(0, Math.max(0, count)).sort((a, b) => a - b);
 }
 
 // Every letter of the answer once, plus `fillerCount` others.
@@ -70,7 +81,7 @@ export const CLASSIC_PRESETS = Object.freeze({
     ],
     dr2: [null,
         { maxLetters: 4,  spawnMs: 1800, speed: 55,  fillers: 3, guaranteeEvery: 2 },
-        { maxLetters: 5,  spawnMs: 1600, speed: 65,  fillers: 4, guaranteeEvery: 2 },
+        { maxLetters: 4,  spawnMs: 1500, speed: 65,  fillers: 4, guaranteeEvery: 2 },
         { maxLetters: 6,  spawnMs: 1400, speed: 80,  fillers: 5, guaranteeEvery: 3 },
         { maxLetters: 8,  spawnMs: 1200, speed: 100, fillers: 7, guaranteeEvery: 3 },
         { maxLetters: 10, spawnMs: 1000, speed: 120, fillers: 8, guaranteeEvery: 4 },
@@ -164,13 +175,35 @@ export function mergedLetter(a, b, slow = 0.55) {
 }
 
 // The outcome of putting a letter into the next blank.
-export function placeLetter(answer, filledCount, letter) {
-    const needed = nextNeededLetter(answer, filledCount);
+export function placeLetter(answer, filledCount, letter, revealed = []) {
+    const needed = nextNeededLetter(answer, filledCount, revealed);
     if (!needed) return { ok: false, done: true, filledCount };
     if (String(letter).toUpperCase() !== needed) return { ok: false, done: false, filledCount };
     const next = filledCount + 1;
-    return { ok: true, done: next >= letterTargets(answer).length, filledCount: next, index: nextBlankIndex(answer, filledCount) };
+    return { ok: true, done: next >= letterTargets(answer, revealed).length, filledCount: next, index: nextBlankIndex(answer, filledCount, revealed) };
 }
+
+// DR2 draws every letter as a coloured gem with its own shape (A a pink
+// pentagon, E an orange diamond, L a red hexagon, P a green star, R a blue
+// circle, W a purple clover); the rest follow the same cycle.
+export const DR2_GEMS = Object.freeze([
+    { shape: "pentagon", color: "pink" },
+    { shape: "diamond",  color: "orange" },
+    { shape: "hexagon",  color: "red" },
+    { shape: "star",     color: "green" },
+    { shape: "circle",   color: "blue" },
+    { shape: "clover",   color: "purple" },
+]);
+const GEM_OF = { A: 0, E: 1, L: 2, P: 3, R: 4, W: 5 };
+
+export function dr2GemFor(letter) {
+    const l = String(letter || "A").toUpperCase();
+    const i = GEM_OF[l] ?? ((l.charCodeAt(0) - 65) % DR2_GEMS.length + DR2_GEMS.length) % DR2_GEMS.length;
+    return DR2_GEMS[i];
+}
+
+// DR1's letter balls: red, yellow or orange.
+export const DR1_COLORS = Object.freeze(["red", "yellow", "orange"]);
 
 // ── The puzzle prompt (editable in EDIT HANGMAN'S GAMBIT PROMPT) ───────────
 // DR1 and DR2 answers are often phrases (CHESS PIECE, UNDER THE FLOOR); V3's
@@ -225,4 +258,18 @@ export function parseHangmanPuzzle(text, style = "v3") {
     const letters = answer.replace(/ /g, "").length;
     if (!question || words < 1 || words > maxWords || letters < minLetters || letters > maxLetters) return null;
     return { question, answer };
+}
+
+// DR2: would two letters moving in straight lines touch within `horizon`
+// seconds? Used to give new letters a path that doesn't run straight into
+// one already on screen, so most crashes come from the player's own moves.
+export function pathsClash(a, b, horizon = 6, step = 0.1, scale = 0.8) {
+    const reach = ((a.r || 0) + (b.r || 0)) * scale;
+    const r2 = reach * reach;
+    for (let t = 0; t <= horizon; t += step) {
+        const dx = (a.x + a.vx * t) - (b.x + b.vx * t);
+        const dy = (a.y + a.vy * t) - (b.y + b.vy * t);
+        if (dx * dx + dy * dy <= r2) return true;
+    }
+    return false;
 }

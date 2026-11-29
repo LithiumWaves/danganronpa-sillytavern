@@ -490,15 +490,30 @@ PIECE, UNDER THE FLOOR, KILL US ALL).
   order, spaces skipped), the letter pool, per-difficulty presets, DR1 spawns that bring the next
   letter within a few spawns, DR2 waves (twins of the needed letter), edge spawns, collisions
   (`merge` / `absorb` / `explode` / `none`), `placeLetter`.
-- **Overlay** (`vfx/hangmansGambitClassic.js`): one controller with the V3 one's contract
-  (true / false / null on Escape). The question top-left, the blanks along the bottom, an
-  Influence gauge in segments, a Focus gauge (hold Shift: letters ×0.4, the timer ×0.5), the
-  timer. **DR1:** a starfield; letters drift in waves and fade in and out; a swaying reticle;
-  Click/Space shoots; a wrong letter costs Influence and 3 s. **DR2:** a neon grid; click a small
-  letter to capture it (it can't collide while held), click to drop it; click a big letter to
-  place it; right-click / X destroys a big one. Crashes within 1.5 s cost Influence once, and a
-  phone screen gets fewer, slower letters (an idle 30 s at difficulty 2 costs about one).
-  Touch: FOCUS and DESTROY buttons. Tutorial pages `hangmansGambitDr1` / `hangmansGambitDr2`.
+- **Overlay** (`vfx/hangmansGambitClassic.js`), matched to gameplay footage the user supplied
+  (a DR1 Chapter 2 clip and a DR2 Chapter 3 clip):
+  - **DR1:** the player's sprite as a black silhouette with a cyan rim (a drawn spiky-haired
+    bust without one), a blue warp starfield with purple rings. Letters form at the head as
+    spinning orange sigils, then drift outward as glossy red / yellow / orange balls that grow
+    and fade. About a third of the letters are shown from the start (`pickRevealed`; SCHIZO
+    began as ??HI??). HUD: a blue "Letters Left" pill and the count top-left; a blue timer pill
+    (m:ss:mmm) with a pink hearts line and a cyan stars line (Focus) top-right; teal blank
+    tiles on a cyan line bottom-left (the next one glows cyan); HELP ▶ bottom-right (or H) shows
+    the question. A "Hangman's Gambit" streak crosses first; "HIT!!" under the blanks on a hit.
+    A wrong letter: a red comet, a heart and 3 s.
+  - **DR2:** a blue grid over a nebula with scan lines. Letters are glossy spinning gems, one
+    shape and colour per letter (`dr2GemFor`: A pink pentagon, E orange diamond, L red hexagon,
+    P green star, R blue circle, W purple clover). HUD: a 10-digit score top-left; the timer
+    (mm:ss:mmm), a pink Influence bar with a heart and a cyan Focus bar with a star, and a
+    "Display Question" button (or Tab) top-right; white serif letters and cyan "?" boxes
+    bottom-left; STOCK bottom-right. Click a small gem to Stock it (coloured rings), click
+    again to send it out at the reticle. Merges and crashes throw a big translucent shape in
+    the gem's colour; damage washes the screen red with red lines through the reticle.
+  - **Fairness (DR2):** gems touch at 80% of their size, new letters pick an entry path that
+    won't run into one already moving (`pathsClash`), and crashes within 2.5 s cost Influence
+    once. Idle at difficulty 2 costs about 1 Influence per 30 s.
+  - Hold Shift: letters ×0.4, the timer ×0.5. Touch: FOCUS and DESTROY buttons. Tutorial pages
+    `hangmansGambitDr1` / `hangmansGambitDr2`.
 - **Shared with V3** (`vfx/hangmansGambit.js`): `HG_EFFECTS_CSS` (damage flash, shake, banner)
   and `showHangmanGotItBanner`; V3 now normalizes its answer the same way.
 - **index.js:** `hangmansGambitController` routes by `style`; `hangmanStyle()`,
