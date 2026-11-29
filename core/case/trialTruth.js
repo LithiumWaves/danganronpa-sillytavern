@@ -13,6 +13,7 @@ const PURPOSE_RULES = {
     questionTime: "The correct answer must be true according to this; the three distractors must be false according to it. Ask about something the evidence found so far can settle.",
     questionTruth: "Prefer a Truth Bullet that matters to how the murder really happened.",
     mindMine: "All three statements must be TRUE according to this and lead toward how it really happened, without naming the killer.",
+    closingArgument: "The comic must retell what REALLY happened, in time order, following this truth: the pages follow the real timeline, the answer panels are the key evidence and actions, the decoys are plausible pictures from the case that are false or beside the point. The culprit is the blackened above; never show their face before the finale (art kind \"silhouette\").",
 };
 
 function same(a, b) {

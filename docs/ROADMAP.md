@@ -23,7 +23,7 @@ They are **proposed**: confirm a phase with the user before building it.
 | J | Rules with real punishment | ✅ Done |
 | K | A scripted prologue | ⬜ To do |
 | L | Evidence readout | ✅ Done |
-| M | Closing Argument (all three games) | ⬜ To do |
+| M | Closing Argument (V3) | ✅ Done |
 | N | Trial results: score, rank, Monocoins | ⬜ To do |
 | O | Nonstop Debate rule gaps (silencer time, V-Points everywhere, Back Routes) | ⬜ To do |
 | P | Logic Dive (DR2) | ⬜ To do |
@@ -306,7 +306,27 @@ the phase readout.
 
 ---
 
-## Phase M: Closing Argument (all three games)
+## Phase M: Closing Argument — ✅ done (V3)
+Built as V3's version only (the user asked for V3; DR1/DR2 frames can follow the minigame
+picker later). Differences from the plan below:
+- **Rules:** one blank per page (4–10 pages), judged as soon as a panel is placed (the user's
+  choice); V3's locked panels ("In N more right answer(s)…"); retry on 0 hearts or time out.
+  Pure helpers in `trial/closingArgument.js` (+ test): `normalizeComic`, `placePanel`,
+  `pickLocks`, `splitHighlights`, `narrationScript`, `buildClosingNote`, `SAMPLE_COMIC_RAW`.
+- **UI:** `vfx/closingArgument.js` (the V3 HUD, `renderArt` for composed panels, the
+  explanation choice and the argument editor), `vfx/closingArgumentPlayback.js`,
+  `styles/systems/trial/closing-argument.css`. Its own BGM playlist (Trial → Closing Argument).
+- **Art:** composed by default; optional SillyTavern Image Generation (`/sd quiet=true`), with an
+  editable style prefix, falling back per panel.
+- **Explanation** (index.js `runClosingExplanation`): you or the AI write it; it goes in chat
+  as your message or as a hidden note for N replies (`setTimedPromptNote`), after which it's
+  your turn. A choice screen each time, preselected from settings, with "don't ask again".
+- **Pull-in camera:** a built-in move `pullInPlayer` (use `pullIn`) in `trial/cameraMoves.js`,
+  played by `trialManager.playPullInToPlayer()` out of black with a blur, after the Closing
+  Argument, an NSD/MPD refute or agree, and a Rebuttal Showdown win (via `pullInPending` and
+  `resumeAfterActivity`). 2D: a zoom on the stage. Setting **pullInShot**; `/trialpullin`.
+
+### The original plan
 - **What the games do:** every trial ends with the crime rebuilt as a manga. Each panel has
   a blank; you pick the right picture from a pool that includes wrong ones. Wrong picks cost
   Influence. When the comic is done it plays back, narrated, ending on the culprit.

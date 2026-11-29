@@ -1,0 +1,396 @@
+/* Closing Argument (V3): the comic minigame, its playback, the explanation
+   choice, and the pull-in fade. vfx/closingArgument.js,
+   vfx/closingArgumentPlayback.js, trial/trialManager.js playPullInToPlayer. */
+
+.dangan-pullin-black {
+    position: fixed; inset: 0; background: #000; z-index: 2147483000; pointer-events: none;
+}
+
+.ca-root {
+    --ca-pink: #ff2fa0;
+    --ca-pink-deep: #c40f72;
+    --ca-yellow: #ffe14a;
+    --ca-cream: #ecebc4;
+    --ca-teal: #0b2a2e;
+    --ca-blue: #1f5bff;
+    position: fixed; inset: 0; z-index: 2147483000;
+    overflow: hidden;
+    font-family: "Noto Sans", "Noto Sans JP", "Arial", sans-serif;
+    color: #fff;
+    background:
+        radial-gradient(circle at 1px 1px, rgba(80, 160, 160, 0.22) 1.2px, transparent 1.6px) 0 0 / 9px 9px,
+        radial-gradient(ellipse at 60% 40%, #164a4f 0%, #0b2a2e 55%, #061a1d 100%);
+    user-select: none;
+    opacity: 0;
+    transition: opacity 0.35s ease;
+}
+.ca-root.is-on { opacity: 1; }
+.ca-root.ca-shake { animation: ca-shake 0.38s linear; }
+@keyframes ca-shake {
+    0%, 100% { transform: none; }
+    20% { transform: translate(-9px, 4px); }
+    40% { transform: translate(8px, -5px); }
+    60% { transform: translate(-6px, -3px); }
+    80% { transform: translate(4px, 3px); }
+}
+
+/* ── Top bar ── */
+.ca-topbar {
+    position: absolute; left: 0; right: 0; top: 0; height: 13vh; min-height: 64px;
+    background: linear-gradient(176deg, #2147d8 0%, #12309e 60%, transparent 61%);
+    pointer-events: none;
+}
+.ca-banner {
+    position: absolute; left: 1.6vw; top: 1.2vh;
+    padding: 0.2em 0.9em 0.25em 0.6em;
+    font-family: "DanganNsdBrush", "Spell of Asia", cursive;
+    font-size: clamp(20px, 3.4vw, 46px);
+    color: var(--ca-pink);
+    background: #fff;
+    clip-path: polygon(0 12%, 100% 0, 96% 100%, 3% 88%);
+    transform: rotate(-4deg);
+    text-shadow: 2px 2px 0 #4a0026;
+    z-index: 3;
+}
+.ca-pagestrip {
+    position: absolute; left: 30vw; right: 15vw; top: 1.6vh;
+    display: flex; align-items: center; gap: 6px; transform: rotate(-3deg);
+    z-index: 3;
+}
+.ca-pagearrow {
+    flex: none; width: 0; height: 0; cursor: pointer;
+    border-top: 14px solid transparent; border-bottom: 14px solid transparent;
+    background: none; padding: 0;
+}
+.ca-pagearrow.prev { border-right: 26px solid var(--ca-yellow); border-left: none; }
+.ca-pagearrow.next { border-left: 26px solid var(--ca-yellow); border-right: none; }
+.ca-thumbs { flex: 1; display: flex; gap: 4px; overflow: hidden; justify-content: center; }
+.ca-thumb {
+    flex: 0 0 auto; width: clamp(18px, 2.6vw, 38px); height: clamp(14px, 2vw, 28px);
+    background: #10204a; border: 2px solid #3a5fd0; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 900; color: var(--ca-pink);
+}
+.ca-thumb.is-open { color: #fff; }
+.ca-thumb.is-open::after { content: "?"; color: var(--ca-pink); }
+.ca-thumb.is-done { background: var(--ca-pink-deep); }
+.ca-thumb.is-done::after { content: "✓"; color: #fff; }
+.ca-thumb.is-current { border-color: var(--ca-yellow); box-shadow: 0 0 0 2px var(--ca-yellow); }
+.ca-pageno {
+    position: absolute; right: 1.6vw; top: 1.4vh; z-index: 3;
+    font-weight: 900; font-style: italic; color: var(--ca-yellow);
+    font-size: clamp(16px, 2.6vw, 34px); transform: rotate(-3deg);
+    text-shadow: 2px 2px 0 #102060;
+}
+.ca-pageno small { font-size: 0.55em; color: #fff; margin-right: 0.2em; }
+.ca-pageno b { color: #fff; }
+
+/* ── Stock ── */
+.ca-stock {
+    position: absolute; left: 1.4vw; top: 16vh; bottom: 32vh; width: clamp(54px, 7vw, 96px);
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    z-index: 3;
+}
+.ca-stock-label {
+    font-family: "DanganNsdBrush", "Spell of Asia", cursive; color: #fff;
+    font-size: clamp(14px, 1.6vw, 22px); transform: rotate(-12deg);
+}
+.ca-stock-arrow { width: 0; height: 0; border-left: 14px solid transparent; border-right: 14px solid transparent; border-bottom: 18px solid #2f6dff; }
+.ca-stock-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; overflow-y: auto; max-height: 100%; padding: 2px; }
+.ca-chip {
+    width: clamp(18px, 2.4vw, 30px); height: clamp(18px, 2.4vw, 30px);
+    background: #0c1c40; border: 2px solid #284a9a; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff;
+    transform: rotate(-6deg);
+}
+.ca-chip.is-avail { background: var(--ca-yellow); border-color: #fff6b0; }
+.ca-chip.is-placed { background: var(--ca-pink); border-color: #ffc1e2; }
+.ca-chip.is-placed::after { content: "✓"; }
+.ca-chip.is-locked { background: #3a3a46; border-color: #777; }
+.ca-chip.is-locked::after { content: "🔒"; font-size: 10px; }
+.ca-chip.is-current { outline: 3px solid #fff; outline-offset: 1px; }
+
+/* ── The page ── */
+.ca-stage {
+    position: absolute; left: 12vw; right: 4vw; top: 13vh; bottom: 24vh;
+    perspective: 1400px; display: flex; align-items: center; justify-content: center;
+}
+.ca-page {
+    position: relative; width: min(100%, 120vh); height: 100%;
+    transform: rotateY(-16deg) rotateZ(-4deg);
+    transform-style: preserve-3d;
+    transition: transform 0.35s ease, opacity 0.25s ease;
+    background: #0a0a0a; padding: 8px;
+    box-shadow: 18px 22px 0 rgba(0, 0, 0, 0.45);
+    display: grid; gap: 8px;
+}
+.ca-page.ca-turn { opacity: 0; transform: rotateY(-40deg) rotateZ(-4deg) translateX(8%); }
+.ca-page.layout-2 { grid-template-columns: 1.2fr 1fr; }
+.ca-page.layout-3 { grid-template-columns: 1.3fr 1fr; grid-template-rows: 1fr 1fr; }
+.ca-page.layout-3 > :first-child { grid-row: span 2; }
+.ca-page.layout-4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.ca-frame {
+    position: relative; overflow: hidden; background: #222;
+    clip-path: polygon(0 3%, 100% 0, 98% 100%, 2% 96%);
+    min-height: 0; min-width: 0;
+}
+.ca-page .ca-frame:nth-child(even) { clip-path: polygon(3% 0, 100% 4%, 100% 97%, 0 100%); }
+.ca-frame.is-blank {
+    background: var(--ca-pink); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+}
+.ca-frame.is-blank .ca-q-mark {
+    font-family: "Arial Black", "Noto Sans", sans-serif; font-weight: 900;
+    font-size: clamp(40px, 10vw, 140px); color: #fff; opacity: 0.92;
+    text-shadow: 4px 4px 0 var(--ca-pink-deep);
+    transform: rotate(10deg);
+}
+.ca-frame.is-blank.is-drop { box-shadow: inset 0 0 0 6px var(--ca-yellow); }
+.ca-frame.is-solved::after {
+    content: "✓"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: clamp(40px, 8vw, 120px); font-weight: 900; color: #fff;
+    background: rgba(255, 47, 160, 0.55); text-shadow: 3px 3px 0 var(--ca-pink-deep);
+}
+.ca-question {
+    position: absolute; left: 4%; right: 18%; bottom: -2%; z-index: 4;
+    padding: 0.55em 0.9em; background: var(--ca-pink); color: #fff;
+    font-size: clamp(12px, 1.35vw, 19px); line-height: 1.25;
+    box-shadow: 0 0 0 2px #fff, 6px 6px 0 rgba(0, 0, 0, 0.5);
+    transform: translateZ(40px) rotate(-1deg);
+    pointer-events: none;
+}
+.ca-question::before {
+    content: ""; position: absolute; right: 12%; top: -16px;
+    border-left: 10px solid transparent; border-right: 10px solid transparent; border-bottom: 16px solid var(--ca-pink);
+}
+
+/* ── Panel art (shared with the playback) ── */
+.ca-art { position: absolute; inset: 0; overflow: hidden; background: #2b2b33; }
+.ca-art-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: contrast(1.08) saturate(0.85); }
+.ca-art.kind-item, .ca-art.kind-text {
+    background:
+        radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.14) 1px, transparent 1.4px) 0 0 / 7px 7px,
+        linear-gradient(135deg, #2a3b5c, #13182a);
+}
+.ca-art-sprites { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; gap: 0; }
+.ca-art-sprite { height: 130%; max-width: 70%; object-fit: contain; object-position: top center; margin-bottom: -40%; filter: drop-shadow(0 0 6px rgba(0, 0, 0, 0.6)); }
+.ca-art-sprite.is-silhouette { filter: brightness(0) drop-shadow(0 0 4px rgba(0, 0, 0, 0.8)); }
+.ca-art-shadow {
+    position: absolute; bottom: -6%; width: 34%; height: 92%; left: 33%;
+    background: radial-gradient(ellipse at 50% 20%, #000 0 22%, transparent 23%), linear-gradient(#000, #000) 50% 100% / 70% 72% no-repeat;
+    border-radius: 40% 40% 0 0;
+}
+.ca-art-eye { position: absolute; width: 4%; height: 2.2%; background: #ff2030; box-shadow: 0 0 8px #ff2030; border-radius: 50%; }
+.ca-art-item { position: absolute; inset: 12%; width: 76%; height: 76%; object-fit: contain; filter: drop-shadow(4px 6px 0 rgba(0, 0, 0, 0.5)); }
+.ca-art-word {
+    position: absolute; inset: 10%; display: flex; align-items: center; justify-content: center; text-align: center;
+    font-family: "DanganNsdBrush", "Spell of Asia", cursive; color: #fff;
+    font-size: clamp(14px, 2.3vw, 34px); line-height: 1.05; text-shadow: 3px 3px 0 #000;
+}
+.ca-art img.ca-art-gen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ca-caption {
+    position: absolute; left: 4%; top: 5%; max-width: 74%; z-index: 2;
+    padding: 0.3em 0.55em; background: #fff; color: #111;
+    font-size: clamp(10px, 1.05vw, 15px); line-height: 1.2; font-weight: 600;
+    box-shadow: 3px 3px 0 #000;
+}
+
+/* ── The card you hold ── */
+.ca-card {
+    position: absolute; left: 1vw; bottom: 3vh; width: min(46vw, 640px); height: clamp(90px, 18vh, 170px);
+    display: flex; align-items: center; z-index: 4; cursor: grab;
+}
+.ca-card-thumbwrap { position: relative; width: 36%; height: 100%; flex: none; z-index: 2; }
+.ca-card-thumb {
+    position: relative; width: 100%; height: 100%;
+    background: #fff; padding: 5px; transform: rotate(-8deg); box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.5);
+}
+.ca-card-thumb .ca-art { inset: 5px; }
+.ca-card-tag {
+    position: absolute; right: -10%; bottom: -12%; z-index: 3; pointer-events: none;
+    font-family: "DanganNsdBrush", "Spell of Asia", cursive; color: var(--ca-yellow);
+    font-size: clamp(14px, 1.8vw, 26px); text-shadow: 2px 2px 0 #7a5a00; transform: rotate(-10deg);
+}
+.ca-card-name {
+    flex: 1; margin-left: -2%; padding: 0.7em 1.2em; min-height: 46%;
+    display: flex; align-items: center;
+    background: var(--ca-cream); color: #1d1d10; font-size: clamp(12px, 1.45vw, 21px); font-weight: 600;
+    clip-path: polygon(3% 0, 100% 0, 96% 100%, 0 100%);
+    box-shadow: inset 0 0 0 3px #b6b46e;
+}
+.ca-card.is-locked .ca-card-name { color: #3d6bff; font-size: clamp(11px, 1.15vw, 17px); font-style: italic; }
+.ca-card.is-locked .ca-card-thumb::after {
+    content: "🔒"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: clamp(26px, 4vw, 56px); background: rgba(40, 40, 50, 0.75);
+}
+.ca-card.is-placed .ca-card-thumb::after {
+    content: "✓"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: clamp(30px, 5vw, 70px); color: #fff; background: rgba(255, 47, 160, 0.6);
+}
+.ca-card.ca-bounce { animation: ca-bounce 0.5s ease; }
+@keyframes ca-bounce {
+    0% { transform: translate(18vw, -30vh) scale(0.8); }
+    60% { transform: translate(-1vw, 1vh); }
+    100% { transform: none; }
+}
+.ca-card.ca-nudge { animation: ca-nudge 0.3s linear; }
+@keyframes ca-nudge { 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+.ca-drag-ghost {
+    position: fixed; width: 140px; height: 100px; pointer-events: none; z-index: 2147483001;
+    background: #fff; padding: 4px; transform: translate(-50%, -50%) rotate(-6deg); opacity: 0.9;
+}
+
+/* ── Hearts and time ── */
+.ca-status { position: absolute; right: 2vw; bottom: 3vh; text-align: right; z-index: 4; }
+.ca-hearts { font-size: clamp(18px, 2.6vw, 36px); letter-spacing: -2px; color: var(--ca-pink); text-shadow: 0 0 0 #fff, 2px 2px 0 #fff; }
+.ca-hearts .lost { color: #3b2633; text-shadow: none; }
+.ca-hearts .ca-heart-pop { display: inline-block; animation: ca-heart-pop 0.5s ease; }
+@keyframes ca-heart-pop { 0% { transform: scale(1.8); color: #fff; } 100% { transform: scale(1); } }
+.ca-time {
+    margin-top: 4px; font-weight: 900; font-style: italic; font-size: clamp(16px, 2.4vw, 32px);
+    color: #4cc8ff; text-shadow: 2px 2px 0 #08204a; padding: 0.1em 0.5em; background: #10205a; transform: skewX(-12deg); display: inline-block;
+}
+.ca-time small { color: #fff; font-size: 0.6em; margin-right: 0.35em; }
+.ca-time.is-urgent { color: #ff4060; }
+.ca-hint { position: absolute; left: 50%; bottom: 0.6vh; transform: translateX(-50%); font-size: 11px; color: rgba(255, 255, 255, 0.5); white-space: nowrap; z-index: 4; }
+
+/* ── Feedback ── */
+.ca-ring {
+    position: fixed; width: 10px; height: 10px; border-radius: 50%; pointer-events: none; z-index: 2147483002;
+    transform: translate(-50%, -50%); border: 14px solid #ff1830;
+    box-shadow: 0 0 24px #ff1830, inset 0 0 24px #ff1830;
+    animation: ca-ring 0.65s ease-out forwards;
+}
+.ca-ring.is-right { border-color: var(--ca-pink); box-shadow: 0 0 24px var(--ca-pink), inset 0 0 24px var(--ca-pink); }
+@keyframes ca-ring { 0% { width: 10px; height: 10px; opacity: 1; } 100% { width: 34vh; height: 34vh; opacity: 0; } }
+.ca-toast {
+    position: absolute; left: 50%; top: 18vh; transform: translateX(-50%); z-index: 6;
+    padding: 0.5em 1.4em; background: #10205a; border: 2px solid #4cc8ff; color: #fff; font-weight: 700;
+    animation: ca-toast 2.2s ease forwards; pointer-events: none; white-space: nowrap;
+}
+@keyframes ca-toast { 0% { opacity: 0; transform: translate(-50%, -10px); } 12%, 80% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+
+/* ── Title card, cut-in, end screens ── */
+.ca-title {
+    position: absolute; inset: 0; z-index: 10; background: #000;
+    display: flex; align-items: center; justify-content: center; flex-direction: column;
+}
+.ca-title-word {
+    font-family: "DanganNsdBrush", "Spell of Asia", cursive; color: #111;
+    font-size: clamp(40px, 11vw, 170px); line-height: 0.85; padding: 0.15em 0.4em;
+    background: #fff; box-shadow: 0 0 40px #39e6ff, 0 0 4px #fff;
+    clip-path: polygon(2% 10%, 98% 0, 100% 92%, 0 100%);
+    animation: ca-title-in 0.5s cubic-bezier(.2,1.4,.4,1) both;
+}
+.ca-title-word + .ca-title-word { margin-top: 0.1em; animation-delay: 0.18s; transform: rotate(-3deg); }
+@keyframes ca-title-in { 0% { transform: scale(1.8); opacity: 0; filter: blur(8px); } 100% { opacity: 1; } }
+.ca-cutin {
+    position: absolute; inset: 0; z-index: 9; overflow: hidden;
+    background: repeating-linear-gradient(100deg, #1b2a8a 0 14px, #4a6dff 14px 18px, #0d1660 18px 40px);
+    animation: ca-cutin-lines 0.35s linear infinite;
+}
+@keyframes ca-cutin-lines { to { background-position: 120px 0; } }
+.ca-cutin img { position: absolute; bottom: -10%; height: 120%; right: 4%; filter: drop-shadow(-8px 0 0 rgba(0, 0, 0, 0.4)); animation: ca-cutin-in 0.35s ease-out both; }
+.ca-cutin img.ca-cutin-left { right: auto; left: 2%; animation-name: ca-cutin-in-left; }
+.ca-cutin-text {
+    position: absolute; left: 6%; bottom: 10%; max-width: 54%;
+    font-family: "DanganNsdBrush", "Spell of Asia", cursive; color: #fff; font-size: clamp(26px, 5vw, 72px);
+    text-shadow: 4px 4px 0 #000; transform: rotate(-4deg);
+}
+@keyframes ca-cutin-in { from { transform: translateX(40%); opacity: 0; } }
+@keyframes ca-cutin-in-left { from { transform: translateX(-40%); opacity: 0; } }
+.ca-end {
+    position: absolute; inset: 0; z-index: 10; background: rgba(0, 0, 0, 0.82);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+}
+.ca-end-title { font-family: "DanganNsdBrush", "Spell of Asia", cursive; font-size: clamp(36px, 7vw, 96px); color: #ff3050; text-shadow: 4px 4px 0 #000; }
+.ca-btns { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+.ca-btn {
+    font: inherit; font-weight: 800; letter-spacing: 0.08em; cursor: pointer;
+    padding: 0.65em 1.8em; color: #fff; background: #10205a; border: 2px solid #4cc8ff; transform: skewX(-10deg);
+}
+.ca-btn:hover, .ca-btn:focus-visible { background: var(--ca-pink-deep); border-color: var(--ca-pink); outline: none; }
+.ca-btn.primary { background: var(--ca-pink-deep); border-color: #ffc1e2; }
+
+/* ── Playback ── */
+.cap-root { position: fixed; inset: 0; z-index: 2147483000; background: #000; overflow: hidden; color: #fff; font-family: "Noto Sans", "Noto Sans JP", sans-serif; }
+.cap-panels { position: absolute; left: 3vw; right: 3vw; top: 3vh; bottom: 24vh; display: flex; gap: 1vw; justify-content: flex-end; align-items: stretch; }
+.cap-panel {
+    position: relative; flex: 0 0 auto; width: 22vw; max-width: 340px; background: #fff; padding: 4px;
+    animation: cap-in 0.55s cubic-bezier(.2,.9,.3,1) both;
+}
+.cap-panel:nth-child(3n+2) { width: 28vw; max-width: 420px; }
+.cap-panel:nth-child(odd) { transform: rotate(-1.4deg); }
+.cap-panel:nth-child(even) { transform: rotate(1.2deg) translateY(1vh); }
+.cap-panel .ca-art { inset: 4px; }
+.cap-panel.is-act { width: 9vw; background: #6b2a06; display: flex; align-items: flex-start; justify-content: center; padding-top: 2vh; }
+.cap-panel.is-act span { font-family: "DanganNsdBrush", "Spell of Asia", cursive; color: #ff3020; font-size: clamp(22px, 3.4vw, 48px); line-height: 0.95; text-align: center; text-shadow: 2px 2px 0 #ffd23a; }
+.cap-panel.is-unmask .ca-art-sprite.is-silhouette { filter: none; transition: filter 1.4s ease; }
+@keyframes cap-in { from { opacity: 0; transform: translateX(-12vw) rotate(-8deg); } }
+.cap-sub {
+    position: absolute; left: 4vw; right: 10vw; bottom: 6vh; min-height: 3.2em;
+    font-size: clamp(15px, 1.7vw, 24px); line-height: 1.4; text-shadow: 0 0 6px #000, 2px 2px 0 #000;
+}
+.cap-sub .hot { color: #ffb02e; }
+.cap-auto {
+    position: absolute; right: 3vw; bottom: 6vh; width: 48px; height: 48px; border-radius: 50%;
+    border: 2px solid #20e0d0; color: #20e0d0; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; background: transparent; font-style: italic;
+}
+.cap-auto.is-off { opacity: 0.35; }
+.cap-skip { position: absolute; right: 3vw; top: 2vh; font-size: 11px; color: rgba(255, 255, 255, 0.45); }
+.cap-complete {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 5;
+    font-family: "DanganNsdBrush", "Spell of Asia", cursive; font-size: clamp(48px, 12vw, 180px); color: #3fd0ff;
+    text-shadow: 0 0 18px #1aa8ff, 0 0 40px #0a6cff; animation: cap-complete 1.6s ease both;
+}
+@keyframes cap-complete { 0% { opacity: 0; transform: scale(1.6); } 20% { opacity: 1; transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
+.cap-flash { position: absolute; inset: 0; background: #fff; z-index: 4; animation: cap-flash 0.5s ease-out forwards; }
+@keyframes cap-flash { from { opacity: 1; } to { opacity: 0; } }
+.cap-shard { position: absolute; z-index: 4; background: #fff; transition: transform 1.3s cubic-bezier(.2,.7,.3,1), opacity 1.3s ease; }
+
+/* ── Explanation choice ── */
+.ca-choice {
+    position: fixed; inset: 0; z-index: 2147483001; display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, 0.55); padding: 16px;
+}
+.ca-choice-box {
+    width: min(620px, 100%); max-height: 100%; overflow-y: auto; padding: 22px 24px; color: #fff;
+    background: linear-gradient(160deg, #0f2f34, #08181b); border: 2px solid var(--ca-pink, #ff2fa0);
+    box-shadow: 0 0 0 4px rgba(255, 47, 160, 0.2), 10px 10px 0 rgba(0, 0, 0, 0.5);
+    font-family: "Noto Sans", "Noto Sans JP", sans-serif;
+}
+.ca-choice-title { font-family: "DanganNsdBrush", "Spell of Asia", cursive; font-size: 30px; color: #ff2fa0; margin-bottom: 6px; }
+.ca-choice-sub { font-size: 13px; color: rgba(255, 255, 255, 0.7); margin-bottom: 14px; }
+.ca-choice-row { margin: 12px 0; }
+.ca-choice-label { font-size: 12px; letter-spacing: 0.12em; color: #ffe14a; margin-bottom: 6px; font-weight: 800; }
+.ca-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 520px) { .ca-opts { grid-template-columns: 1fr; } }
+.ca-opt {
+    text-align: left; font: inherit; color: #fff; cursor: pointer; padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.05); border: 2px solid rgba(255, 255, 255, 0.2);
+}
+.ca-opt b { display: block; font-size: 14px; margin-bottom: 3px; }
+.ca-opt span { font-size: 12px; color: rgba(255, 255, 255, 0.7); }
+.ca-opt.is-on { border-color: #ff2fa0; background: rgba(255, 47, 160, 0.18); }
+.ca-choice-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+.ca-check { font-size: 13px; display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.ca-text { width: 100%; min-height: 180px; resize: vertical; box-sizing: border-box; padding: 10px; font: 14px/1.45 "Noto Sans", sans-serif; color: #fff; background: rgba(0, 0, 0, 0.4); border: 1px solid rgba(255, 255, 255, 0.3); }
+.ca-text:focus { outline: 2px solid #ff2fa0; }
+
+@media (max-width: 700px) {
+    .ca-stage { left: 18vw; right: 2vw; top: 12vh; bottom: 30vh; }
+    .ca-page { transform: rotateZ(-2deg); }
+    .ca-card { width: 94vw; }
+    .ca-stage { top: 17vh; }
+    .ca-status { bottom: auto; top: 11vh; display: flex; gap: 10px; align-items: center; }
+    .ca-time { margin-top: 0; }
+    .ca-pagestrip { left: 4vw; right: 4vw; top: 6.5vh; }
+    .ca-hint { display: none; }
+    .ca-card-name { padding-left: 1.8em; }
+    .ca-banner { font-size: 18px; }
+    .cap-panel { width: 40vw; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ca-root *, .cap-root * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

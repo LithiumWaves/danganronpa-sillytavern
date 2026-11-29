@@ -15,7 +15,7 @@ import { createNsdText3d } from "./nsdText3d.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 import { pickIntro, INTRO_NAMES, INTRO_LABELS } from "./cameraShots.js";
-import { pickMove, resolveMoveKeys, keyToTransform2d } from "./cameraMoves.js";
+import { pickMove, builtinMove, resolveMoveKeys, keyToTransform2d } from "./cameraMoves.js";
 import { pickSpawn, compileSpawn } from "./lineSpawns.js";
 import { PANEL_LINES, PANEL_LAYOUT, panelAt, panelClipPath, panelTextFrame, pickPanelSpeaker, createStatementCursor } from "../vfx/mpdPanels.js";
 
@@ -76,6 +76,7 @@ export function createTrialManager(deps) {
         onStartPunishmentTime,
         onStartScrumDebate,
         onStartMindMine,
+        onStartClosingArgument,
         getEquippedSkillsSnapshot,
         resolveSkillParam = (_key, base) => base,
         rollBiasedEmotion = (emotion) => emotion,
@@ -2715,6 +2716,7 @@ ${historyText}
                             <button id="dangan-start-qtruth-btn"   class="dangan-trial-start-btn" style="display:none">Start Question Truth</button>
                             <button id="dangan-start-interject-btn"  class="dangan-trial-start-btn" style="display:none">Trigger an Interjection</button>
                             <button id="dangan-start-choosing-btn"   class="dangan-trial-start-btn" style="display:none">Start Choosing Time</button>
+                            <button id="dangan-start-closing-btn"    class="dangan-trial-start-btn" style="display:none">Start Closing Argument</button>
                             <button id="dangan-start-voting-btn"     class="dangan-trial-start-btn" style="display:none">Start Voting Time</button>
                             <button id="dangan-start-punishment-btn" class="dangan-trial-start-btn" style="display:none">Start Punishment Time</button>
                             <button id="dangan-start-showcg-btn"     class="dangan-trial-start-btn" style="display:none">Show CG</button>
@@ -2884,6 +2886,10 @@ ${historyText}
             const _last = [..._chat].reverse().find(m => !m.is_user && !m.is_system && m.name);
             const opponentName = _last ? String(_last.name || '').trim() || null : null;
             onStartRebuttalShowdown?.({ opponentName, playerName: getPlayerName() });
+        };
+        notification.querySelector('#dangan-start-closing-btn').onclick = () => {
+            notification.remove();
+            onStartClosingArgument?.();
         };
         notification.querySelector('#dangan-start-voting-btn').onclick = () => {
             notification.remove();
@@ -4669,6 +4675,76 @@ ${historyText}
         if (!gcp3d || gcp3d.panelsActive?.()) return;
         const actor = playerActorName();
         if (!actor || !sceneCut(actor, { hard: true })) gcp3d.wide(0);
+    }
+
+    // ── Pull-in to the player ────────────────────────────────────────────
+    // V3, after the Closing Argument (and here also after a debate or a
+    // showdown is won): out of black, a dark blurred wide from very high
+    // across the ring that pushes in and settles on the player. The 3D
+    // courtroom plays the "pullIn" move (a user move tagged so wins); the
+    // 2D stage pans to the player and scales in. Resolves when it's done.
+    let pullInPending = false;
+    let pullInToken = 0;
+    function pullInShotOn() {
+        return extensionSettings?.[extensionName]?.pullInShot !== false;
+    }
+    function playPullInToPlayer({ force = false, fromBlack = true } = {}) {
+        if (!force && !pullInShotOn()) return Promise.resolve(false);
+        if (!gcpStage || !gcpSlots.length) return Promise.resolve(false);
+        const token = ++pullInToken;
+        const reduced = !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        const actor = playerActorName();
+        const idx = gcpSlots.findIndex(s => s.isPlayer);
+        let duration = 1600;
+        if (gcp3d && !gcp3d.panelsActive?.()) {
+            const spec = pickCameraMove('pullIn') || builtinMove('pullInPlayer');
+            const handle = !reduced && actor ? gcp3d.playMove(spec, { target: actor }) : null;
+            if (handle) duration = Math.max(1200, handle.duration);
+            else cutToPlayer();
+        } else if (idx >= 0) {
+            gcpCurrentFloat = idx;
+            gcpPositionSlots(idx);
+            gcpPanBackground(idx, false);
+            if (!reduced) {
+                duration = 3600;
+                const ease = 'cubic-bezier(.45,.05,.25,1)';
+                try {
+                    gcpStage.animate([
+                        { transform: 'scale(0.78) translateY(-6%)' },
+                        { transform: 'scale(1) translateY(0)' },
+                    ], { duration, easing: ease });
+                    // The background follows at half strength.
+                    gcpBgLoopEl?.animate([{ transform: 'scale(0.89)' }, { transform: 'scale(1)' }], { duration, easing: ease });
+                } catch { /* ignore */ }
+            }
+        }
+        if (!reduced) {
+            // The stage (2D sprites) and the background (the 3D courtroom's
+            // canvas lives there) come out of the dark and the blur together.
+            for (const el of [gcpStage, gcpBgLoopEl]) {
+                try {
+                    el?.animate([
+                        { filter: 'blur(9px) brightness(0.35)' },
+                        { filter: 'blur(4px) brightness(0.6)', offset: 0.35 },
+                        { filter: 'none' },
+                    ], { duration: Math.min(2600, duration), easing: 'ease-out' });
+                } catch { /* ignore */ }
+            }
+        }
+        if (fromBlack) {
+            const black = document.createElement('div');
+            black.className = 'dangan-pullin-black';
+            document.body.appendChild(black);
+            const fade = reduced ? 300 : 1300;
+            try {
+                black.animate([{ opacity: 1 }, { opacity: 0 }], { duration: fade, easing: 'ease-in', fill: 'forwards' })
+                    .finished.then(() => black.remove(), () => black.remove());
+            } catch { black.remove(); }
+            setTimeout(() => black.remove(), fade + 200);
+        }
+        return new Promise((resolve) => {
+            setTimeout(() => resolve(token === pullInToken), reduced ? 300 : duration);
+        });
     }
 
     // ── Expressions in scenes ────────────────────────────────────────────
@@ -7592,6 +7668,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             if (isVPoint) awardVPoint(vLabel);
             awardXp?.(xpAmount, isMpd ? 'mass panic debate completed' : 'non-stop debate completed');
             setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
+            void playPullInToPlayer();
             showExplanationUI(currentBullet, refutedText);
         });
     }
@@ -7708,6 +7785,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         showTrialBanner('consent', { speakerName }).then(() => {
             if (isVPoint) awardVPoint('V-Agree');
             setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
+            void playPullInToPlayer();
             showExplanationUI(currentBullet, agreeEl.textContent, 'agree');
         });
     }
@@ -10072,6 +10150,9 @@ RULES:
         lastHitConfirmed = !!confirmed;
         lastHitReason = confirmed ? String(reason || '') : '';
         setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
+        // The showdown's split screen is still up: the pull-in plays once
+        // resumeAfterActivity() brings the courtroom back.
+        pullInPending = true;
         return true;
     }
 
@@ -11294,6 +11375,7 @@ RULES:
             // but bring the trial panel back (starting the showdown removed it).
             if (currentState === TrialPhases.TRUTH_BULLET_EXPLANATION) {
                 if (isGroupChat()) { showPreDebateNotification(); showContextPanel(); }
+                if (pullInPending) { pullInPending = false; void playPullInToPlayer(); }
                 return;
             }
             setState(TrialPhases.PRE_DEBATE);
@@ -11315,6 +11397,7 @@ RULES:
         buildRebuttalScenario,
         beginTruthBladeExplanation,
         resolveRebuttalAnswer,
+        playPullInToPlayer,
         playRebuttalSilenceScene: ({ opponentName, statement, weakText, onHurt, focus } = {}) =>
             playSilenceScene({ speaker: opponentName || '', statement, weakText, onHurt, focus }),
         // Rebuttal Showdown wrong blade: the same scene as a debate's wrong shot.

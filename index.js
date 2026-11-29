@@ -96,6 +96,10 @@ import { createHangmansGambitController } from "./vfx/hangmansGambit.js";
 import { createArgumentArmamentController } from "./vfx/argumentArmament.js";
 import { createScrumDebateController, buildTeams as buildScrumTeams } from "./vfx/scrumDebate.js";
 import { createMindMineController } from "./vfx/mindMine.js";
+import { createClosingArgumentController, resolveComicArt, showExplanationChoice, showArgumentEditor } from "./vfx/closingArgument.js";
+import { playClosingPlayback } from "./vfx/closingArgumentPlayback.js";
+import { normalizeComic, defaultFinale, narrationScript, buildClosingNote, renderTemplate as renderClosingTemplate, SAMPLE_COMIC_RAW } from "./trial/closingArgument.js";
+import { BUNDLED_ITEM_SPRITES } from "./items/bundledItemSprites.js";
 import { createChooseCharacterController } from "./vfx/chooseCharacter.js";
 import { createIntroduceCharacterController } from "./vfx/introduceCharacter.js";
 import { createChapterEndRosterController } from "./vfx/chapterEndRoster.js";
@@ -164,6 +168,7 @@ let hangmansGambitController    = null;
 let argumentArmamentController   = null;
 let scrumDebateController      = null;
 let mindMineController         = null;
+let closingArgumentController  = null;
 let rebuttalShowdownController  = null;
 let interjectionRunner          = null;
 let chooseCharacterController   = null;
@@ -345,6 +350,7 @@ const SOURCE_PROFILE_KEYS = {
     argumentArmamentLineSource: "argumentArmamentProfileId",
     scrumDebateLineSource: "scrumDebateProfileId",
     mindMineLineSource: "mindMineProfileId",
+    closingArgumentLineSource: "closingArgumentProfileId",
 };
 
 // Each row pairs a source <select> with its connection-profile picker <select>
@@ -361,6 +367,7 @@ const PROFILE_PICKER_PAIRS = [
     ["dangan_argumentarmament_line_source", "dangan_argumentarmament_profile", "argumentArmamentProfileId"],
     ["dangan_scrum_line_source", "dangan_scrum_profile", "scrumDebateProfileId"],
     ["dangan_mindmine_line_source", "dangan_mindmine_profile", "mindMineProfileId"],
+    ["dangan_closing_line_source", "dangan_closing_profile", "closingArgumentProfileId"],
 ];
 
 let connectionProfileDropdownsInited = false;
@@ -2471,6 +2478,9 @@ const DEBATE_RULE_SELECTS = [
     ["dangan_loop_aside_lines", "loopAsideLines", "generic", "ai"],
     ["dangan_silence_reply_lines", "silenceReplyLines", "generic", "ai"],
     ["dangan_silence_self_lines", "silenceSelfLines", "generic", "ai"],
+    ["dangan_closing_art", "closingArgumentArt", "composed", "imagegen"],
+    ["dangan_closing_writer", "closingExplainWriter", "me", "ai"],
+    ["dangan_closing_delivery", "closingExplainDelivery", "chat", "note"],
 ];
 
 function getTruthBulletsSnapshot() {
@@ -7131,6 +7141,7 @@ const BGM_TRACK_TABS = [
     { key: "trial-hangman",          settingKey: "trialHangmanTracks",        listId: "trial-hangman-tracks-list",          selectedId: "trial-hangman-selected-list" },
     { key: "trial-rebuttal",         settingKey: "trialRebuttalTracks",       listId: "trial-rebuttal-tracks-list",         selectedId: "trial-rebuttal-selected-list" },
     { key: "trial-mindmine",         settingKey: "trialMindMineTracks",       listId: "trial-mindmine-tracks-list",         selectedId: "trial-mindmine-selected-list" },
+    { key: "trial-closing",          settingKey: "trialClosingTracks",        listId: "trial-closing-tracks-list",          selectedId: "trial-closing-selected-list" },
     { key: "trial-interjection",     settingKey: "trialInterjectionTracks",   listId: "trial-interjection-tracks-list",     selectedId: "trial-interjection-selected-list" },
     { key: "trial-suspect-choice",   settingKey: "trialSuspectChoiceTracks",  listId: "trial-suspect-choice-tracks-list",   selectedId: "trial-suspect-choice-selected-list" },
     { key: "trial-intro",            settingKey: "trialIntroTracks",          listId: "trial-intro-tracks-list",            selectedId: "trial-intro-selected-list" },
@@ -7196,6 +7207,7 @@ const BGM_PLAYLIST_LABELS = {
     trialHangmanTracks:      'HANGMAN\'S GAMBIT',
     trialRebuttalTracks:     'REBUTTAL SHOWDOWN',
     trialMindMineTracks:     'MIND MINE',
+    trialClosingTracks:      'CLOSING ARGUMENT',
     trialInterjectionTracks: 'INTERJECTION',
     trialSuspectChoiceTracks:'SUSPECT CHOICE',
     trialIntroTracks:        'TRIAL INTRO',
@@ -7227,6 +7239,7 @@ const BGM_PLAYLIST_PARENTS = {
     trialHangmanTracks:      'TRIAL',
     trialRebuttalTracks:     'TRIAL',
     trialMindMineTracks:     'TRIAL',
+    trialClosingTracks:      'TRIAL',
     trialInterjectionTracks: 'TRIAL',
     trialSuspectChoiceTracks:'TRIAL',
     trialIntroTracks:        'TRIAL',
@@ -11936,6 +11949,10 @@ function playMindMineBgm() {
     return playMinigameBgmPath(pickBgmTrackFromSetting('trialMindMineTracks'));
 }
 
+function playClosingBgm() {
+    return playMinigameBgmPath(pickBgmTrackFromSetting('trialClosingTracks'));
+}
+
 function playHGBgm() {
     return playMinigameBgmPath(pickBgmTrackFromSetting('trialHangmanTracks'));
 }
@@ -12244,6 +12261,337 @@ function resumeBgmAfterHG() {
         if (!bgmUserPaused) investigationTrackAudio.play().catch(() => {});
     }
     try { dynamicSongsController?.scheduleEvaluate?.({ restorePhaseOnMiss: true }); } catch (_) {}
+}
+
+// ── Closing Argument (Phase M, V3) ───────────────────────────────────────────
+// The crime rebuilt as a comic (vfx/closingArgument.js), played back
+// (vfx/closingArgumentPlayback.js), then the pull-in to the player and the
+// explanation: written by the player or summarized by the AI, sent as the
+// player's message or as a hidden note for the next few replies.
+
+const CLOSING_SFX = {
+    right: "minigames/correct-letter.wav",
+    wrong: "trial/rejected-shot.wav",
+    locked: "minigames/empty-grid-hit.wav",
+    unlock: "trial/chain-broken.wav",
+    page: "ui/message-move.wav",
+    select: "trial/tbcycle.mp3",
+    start: "minigames/minigame-start.wav",
+    win: "minigames/final-shot.wav",
+    lose: "minigames/aa-end.wav",
+    panel: "ui/message-move.wav",
+    shatter: "trial/screenbreak.mp3",
+    complete: "minigames/submission.wav",
+};
+function playClosingSfx(name) {
+    const file = CLOSING_SFX[name];
+    if (!file) return;
+    try { playSfx(new Audio(`${extensionFolderPath}/assets/sfx/${file}`)); } catch { /* ignore */ }
+}
+
+function closingCast() {
+    const names = getVotingRosterCharacters().filter(c => !c.isPlayer).map(c => c.name).filter(Boolean);
+    const caseFile = getCaseFile();
+    for (const n of [caseFile?.victim, caseFile?.killer]) if (n && !names.includes(n)) names.push(n);
+    return names;
+}
+
+function closingUltimateOf(name) {
+    const c = name ? characters.get(normalizeName(name)) : null;
+    const u = String(c?.ultimate || "").trim();
+    return u ? `the Ultimate ${u.replace(/^(the\s+)?ultimate\s+/i, "")}` : "";
+}
+
+// A room's picture: the map pin's background, else a SillyTavern background
+// whose name matches.
+function closingRoomBackgroundUrl(ref) {
+    const want = normalizeName(String(ref || ""));
+    if (!want) return "";
+    let pins = [];
+    try { pins = mapPanelController?.getAllPins?.() || []; } catch { pins = []; }
+    const pin = pins.find(p => p?.bg && normalizeName(p.label || p.title || "") === want)
+        || pins.find(p => p?.bg && normalizeName(p.label || p.title || "").includes(want));
+    return (pin ? getBackgroundUrlByName(pin.bg) : "") || getBackgroundUrlByName(ref) || "";
+}
+
+// An object's picture: a Truth Bullet's image, else a bundled item sprite.
+function closingItemUrl(ref) {
+    const want = normalizeName(String(ref || ""));
+    if (!want) return "";
+    const bullets = getTruthBulletsSnapshot().filter(b => b?.image);
+    const words = want.split(/\s+/).filter(w => w.length > 2);
+    const bullet = bullets.find(b => normalizeName(b.title) === want)
+        || bullets.find(b => words.length && words.every(w => normalizeName(b.title).includes(w)));
+    if (bullet) return bullet.image;
+    const id = Object.keys(BUNDLED_ITEM_SPRITES).find(k => words.length && words.every(w => k.includes(w)));
+    return id ? `${extensionFolderPath}/assets/images/items/${BUNDLED_ITEM_SPRITES[id]}` : "";
+}
+
+async function resolveClosingArt(art) {
+    const out = { sprites: [] };
+    if (art.genUrl) { out.gen = art.genUrl; return out; }
+    if (art.kind === "location") out.bg = closingRoomBackgroundUrl(art.ref);
+    if (art.location) out.bg = closingRoomBackgroundUrl(art.location);
+    if (art.kind === "item") out.item = closingItemUrl(art.ref);
+    if (art.kind === "sprite" || art.kind === "silhouette") {
+        const names = art.who?.length ? art.who : [art.ref];
+        const player = getActivePersonaName();
+        out.sprites = await Promise.all(names.slice(0, 2).map(async (name) => {
+            const isPlayer = player && normalizeName(name) === normalizeName(player);
+            const url = isPlayer
+                ? await getPlayerSpriteUrlForTrial("neutral")
+                : await getSpriteUrl(name, "neutral").catch(() => null);
+            return { name, url, silhouette: art.kind === "silhouette" };
+        }));
+    }
+    return out;
+}
+
+async function getPlayerSpriteUrlForTrial(label = "neutral") {
+    const prome = extension_settings?.['Prome-VN-Extension'];
+    if (!prome?.enableUserSprite || !prome?.userSprite) return null;
+    return getSpriteUrl(prome.userSprite, label).catch(() => null);
+}
+
+function closingPromptTemplate(settingKey, templateKey) {
+    const edited = getMonopadSetting(settingKey);
+    return typeof edited === "string" && edited.trim() ? edited : getDefaultPromptTemplate(templateKey);
+}
+
+// The comic, written by the AI from the case and the trial. null on failure.
+async function generateClosingComic() {
+    const ctx = trialManager?.getTrialContext?.() ?? {};
+    const player = getActivePersonaName();
+    const evidence = getTruthBulletsSnapshot()
+        .filter(b => b?.title)
+        .slice(0, 20)
+        .map(b => `${b.title}${b.description ? ` (${String(b.description).replace(/\s+/g, " ").slice(0, 160)})` : ""}`)
+        .join("; ");
+    const cast = closingCast();
+    const prompt = renderClosingTemplate(closingPromptTemplate("closingArgumentPromptTemplate", "closingArgument"), {
+        playerName: player || "the protagonist",
+        caseTruth: caseTruthFor("closingArgument").trim() || "(No hidden case file: rebuild the case from what the trial established.)",
+        trialTopic: [ctx.topic, ctx.goal].filter(Boolean).join(" — ") || "the murder",
+        evidenceList: evidence || "NONE",
+        debateHistory: (getDanganExtensionPromptText("dangan_debate_history") || "NONE").slice(-2500),
+        contextLines: buildRecentChatContextLines(16) || "NONE",
+        castList: cast.join(", ") || "unknown",
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const out = String(await generateWithConfiguredSource("closingArgumentLineSource", prompt, {
+                maxTokens: 3200,
+                temperature: 0.7 + attempt * 0.1,
+            }) || "");
+            const comic = normalizeComic(extractJsonObject(out), { cast, player });
+            if (comic) {
+                if (!comic.culpritTitle) comic.culpritTitle = closingUltimateOf(comic.culprit);
+                if (!/\[\[/.test(comic.finale) && comic.culprit) comic.finale = defaultFinale(comic.culprit, comic.culpritTitle);
+                return comic;
+            }
+        } catch (err) {
+            console.warn("[Dangan] Closing Argument generation failed:", err);
+        }
+    }
+    return null;
+}
+
+// SillyTavern's Image Generation (/sd): one picture per frame and panel.
+// Returns how many were made; failures keep the composed art.
+async function generateClosingImages(comic, onProgress) {
+    const parser = window.SillyTavern?.getContext?.()?.SlashCommandParser || SlashCommandParser;
+    if (!parser?.commands?.sd && !parser?.commands?.imagine) {
+        window.toastr?.warning?.("Image Generation isn't set up in SillyTavern, so the panels use composed art.", "Closing Argument", { timeOut: 7000 });
+        return 0;
+    }
+    const style = String(getMonopadSetting("closingArgumentImageStyle") || "").trim();
+    const arts = [
+        ...comic.pages.flatMap(p => p.frames.map(f => ({ art: f.art, hint: f.caption }))),
+        ...comic.panels.map(p => ({ art: p.art, hint: p.name })),
+    ];
+    let made = 0, done = 0;
+    for (const { art, hint } of arts) {
+        const subject = (art.imagePrompt || hint || art.ref || "").replace(/\|/g, " ").trim();
+        if (subject) {
+            try {
+                const res = await executeSlashCommandsWithOptions(`/sd quiet=true ${[style, subject].filter(Boolean).join(", ").replace(/[{}]/g, "")}`, { handleParserErrors: true });
+                const url = String(res?.pipe || "").trim();
+                if (url && !/^error/i.test(url)) { art.genUrl = url; delete art._resolved; made++; }
+            } catch (err) {
+                console.warn("[Dangan] Closing Argument image failed:", err);
+            }
+        }
+        onProgress?.(++done / arts.length);
+    }
+    if (!made) window.toastr?.warning?.("No panel pictures came back from Image Generation; using composed art.", "Closing Argument", { timeOut: 7000 });
+    return made;
+}
+
+// A hidden note that lasts for the next `replies` character replies.
+const timedPromptNotes = new Map();
+function setTimedPromptNote(key, text, replies = 3) {
+    const ctx = window.SillyTavern?.getContext?.();
+    const setPrompt = ctx?.setExtensionPrompt || window.setExtensionPrompt;
+    if (typeof setPrompt !== "function") return;
+    timedPromptNotes.get(key)?.();
+    if (!text) { setPrompt(key, "", 0, 0, false, "system"); return; }
+    setPrompt(key, text, 0, 1, true, "system");
+    let left = Math.max(1, Number(replies) || 1);
+    const onReply = () => {
+        left -= 1;
+        if (left <= 0) stop();
+    };
+    const stop = () => {
+        eventSource.removeListener(event_types.CHARACTER_MESSAGE_RENDERED, onReply);
+        timedPromptNotes.delete(key);
+        const sp = window.SillyTavern?.getContext?.()?.setExtensionPrompt || window.setExtensionPrompt;
+        if (typeof sp === "function") sp(key, "", 0, 0, false, "system");
+    };
+    eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, onReply);
+    timedPromptNotes.set(key, stop);
+}
+
+function focusChatInput() {
+    const input = document.querySelector("#send_textarea, #chat_input");
+    input?.focus?.();
+}
+
+async function writeClosingSummary(comic) {
+    const prompt = renderClosingTemplate(closingPromptTemplate("closingSummaryPromptTemplate", "closingSummary"), {
+        playerName: getActivePersonaName() || "the protagonist",
+        culprit: comic.culprit || "the culprit",
+        narration: narrationScript(comic),
+        caseTruth: caseTruthFor("closingArgument"),
+    });
+    try {
+        const out = String(await generateWithConfiguredSource("closingArgumentLineSource", prompt, { maxTokens: 700, temperature: 0.75 }) || "");
+        return out.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, "").trim();
+    } catch (err) {
+        console.warn("[Dangan] Closing Argument summary failed:", err);
+        return "";
+    }
+}
+
+// After the playback and the pull-in: how the argument reaches the chat.
+async function runClosingExplanation(comic, { forceAsk = false } = {}) {
+    const replies = Math.max(1, Math.min(10, Number(getMonopadSetting("closingNoteReplies")) || 3));
+    let writer = getMonopadSetting("closingExplainWriter") === "ai" ? "ai" : "me";
+    let delivery = getMonopadSetting("closingExplainDelivery") === "note" ? "note" : "chat";
+    if (forceAsk || getMonopadSetting("closingExplainAsk") !== false) {
+        const pick = await showExplanationChoice({ writer, delivery, replies });
+        if (!pick) return false;
+        ({ writer, delivery } = pick);
+        setMonopadSetting("closingExplainWriter", writer);
+        setMonopadSetting("closingExplainDelivery", delivery);
+        if (pick.dontAsk) setMonopadSetting("closingExplainAsk", false);
+    }
+    const player = getActivePersonaName();
+    const culprit = comic.culprit;
+    const note = (mode, text = "") => setTimedPromptNote("dangan_closing_argument",
+        buildClosingNote({ mode, text, culprit, player }), replies);
+
+    let text = "";
+    if (writer === "ai") {
+        const loading = showMinigameLoadingState("Writing your closing argument");
+        text = await writeClosingSummary(comic);
+        loading?.hide?.();
+        if (!text) text = narrationScript(comic).replace(/^Act \d+:$/gm, "").replace(/\n+/g, " ").trim();
+        text = await showArgumentEditor({
+            title: delivery === "chat" ? "Your closing argument" : "The case, as a hidden note",
+            text,
+            confirmLabel: delivery === "chat" ? "SEND" : "USE IT",
+            regenerate: () => writeClosingSummary(comic),
+        });
+        if (!text) return false;
+    } else if (delivery === "note") {
+        text = await showArgumentEditor({
+            title: "Your closing argument",
+            placeholder: "Lay out the whole case: how it started, what the culprit did, how they covered it up…",
+            confirmLabel: "USE IT",
+        });
+        if (!text) return false;
+    }
+
+    if (delivery === "note") {
+        // Not posted: the next replies know the whole case, and it's the
+        // player's turn to speak right away.
+        note("note", text);
+        focusChatInput();
+        window.toastr?.info?.(`The class knows the whole case for the next ${replies} replies. Your turn.`, "Closing Argument", { timeOut: 5000 });
+        return true;
+    }
+    note("chat");
+    if (writer === "ai") {
+        await executeSlashCommandsWithOptions(`/send ${text.replace(/\|/g, "\\|")}`, { handleParserErrors: true });
+        await executeSlashCommandsWithOptions("/trigger await=false", { handleParserErrors: true });
+        return true;
+    }
+    // Explain it yourself in chat.
+    const notif = document.createElement("div");
+    notif.id = "dangan-closing-notif";
+    notif.className = "dangan-trial-notification rebuttal-active";
+    notif.innerHTML = `<div class="dangan-trial-notif-content"><div class="rebuttal-header">CLOSING ARGUMENT</div>
+        <div class="rebuttal-prompt">Explain the whole case in chat…</div></div>`;
+    document.getElementById("dangan-closing-notif")?.remove();
+    document.body.appendChild(notif);
+    const onSend = () => { notif.remove(); eventSource.removeListener(event_types.MESSAGE_SENT, onSend); };
+    eventSource.on(event_types.MESSAGE_SENT, onSend);
+    focusChatInput();
+    return true;
+}
+
+let closingArgumentBusy = false;
+
+// The whole Closing Argument: comic → playback → pull-in → explanation.
+// `comic` given (the test) skips generation.
+async function startClosingArgument({ comic = null, art = null, hearts = null, time = null, playbackOnly = false } = {}) {
+    if (closingArgumentBusy || !closingArgumentController) return false;
+    closingArgumentBusy = true;
+    try {
+        if (!comic) {
+            const loading = showMinigameLoadingState("Loading the Closing Argument", { command: "/closingargument test" });
+            loading?.setProgress?.(0);
+            let soft = 0;
+            const iv = window.setInterval(() => { soft = Math.min(0.9, soft + (0.9 - soft) * 0.05); loading?.setProgress?.(soft * 0.6); }, 300);
+            try {
+                comic = await generateClosingComic();
+                if (comic && (art || getMonopadSetting("closingArgumentArt")) === "imagegen") {
+                    window.clearInterval(iv);
+                    await generateClosingImages(comic, (p) => loading?.setProgress?.(0.6 + p * 0.4));
+                }
+            } finally {
+                window.clearInterval(iv);
+                loading?.hide?.();
+            }
+            if (!comic) {
+                window.toastr?.error?.("Couldn't write the Closing Argument. Try again, or /closingargument test for the sample.", "Closing Argument");
+                return false;
+            }
+        }
+        await resolveComicArt(comic, resolveClosingArt);
+
+        if (!playbackOnly) {
+            const result = await closingArgumentController.run({
+                comic,
+                hearts: Math.max(1, Number(hearts) || resolveSkillParam("closingArgumentHealth", 5)),
+                time: Number(time) || resolveSkillParam("closingArgumentTimer", comic.pages.length * 40),
+            });
+            if (!result?.won) return false;
+            awardXp(XP_REWARDS.closingArgument ?? 25, "closing argument completed");
+        }
+        await playClosingPlayback({
+            comic,
+            getSpriteUrl: (name, label) => getSpriteUrl(name, label).catch(() => null),
+            getPlayerSpriteUrl: getPlayerSpriteUrlForTrial,
+            playSfx: playClosingSfx,
+        });
+        await trialManager?.playPullInToPlayer?.({ force: true });
+        if (!playbackOnly) await runClosingExplanation(comic);
+        return true;
+    } finally {
+        closingArgumentBusy = false;
+        trialManager?.resumeAfterActivity?.();
+    }
 }
 
 async function onMindMineWin(sentence) {
@@ -12564,6 +12912,19 @@ function applySettingsTabUI() {
     const mindMineLineSourceSelect = document.getElementById("dangan_mindmine_line_source");
     if (mindMineLineSourceSelect) {
         mindMineLineSourceSelect.value = tab.mindMineLineSource || defaultSettings.mindMineLineSource;
+    }
+
+    const closingLineSourceSelect = document.getElementById("dangan_closing_line_source");
+    if (closingLineSourceSelect) {
+        closingLineSourceSelect.value = tab.closingArgumentLineSource || defaultSettings.closingArgumentLineSource;
+    }
+    const closingStyleInput = document.getElementById("dangan_closing_image_style");
+    if (closingStyleInput && document.activeElement !== closingStyleInput) {
+        closingStyleInput.value = tab.closingArgumentImageStyle ?? defaultSettings.closingArgumentImageStyle;
+    }
+    const closingRepliesInput = document.getElementById("dangan_closing_note_replies");
+    if (closingRepliesInput && document.activeElement !== closingRepliesInput) {
+        closingRepliesInput.value = String(tab.closingNoteReplies ?? defaultSettings.closingNoteReplies);
     }
 
     const qtimeRecentCheckbox = document.getElementById("dangan_qtime_use_recent_context");
@@ -15458,6 +15819,20 @@ $(".monopad-icon").on("mouseenter", function () {
             mapPanelController?.handleSettingsChanged?.();
         });
 
+        $("#dangan_closing_line_source").on("change", function () {
+            const nextSource = String(this.value || "").trim();
+            setMonopadSetting("closingArgumentLineSource", ["main", "openrouter", "profile"].includes(nextSource) ? nextSource : defaultSettings.closingArgumentLineSource);
+            applySettingsTabUI();
+        });
+        $("#dangan_closing_image_style").on("input change", function () {
+            setMonopadSetting("closingArgumentImageStyle", String(this.value || "").trim());
+        });
+        $("#dangan_closing_note_replies").on("change", function () {
+            const n = Math.max(1, Math.min(10, Math.round(Number(this.value) || defaultSettings.closingNoteReplies)));
+            setMonopadSetting("closingNoteReplies", n);
+            this.value = String(n);
+        });
+
         $("#dangan_mindmine_line_source").on("change", function () {
             const nextSource = String(this.value || "").trim();
             const normalizedSource = ["main", "openrouter", "profile"].includes(nextSource)
@@ -16814,6 +17189,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                     trialManager?.resumeAfterActivity?.();
                 }
             },
+            onStartClosingArgument: () => { void startClosingArgument(); },
             onStartMindMine: async () => {
                 if (!mindMineController) return;
                 // Generate three case-relevant statements via the LLM. One of
@@ -17613,6 +17989,21 @@ STATEMENT: <third statement>`;
             document.getElementById('dangan-trial-context-panel')?.style.removeProperty('display');
             document.getElementById('dangan_monopad_button')?.style.removeProperty('display');
             trialManager?.resumeAfterActivity?.();
+        },
+    });
+    closingArgumentController = createClosingArgumentController({
+        pauseCurrentBgm: fadeOutAndPauseBgm,
+        resumeCurrentBgm: resumeBgmAfterHG,
+        playBgm: playClosingBgm,
+        playSfx: playClosingSfx,
+        getPlayerSpriteUrl,
+        onStart: () => {
+            document.getElementById('dangan-trial-context-panel')?.style.setProperty('display', 'none');
+            document.getElementById('dangan_monopad_button')?.style.setProperty('display', 'none');
+        },
+        onEnd: () => {
+            document.getElementById('dangan-trial-context-panel')?.style.removeProperty('display');
+            document.getElementById('dangan_monopad_button')?.style.removeProperty('display');
         },
     });
     scrumDebateController     = createScrumDebateController({ extensionFolderPath, awardMonocoins, deductMonocoins, getTruthBullets: getTruthBulletsSnapshot, pauseCurrentBgm: fadeOutAndPauseBgm, resumeCurrentBgm: resumeBgmAfterHG, getScrumTracks: () => extension_settings[extensionName]?.trialScrumTracks ?? [], playBgm: playBgmForScrum, getFinalPushTrack: () => findBgmTrackByName('Class Trial - Insurrection'), onWin: onScrumDebateWin, getSpriteUrl, isCharacterDead: (name) => characters.get(normalizeName(name))?.dead === true, getPlayerSpriteUrl, getPlayerName: getActivePersonaName, getCharacterHeightCm, getCustomGameMasterName });
@@ -21968,6 +22359,9 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         } finally {
             resumeBgmAfterHG();
         }
+        // In a trial, a win's pull-in to the player plays once the
+        // courtroom is back (and the trial panel returns).
+        trialManager?.resumeAfterActivity?.();
         return '';
     },
     namedArguments: [
@@ -21985,6 +22379,49 @@ async function rsAnswerFor(scenario, raw) {
     const sc = rsNormalizeScenario(raw || scenario || RS_BUILTIN_SCENARIO);
     return await trialManager?.resolveRebuttalAnswer?.(sc).catch(() => null) ?? null;
 }
+
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'closingargument',
+    callback: async (args, value) => {
+        const mode = String(value || args?._ || '').trim().toLowerCase();
+        const art = String(args?.art || '').trim().toLowerCase();
+        const sample = () => {
+            const player = getActivePersonaName();
+            const c = normalizeComic(SAMPLE_COMIC_RAW, { cast: ['Kirumi Tojo', 'Ryoma Hoshi'], player });
+            return c;
+        };
+        if (mode === 'test' || mode === 'playback') {
+            const comic = sample();
+            if (art === 'imagegen') {
+                const loading = showMinigameLoadingState('Drawing the panels');
+                try { await generateClosingImages(comic, (p) => loading?.setProgress?.(p)); } finally { loading?.hide?.(); }
+            }
+            await startClosingArgument({ comic, hearts: args?.hearts, time: args?.time, playbackOnly: mode === 'playback' });
+            return '';
+        }
+        await startClosingArgument({ art: art === 'imagegen' || art === 'composed' ? art : null, hearts: args?.hearts, time: args?.time });
+        return '';
+    },
+    namedArgumentList: [
+        SlashCommandNamedArgument.fromProps({ name: 'art', description: 'Panel art: composed (sprites and backgrounds) or imagegen (SillyTavern Image Generation). Default: the setting.', typeList: [ARGUMENT_TYPE.STRING], isRequired: false, enumList: ['composed', 'imagegen'] }),
+        SlashCommandNamedArgument.fromProps({ name: 'hearts', description: 'Hearts (default 5)', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'time', description: 'Time limit in seconds (default 40 per page)', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+    ],
+    unnamedArgumentList: [
+        SlashCommandArgument.fromProps({ description: 'test: the built-in sample comic (no AI call). playback: only the sample\'s playback.', typeList: [ARGUMENT_TYPE.STRING], isRequired: false, enumList: ['test', 'playback'] }),
+    ],
+    helpString: 'Starts the V3 Closing Argument: the crime rebuilt as a comic from the case and the trial. Pick the right panel for each page\'s blank (a wrong one costs a heart), then the comic plays back, the camera pulls in to you, and you choose how your argument reaches the chat. /closingargument test uses a built-in sample.',
+}));
+
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'trialpullin',
+    callback: async () => {
+        const played = await trialManager?.playPullInToPlayer?.({ force: true });
+        if (!played) window.toastr?.info?.('Open a Class Trial (with the courtroom on screen) to see the pull-in.', 'Pull-in');
+        return '';
+    },
+    helpString: 'Plays the pull-in to the player: out of black, from a high wide shot across the courtroom down to your character (debug).',
+}));
 
 // Test run with the built-in lines: no AI call.
 SlashCommandParser.addCommandObject(SlashCommand.fromProps({

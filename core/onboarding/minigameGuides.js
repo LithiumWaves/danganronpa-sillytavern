@@ -90,6 +90,12 @@ export const MINIGAME_GUIDES = {
         imageAlt: "A grid of silver, gold and pink blocks breaking apart to reveal hidden sentences.",
         bodyHtml: `<p><strong>Mind Mine</strong> is a puzzle where your thoughts are buried under a wall of <strong>Blocks</strong>. Hidden underneath are a few <strong>Sentences</strong>; one of them is the idea you're looking for. <strong>Click</strong> a block to break it along with every touching block of the <strong>Same Color</strong>. Every block next to the group you broke then <strong>Changes Color</strong>, from <strong>Silver</strong> to <strong>Gold</strong> to <strong>Pink</strong> and back to Silver, so plan ahead to build bigger groups! Clicking a block with no same-colored neighbours still breaks it, but costs you <strong>Time</strong> off the clock at the bottom. Once all the blocks over a sentence are gone, it lights up; <strong>Click</strong> the revealed sentence to lock in that thought. Choose wisely before the <strong>Timer</strong> runs out!</p>`,
     },
+    closingArgument: {
+        title: "Closing Argument",
+        promptName: "the Closing Argument",
+        theme: "closing",
+        bodyHtml: `<p>The <strong>Closing Argument</strong> rebuilds the whole crime as a <strong>Comic</strong>, page by page. Each <strong>Page</strong> has one pink <strong>Blank</strong> with a question about that moment of the case. Pick the panel that answers it from your <strong>Stock</strong> on the left (<strong>Arrow Up</strong> / <strong>Arrow Down</strong> or the mouse wheel; the card in the bottom-left shows the one you're holding), then press <strong>Enter</strong> or click the blank to place it. Change pages with <strong>Q</strong> / <strong>E</strong>, the arrow keys or the arrows at the top. A right panel snaps in with a check. A wrong one costs a <strong>Heart</strong> and goes back to the stock. Some panels are <strong>Locked</strong> with a chain until you've placed enough right answers. Fill every page before the <strong>Timer</strong> runs out and the comic plays back, narrated, all the way to the culprit. Then you choose how your argument reaches the courtroom.</p>`,
+    },
     voting: {
         title: "Voting Time",
         promptName: "Voting Time",
@@ -295,6 +301,12 @@ function ensureStyles() {
     --mg-line: rgba(255, 200, 90, 0.5); --mg-glow: rgba(255, 190, 80, 0.2); --mg-hover-glow: rgba(255, 210, 110, 0.4);
     --mg-bg: rgba(6, 10, 26, 0.98); --mg-btn-bg: rgba(40, 30, 6, 0.85); --mg-btn-hover: rgba(80, 60, 12, 0.9);
     --mg-text: rgba(226, 226, 236, 0.9);
+}
+.theme-closing {
+    --mg-accent: #ff2fa0; --mg-strong: #ffe14a;
+    --mg-line: rgba(255, 47, 160, 0.55); --mg-glow: rgba(255, 47, 160, 0.22); --mg-hover-glow: rgba(255, 80, 180, 0.45);
+    --mg-bg: rgba(6, 20, 24, 0.98); --mg-btn-bg: rgba(40, 6, 30, 0.85); --mg-btn-hover: rgba(90, 10, 60, 0.9);
+    --mg-text: rgba(226, 236, 236, 0.9);
 }
 .theme-voting {
     --mg-accent: #ff3b3b; --mg-strong: #ffd23f;

@@ -43,6 +43,7 @@ export const MOVE_USES = Object.freeze({
     talkLine: "Talk line",
     talkSpeaker: "Talk speaker change",
     monokuma: "Monokuma",
+    pullIn: "Pull-in to the player",
 });
 
 export const KEY_FIELDS = ["yaw", "dist", "height", "lookYaw", "lookHeight", "lookR", "roll", "fov"];
@@ -237,6 +238,17 @@ export const BUILTIN_MOVES = [
         keys: [
             { t: 0, yaw: [-5, 5], dist: 1.0, height: 0, roll: [-3, 3] },
             { t: 6000, dist: 0.9, ease: "sine" },
+        ] },
+
+    // ── Pull-in to the player ──
+    // After the Closing Argument (and a debate or showdown won): from very
+    // far and high across the ring, behind the far podiums, a steady push-in
+    // that settles on the player's standard framing.
+    { id: "pullInPlayer", name: "Pull-in to the player", uses: ["pullIn"], weight: 1, mirror: false,
+        keys: [
+            { t: 0, yaw: [-4, 4], dist: 4.6, height: 2.6, lookHeight: 0.02 },
+            { t: 3600, yaw: 0, dist: 1.5, height: 0.4, ease: "sine" },
+            { t: 5400, dist: 1, height: 0.03, lookHeight: 0, ease: "sine" },
         ] },
 
     // Debates keep the classic camera: there are no built-in debate shots.

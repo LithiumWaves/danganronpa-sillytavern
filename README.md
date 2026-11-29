@@ -191,6 +191,11 @@ Supplied in this extension are a wide array of minigames, including:
 - **Question Truth (QTT):** Gets your LLM to generate a question revolving around the current Class Trial that has an associated Truth Bullet answer. Can help you figure new branches of discussion. Commenced either via the UI, or through the `/questiontruth` command.
 - **Question Time (QTM):** Gets your LLM to generate a four-answer question revolving around the current Class Trial that has a definitive answer. Can help you figure new branches of discussion. Commenced either via the UI, or through the `/questiontime` command.
 - **Suspect Choosing (SCC):** Single out a suspect to direct the flow of the conversation towards them. Commenced either via the UI, or through the `/suspectchoosing` command.
+- **Closing Argument (CLA):** Danganronpa V3's comic finale. The AI rebuilds the whole crime as a comic (from the case file, the Truth Bullets and the trial so far), one page per moment of the crime, each with a pink blank and a question ("What was used as a partition in the piranha tank?"). Pick the right panel from the **Stock** on the left (↑/↓ or the wheel; the card in the bottom-left is the one you hold) and place it with **Enter**, a click or a drag; change pages with **Q/E** or ←/→. A right panel snaps in with a check; a wrong one costs a heart and goes back to the stock. Some panels are **locked** ("In 4 more right answer(s), the lock will be released."). Run out of hearts or time and you can retry. Then the comic plays back, narrated act by act with the key words in orange (AUTO, or click to advance), ending on the culprit's face and "COMPLETE".
+  - **Panel art:** by default each panel is composed from what the game has: room backgrounds (the map pins'), character sprites (the culprit as a black silhouette until the finale) and Truth Bullet pictures, with a caption. With Settings → Trials → Closing Argument → **Panel art: Image generation**, SillyTavern's Image Generation extension draws each panel instead (a style prefix is editable); any panel that fails keeps the composed art.
+  - **Your closing argument:** after the playback, a choice screen asks **who explains** (you write it, or the AI summarizes the case in your voice and you can edit it) and **how it's sent** (as your message in chat, or as a hidden note the next few replies know about, with nothing posted and your turn to speak right away). It's preselected with your defaults in Settings; tick "Don't ask again" to skip it.
+  - Commenced from the trial's controls (**Start Closing Argument**, before Voting Time) or with `/closingargument`; `/closingargument test` plays a built-in sample case.
+- **Pull-in to you:** when a Truth Bullet ends a debate, a Truth Blade ends a Rebuttal Showdown, or the Closing Argument is complete, the courtroom comes out of black on a high, wide shot from across the room and the camera pushes in to your character (3D courtroom; the 2D stage zooms in the same way). Turn it off with Settings → Trials → Closing Argument → **Pull-in to you after a win**, or replace it with a camera move of your own tagged **Pull-in to the player** in the camera move editor.
 - **Voting Time (VTT):** Vote for your choice of suspect. Your other characters will vote too, with the one choice with the most votes being the submitted suspect; if you get it right, fantastic! But if you get it wrong... Commenced either via the UI, or through the `/votingtime` command.
 - **Punishment Time (PTT):** Play either an MP4 video, or a custom-made Punishment Time CG to show off the retribution your suspect will face! Commenced either via the UI, or through the `/punishmenttime` command.
  
@@ -447,6 +452,20 @@ Also available as sized variants with configurable statements:
 | `opponent` | No | Last speaker | Opponent character name |
 | `player` | No | Taken from Prome's current player character profile | Player character name |
 | `s1-q` … `sN-q` | No | — | Statement phrases (auto-split into scroll chunks) |
+---
+
+#### `/closingargument`
+Starts the V3 Closing Argument from the current trial: the comic, its playback, the pull-in to you and your closing argument.
+
+| Option | Required | Default | Description |
+| --- | --- | --- | --- |
+| `test` / `playback` | No | — | `test` plays a built-in sample comic (no AI call); `playback` shows only the sample's playback |
+| `art` | No | The setting | `composed` or `imagegen` (SillyTavern Image Generation) |
+| `hearts` | No | 5 | Hearts |
+| `time` | No | 40 s per page | Time limit in seconds |
+
+`/trialpullin` plays the pull-in to the player on its own (debug).
+
 ---
 
 #### `/scrumdebate`

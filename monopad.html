@@ -655,6 +655,7 @@
                             <button class="bgm-tracks-subtab" data-subtab="trial-hangman">HANGMAN'S GAMBIT</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-rebuttal">REBUTTAL SHOWDOWN</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-mindmine">MIND MINE</button>
+                            <button class="bgm-tracks-subtab" data-subtab="trial-closing">CLOSING ARGUMENT</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-interjection">INTERJECTION</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-suspect-choice">SUSPECT CHOICE</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-intro">TRIAL INTRO</button>
@@ -712,6 +713,14 @@
                             <div class="investigation-tracks-wrap">
                                 <div id="trial-mindmine-tracks-list" class="investigation-tracks-list"></div>
                                 <div id="trial-mindmine-selected-list" class="investigation-selected-list">
+                                    <div class="investigation-selected-empty">NONE SELECTED</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="bgm-tracks-subpanel" data-subtab="trial-closing">
+                            <div class="investigation-tracks-wrap">
+                                <div id="trial-closing-tracks-list" class="investigation-tracks-list"></div>
+                                <div id="trial-closing-selected-list" class="investigation-selected-list">
                                     <div class="investigation-selected-empty">NONE SELECTED</div>
                                 </div>
                             </div>
@@ -2034,6 +2043,67 @@
                     </div>
                 </div>
                 <div class="settings-group">
+                    <div class="settings-group-title">Closing Argument</div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_closing_art">Panel art</label>
+                            <div class="settings-note">Composed: each comic panel is built from what the game already has (room backgrounds, character sprites, the culprit as a silhouette, Truth Bullet pictures) with a caption. Image generation: SillyTavern's Image Generation draws each panel (set it up in SillyTavern's Extensions first); any panel that fails keeps the composed art.</div>
+                        </div>
+                        <select id="dangan_closing_art" class="settings-select">
+                            <option value="composed">Composed</option>
+                            <option value="imagegen">Image generation</option>
+                        </select>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_closing_image_style">Generated panel style</label>
+                            <div class="settings-note">Put in front of every generated panel's picture description.</div>
+                        </div>
+                        <input id="dangan_closing_image_style" class="settings-select" type="text" spellcheck="false" />
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_closing_writer">Who explains the case</label>
+                            <div class="settings-note">After the comic plays back: you write the closing argument yourself, or the AI summarizes the case in your voice (you can edit it first).</div>
+                        </div>
+                        <select id="dangan_closing_writer" class="settings-select">
+                            <option value="me">I'll explain it myself</option>
+                            <option value="ai">Summarize it for me</option>
+                        </select>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_closing_delivery">How it's sent</label>
+                            <div class="settings-note">As your message in chat, or as a hidden note the next few replies know about (nothing is posted, and it's your turn to speak).</div>
+                        </div>
+                        <select id="dangan_closing_delivery" class="settings-select">
+                            <option value="chat">As my message in chat</option>
+                            <option value="note">As a hidden note</option>
+                        </select>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_closing_note_replies">Hidden note lasts</label>
+                            <div class="settings-note">How many character replies the closing argument note stays in the prompt (1–10).</div>
+                        </div>
+                        <input id="dangan_closing_note_replies" class="settings-select" type="number" min="1" max="10" step="1" />
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <div class="settings-label">Ask each time</div>
+                            <div class="settings-note">Show the choice screen after the playback, preselected with the two settings above. Off: use them straight away.</div>
+                        </div>
+                        <button type="button" class="settings-toggle" data-setting="closingExplainAsk"></button>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <div class="settings-label">Pull-in to you after a win</div>
+                            <div class="settings-note">When a Truth Bullet ends a debate, a Truth Blade ends a Rebuttal Showdown, or the Closing Argument is complete: out of black, the camera comes from high across the courtroom and pushes in to your character. A camera move of your own tagged "Pull-in to the player" replaces it.</div>
+                        </div>
+                        <button type="button" class="settings-toggle" data-setting="pullInShot"></button>
+                    </div>
+                </div>
+                <div class="settings-group">
                     <div class="settings-group-title">Who writes the lines</div>
                     <div class="settings-item">
                         <div class="settings-text">
@@ -2144,6 +2214,18 @@
                         <select id="dangan_mindmine_profile" class="settings-select settings-profile-only is-hidden" aria-label="Mind mine connection profile"></select>
                     </div>
 
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_closing_line_source">Closing Argument</label>
+                        </div>
+                        <select id="dangan_closing_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_closing_profile" class="settings-select settings-profile-only is-hidden" aria-label="Closing argument connection profile"></select>
+                    </div>
+
                     <div class="settings-group-footnote">Secondary API uses the OpenRouter model and key from the AI tab.</div>
                 </div>
                 <div class="settings-group">
@@ -2227,6 +2309,28 @@
                             <textarea id="dangan_rs_prompt_template" class="settings-prompt-textarea" data-setting="rsPromptTemplate" data-template-key="rs" rows="17" spellcheck="false"></textarea>
                             <div class="settings-prompt-actions">
                                 <button type="button" class="settings-small-button settings-prompt-reset" data-setting="rsPromptTemplate" data-template-key="rs">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT CLOSING ARGUMENT PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Writes the comic (JSON). Placeholders: <code>{{playerName}}</code>, <code>{{caseTruth}}</code>, <code>{{trialTopic}}</code>, <code>{{evidenceList}}</code>, <code>{{debateHistory}}</code>, <code>{{contextLines}}</code>, <code>{{castList}}</code></div>
+                            <textarea id="dangan_closing_prompt_template" class="settings-prompt-textarea" data-setting="closingArgumentPromptTemplate" data-template-key="closingArgument" rows="18" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="closingArgumentPromptTemplate" data-template-key="closingArgument">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT CLOSING ARGUMENT SUMMARY PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Writes your closing argument when the AI summarizes the case. Placeholders: <code>{{playerName}}</code>, <code>{{culprit}}</code>, <code>{{narration}}</code>, <code>{{caseTruth}}</code></div>
+                            <textarea id="dangan_closing_summary_prompt_template" class="settings-prompt-textarea" data-setting="closingSummaryPromptTemplate" data-template-key="closingSummary" rows="10" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="closingSummaryPromptTemplate" data-template-key="closingSummary">RESET TO DEFAULT</button>
                             </div>
                         </div>
                     </details>
