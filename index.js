@@ -19696,7 +19696,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
             lines.push(value);
         }
         if (lines.length) {
-            trialManager?.debugStartNonStopDebateWithLines(lines);
+            trialManager?.debugStartNonStopDebateWithLines(lines, { ignoreRules: true });
             return '';
         }
         toastr.info('Please provide at least one line: /nonstopdebate s1-q="Your line"');
@@ -19712,7 +19712,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         SlashCommandNamedArgument.fromProps({ name: 's7-q', description: 'Section 7 Dialogue', typeList: [ARGUMENT_TYPE.STRING] }),
         SlashCommandNamedArgument.fromProps({ name: 's8-q', description: 'Section 8 Dialogue', typeList: [ARGUMENT_TYPE.STRING] }),
     ],
-    helpString: 'Force start a Non-stop Debate with specific lines for debugging.',
+    helpString: 'Force start a Non-stop Debate with specific lines for debugging. Ignores the Danganronpa-like rules.',
 }));
 
 // Shared line pool for all NSD test commands (24 lines, one per max section)
@@ -19752,7 +19752,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
             whiteNoise: line.whiteNoise || null,
             speaker: String(args[`speaker${i + 1}`] || '').trim(),
         }));
-        trialManager?.debugStartNonStopDebateWithLines(entries);
+        trialManager?.debugStartNonStopDebateWithLines(entries, { ignoreRules: true });
         return '';
     },
     namedArguments: Array.from({ length: 24 }, (_, i) =>
@@ -19762,7 +19762,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
             typeList: [ARGUMENT_TYPE.STRING],
         })
     ),
-    helpString: 'Start a Non-stop Debate with 24 stubbed test lines for debugging. Optionally set speaker1 through speaker24 to assign specific speakers per line.',
+    helpString: 'Start a Non-stop Debate with 24 stubbed test lines for debugging (ignores the Danganronpa-like rules). Optionally set speaker1 through speaker24 to assign specific speakers per line.',
 }));
 
 function makeNsdTestCommand(name, lineCount, helpSuffix) {
@@ -19774,7 +19774,7 @@ function makeNsdTestCommand(name, lineCount, helpSuffix) {
                 whiteNoise: line.whiteNoise || null,
                 speaker: String(args[`speaker${i + 1}`] || '').trim(),
             }));
-            trialManager?.debugStartNonStopDebateWithLines(entries);
+            trialManager?.debugStartNonStopDebateWithLines(entries, { ignoreRules: true });
             return '';
         },
         namedArguments: Array.from({ length: lineCount }, (_, i) =>
@@ -19784,7 +19784,7 @@ function makeNsdTestCommand(name, lineCount, helpSuffix) {
                 typeList: [ARGUMENT_TYPE.STRING],
             })
         ),
-        helpString: `Start a Non-stop Debate with ${lineCount} test lines (${helpSuffix}). Optionally set speaker1–speaker${lineCount}.`,
+        helpString: `Start a Non-stop Debate with ${lineCount} test lines (${helpSuffix}), ignoring the Danganronpa-like rules. Optionally set speaker1–speaker${lineCount}.`,
     }));
 }
 
@@ -22538,6 +22538,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         if (!trialManager?.getDebateSpeakerPool) return '';
         const speakerCount = Math.min(8, Math.max(1, Number(args.speakers) || 4));
         const linesEach = Math.min(4, Math.max(1, Number(args.lines) || 2));
+        const withWhiteNoise = /^(1|on|true|yes)$/i.test(String(args.whitenoise ?? '').trim());
         const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
         const pool = shuffle([...trialManager.getDebateSpeakerPool()]).slice(0, speakerCount);
@@ -22565,6 +22566,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
                     speaker: name,
                     emotion: label,
                     text: `(${i + 1}/${linesEach}) This is my [[${label}]] expression.`,
+                    whiteNoise: withWhiteNoise ? ["That can't be right!", "No way...", "Static interference...", "I don't believe it"] : null,
                 });
                 lastLabel = label;
             }
@@ -22574,14 +22576,15 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
             toastr.warning(`Only one expression found for ${stuck.join(', ')}, so their sprite can't change between lines.`, 'Danganronpa', { timeOut: 8000 });
         }
         toastr.info(report.join('<br>'), 'Expression test', { timeOut: 10000, escapeHtml: false });
-        trialManager.debugStartNonStopDebateWithLines(entries);
+        trialManager.debugStartNonStopDebateWithLines(entries, { ignoreRules: true });
         return '';
     },
     namedArguments: [
+        SlashCommandNamedArgument.fromProps({ name: 'whitenoise', description: 'on / 1: give every weak-point line a few White Noise pieces (to try the silencer and its time bonus)', typeList: [ARGUMENT_TYPE.STRING] }),
         SlashCommandNamedArgument.fromProps({ name: 'speakers', description: 'How many characters speak (1-8, default 4)', typeList: [ARGUMENT_TYPE.NUMBER] }),
         SlashCommandNamedArgument.fromProps({ name: 'lines', description: 'Lines in a row per speaker, each with a different expression (1-4, default 2)', typeList: [ARGUMENT_TYPE.NUMBER] }),
     ],
-    helpString: 'Debug: starts a Nonstop Debate where every line uses a different expression from the speaker\'s own sprite folder (neutral is skipped). Each speaker says several lines in a row, then the next speaker takes over, so both kinds of sprite change are exercised. A toast lists the expressions in order. Example: <code>/nonstopdebatetest speakers=5 lines=3</code>',
+    helpString: 'Debug: starts a Nonstop Debate where every line uses a different expression from the speaker\'s own sprite folder (neutral is skipped). Each speaker says several lines in a row, then the next speaker takes over, so both kinds of sprite change are exercised. A toast lists the expressions in order. Ignores the Danganronpa-like rules; <code>whitenoise=1</code> adds White Noise to every weak-point line. Example: <code>/nonstopdebatetest speakers=5 lines=3 whitenoise=1</code>',
 }));
 
 // ── Rebuttal Showdown sized commands ────────────────────────────────────────

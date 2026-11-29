@@ -184,6 +184,7 @@ Class Trials are commenced once the user is in a Group Chat and either uses the 
 Supplied in this extension are a wide array of minigames, including:
 
 - **Non-Stop Debates (NSD):** Using LLM generation, the characters will provide statements that can contain Weak Spots - Using a Truth Bullet on these Weak Spots will preformat your next response to build the flow of the conversation. Commenced either via the UI, or through the `/nonstopdebate` command.
+- **White Noise and the timer (NSD and MPD):** Space over a White Noise piece fires the silencer; each piece you break gives you **+1.5 s** on the debate timer, and a Truth Bullet fired into one costs **−1.5 s** on top of the heart (a green or red tag floats up from the timer). Holding Left Shift (Concentration) reveals a **V-Point** on the weak point in both debates; hitting it is a V-Refute.
 - **Mass Panic Debates (MPD):** Also using LLM generation, three characters will talk simultaneously in a frantic debate - Again, using a Truth Bullet on a Weak Spot will preformat your next response. Commenced either via the UI, or through the `/masspanicdebate` command.
 - **Interjections (INT) & Rebuttal Showdown (RBS):** Be surprised as a character interrupts your message! Clash against this single character in a one-on-one debate, using the same LLM generation and preformatting as before. Commenced either via the UI, or through the `/interjection` and `/rebuttalshowdown` command.
 - **Scrum Debates (SCD):** Splits the group into two teams based on emotion, where the opposition will present an opposing theory; completing a Scrum Debate will align all the characters on your team in terms of thinking and preformat your next response.  Commenced either via the UI, or through the `/scrumdebate` command.
@@ -425,11 +426,16 @@ Note that in each Minigame, a `step` or `dialogue` is referred to as a `scenario
 ---
 
 #### `/nonstopdebate`
-Force-starts a Non-Stop Debate with manually provided lines. Each line supports `[[weak spot]]` and `((agreement))` markup.
+Force-starts a Non-Stop Debate with manually provided lines. Each line supports `[[weak spot]]` and `((agreement))` markup. Like the other debug debates below, it ignores the Danganronpa-like rules, so no answer is decided and any Truth Bullet works on any weak point.
 | Option | Required | Default | Description |
 |---|---|---|---|
 | `s1-q` … `s8-q` | At least one | — | Dialogue lines for sections 1–8 |
 | *(unnamed)* | — | — | Shorthand for a single-line debate |
+---
+
+#### Non-Stop Debate test commands
+`/startNonStopDebateTest` (24 stubbed lines), `/startNonStopDebateTestSmall|Medium|Large|ExtraLarge` (4, 9, 14 or 20 lines) and `/nonstopdebatetest speakers=<1-8> lines=<1-4> whitenoise=1` (each line a different expression; `whitenoise=1` adds White Noise to every weak-point line, to try the silencer and its +1.5 s). All of them ignore the Danganronpa-like rules for that debate.
+
 ---
 
 #### `/masspanicdebate`

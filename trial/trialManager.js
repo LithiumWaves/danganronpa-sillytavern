@@ -8,6 +8,8 @@ import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from 
 import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdRefute.js";
 import { playMpdTitle } from "../vfx/mpdTitle.js";
 import { createVPointMarker } from "../vfx/vPointMarker.js";
+import { SILENCER_BONUS_MS, WHITE_NOISE_SHOT_PENALTY_MS, adjustedDuration, popTimeDelta } from "./debateTime.js";
+import { pickVPointTarget } from "./vPointTarget.js";
 import { parseScenarioText, normalizeScenario } from "../vfx/rebuttalShowdownCore.js";
 import { buildSolvePrompt, parseSolution, isCorrectShot, matchBullet, buildPlanPrompt, parsePlan } from "./debateSolution.js";
 import { WRONG_REPLY_LINES, WRONG_SELF_LINES, LOOP_ASIDE_LINES, SILENCE_REPLY_LINES, SILENCE_SELF_LINES, createPicker, parseReactionLines, parseLoopAsides } from "./debateLines.js";
@@ -190,6 +192,15 @@ export function createTrialManager(deps) {
         debateTimerDurationMs = resolveSkillParam(timerKey, base);
     }
 
+    // White Noise (DR1): silencing a piece buys time, a bullet fired into one
+    // costs time on top of the heart. Both debates share this timer. A timer
+    // that runs out breaks the debate through the usual timeout path.
+    function changeDebateTime(deltaMs) {
+        if (!isDebateActive() || nsdBreakTriggered || !deltaMs) return;
+        debateTimerDurationMs = adjustedDuration(debateTimerDurationMs, deltaMs);
+        popTimeDelta(document.getElementById('dangan-nsd-timer-wrap'), deltaMs);
+    }
+
     let lastTimerNow = 0;
     function updateDebateTimer(nowMs) {
         // While frozen, push the start forward so no time is lost.
@@ -304,6 +315,10 @@ export function createTrialManager(deps) {
     let vPointMarker = null;         // vfx/vPointMarker.js
     let vPointShown = null;          // { el, x, y } while visible
     let vPointHits = 0;
+    // The debug debate commands (/nonstopdebate*, /startNonStopDebateTest*)
+    // ignore the Danganronpa-like rules: no answer is planned or judged. It
+    // lasts for that debate only (cleared when the debate ends).
+    let canonOffForTest = false;
 
     function showLieLoadingState() {
         const activeCartridge = document.querySelector('.dangan-bullet-cartridge--active');
@@ -642,8 +657,9 @@ export function createTrialManager(deps) {
         const isNsd     = newState === TrialPhases.NON_STOP_DEBATE;
         document.body.classList.toggle('dangan-nsd-running', isNsd);
         gcp3d?.setTimeScale(isDebate ? cameraDelta : null);
-        if (isNsd) startVPointLoop(); else stopVPointLoop();
+        if (isDebate) startVPointLoop(); else stopVPointLoop();
         if (wasDebate && !isDebate) {
+            canonOffForTest = false;
             document.body.classList.remove('dangan-nsd-concentrating');
             cleanupNSDListeners();
             resetChunkCamera();
@@ -3261,7 +3277,9 @@ ${historyText}
             .filter(n => !isCharacterDead(n) && !isCharacterMissing(n) && !isSilenced(n) && !isNonPlayer(n));
     }
 
-    async function debugStartNonStopDebateWithLines(lines) {
+    // `ignoreRules`: the test commands. This debate runs without the
+    // Danganronpa-like rules (no answer is decided, any bullet works).
+    async function debugStartNonStopDebateWithLines(lines, { ignoreRules = false } = {}) {
         const list = Array.isArray(lines) ? lines.map(l => {
             if (l && typeof l === 'object') {
                 return {
@@ -3306,6 +3324,9 @@ ${historyText}
             return { speakerName, statement: normalized, parts, whiteNoise: whiteNoise || null, planRole: planRole || null };
         });
 
+        // Set right where it's consulted (and every time), so a cancelled
+        // start can't leave it on for the next real debate.
+        canonOffForTest = !!ignoreRules;
         await prepareDebateSolution('nsd');
         void prepareLoopAsides();
         setState(TrialPhases.NON_STOP_DEBATE);
@@ -7138,6 +7159,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             if (hoveredWhiteNoise === el) hoveredWhiteNoise = null;
             activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== el);
             shatterWhiteNoise(el);
+            changeDebateTime(SILENCER_BONUS_MS);
         } else {
             // Replace text with remaining thirds
             el.textContent = thirds.slice(hit).join('');
@@ -7308,6 +7330,15 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         }
     }
 
+    // Is this MPD weak point in a locked column (nothing can be shot there)?
+    function isMpdWeakPointLocked(wpEl) {
+        if (currentState !== TrialPhases.MASS_PANIC_DEBATE || !mpdLockActive || !(wpEl instanceof HTMLElement)) return false;
+        const wpRect = wpEl.getBoundingClientRect();
+        const wpCenterX = wpRect.left + wpRect.width / 2;
+        const wpCol = mpdPanelAt(wpCenterX, wpRect.top + wpRect.height / 2);
+        return wpCol !== mpdFreeColumn;
+    }
+
     function resolveWeakPointAtClick(cx, cy) {
         const isMpd = currentState === TrialPhases.MASS_PANIC_DEBATE;
         const trackedWp = isMpd ? mpdWeakPointEl : currentWeakPointInfo?.element;
@@ -7325,14 +7356,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             }
         }
 
-        // Helper: is a weak-point element in a locked MPD column?
-        const isMpdWpLocked = (wpEl) => {
-            if (!isMpd || !mpdLockActive || !(wpEl instanceof HTMLElement)) return false;
-            const wpRect = wpEl.getBoundingClientRect();
-            const wpCenterX = wpRect.left + wpRect.width / 2;
-            const wpCol = mpdPanelAt(wpCenterX, wpRect.top + wpRect.height / 2);
-            return wpCol !== mpdFreeColumn;
-        };
+        const isMpdWpLocked = isMpdWeakPointLocked;
 
         // 2. Element directly under the click
         const topEl = document.elementFromPoint(cx, cy);
@@ -7358,6 +7382,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
     }
 
     // ── V-Points (V3) ─────────────────────────────────────────────────────
+    // (Non-Stop and Mass Panic Debates.)
     // While Concentrating with a weak point or agreement point on screen, a
     // red dot is revealed on it, with red lines converging on it. A shot that
     // lands on the dot is a V-Refute / V-Agree / V-Lie: bonus XP and
@@ -7366,10 +7391,13 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
     const vPointFracs = new WeakMap();   // target element -> where on it the dot sits
 
     function vPointTarget() {
-        const wp = currentWeakPointInfo?.element;
-        if (wp?.isConnected && wp.classList.contains('dangan-weak-point')) return wp;
-        const agree = debateOverlay?.querySelector('.dangan-agree-text');
-        return agree?.isConnected ? agree : null;
+        return pickVPointTarget({
+            isMpd: currentState === TrialPhases.MASS_PANIC_DEBATE,
+            weakEl: currentWeakPointInfo?.element,
+            mpdWeakEl: mpdWeakPointEl,
+            agreeEl: debateOverlay?.querySelector('.dangan-agree-text'),
+            mpdLocked: isMpdWeakPointLocked,
+        });
     }
 
     function vPointPosition(target) {
@@ -7394,7 +7422,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
 
     function vPointTick() {
         vPointRaf = 0;
-        if (currentState !== TrialPhases.NON_STOP_DEBATE) { hideVPoint(); return; }
+        if (!isDebateActive()) { hideVPoint(); return; }
         const concentrating = document.body.classList.contains('dangan-nsd-concentrating') && !refuteFreeze;
         const target = concentrating ? vPointTarget() : null;
         const pos = target ? vPointPosition(target) : null;
@@ -7595,7 +7623,10 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                     }
                 }
             }
-            if (wnAtClick) deductNsdHealth();
+            if (wnAtClick) {
+                deductNsdHealth();
+                changeDebateTime(-WHITE_NOISE_SHOT_PENALTY_MS);
+            }
         }
 
         const bullets = getDebateBullets();
@@ -9866,6 +9897,7 @@ RULES:
     // game: 'nsd' | 'mpd' | 'rs' (defaults to the debate on screen).
     function isCanonRules(game) {
         const g = game || (currentState === TrialPhases.MASS_PANIC_DEBATE ? 'mpd' : 'nsd');
+        if (canonOffForTest && g === 'nsd') return false;
         const root = extensionSettings?.[extensionName];
         return root?.[`${g}Rules`] === 'canon' || root?.debateRules === 'canon';
     }

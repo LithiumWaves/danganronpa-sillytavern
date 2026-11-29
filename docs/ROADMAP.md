@@ -25,7 +25,7 @@ They are **proposed**: confirm a phase with the user before building it.
 | L | Evidence readout | ✅ Done |
 | M | Closing Argument (V3) | ✅ Done |
 | N | Trial results: score, rank, Monocoins | ⬜ To do |
-| O | Nonstop Debate rule gaps (silencer time, V-Points everywhere, Back Routes) | ⬜ To do |
+| O | Nonstop Debate rule gaps (silencer time, V-Points in Mass Panic) | ✅ Done (Back Routes dropped) |
 | P | Logic Dive (DR2) | ⬜ To do |
 | Q | Psyche Taxi (V3) | ⬜ To do |
 | R | Rhythm duels: Bullet Time Battle (DR1) and Panic Talk Action (DR2) | ⬜ To do |
@@ -390,20 +390,20 @@ picker later). Differences from the plan below:
 - **When:** after the execution, or after `/endtrial`.
 - **Debug:** `/trialresults [rank]`.
 
-## Phase O: Nonstop Debate rule gaps
-- **Silencer time (DR1):** a White Noise piece broken with the silencer adds ~1.5 s to the
-  debate timer, and a Truth Bullet fired into White Noise takes ~1.5 s off (on top of the
-  heart). `hitWhiteNoise` / `handleShoot` in `trial/trialManager.js`.
-- **V-Points in Rebuttal Showdown and Mass Panic Debate (V3):** reuse the reveal and strike
-  helpers (`vPointTarget`, `showVPoint`, `isVPointStrike`) against the Truth Blade target
-  in `vfx/rebuttalShowdown.js` and the weak point in the MPD columns.
-- **Back Routes (V3):** when a debate allows an optional lie, a Perjury on a weak point
-  that isn't the intended one starts a "Back Route". The next debate is generated from the
-  lie's logic (a hidden note), and the BGM switches to the Perjury track. A setting, off
-  by default.
-- **Stale comment:** the header comment in `vfx/nsdRefute.js` still lists the green grade
-  and red tracers that were removed.
-- **Debug:** `/nonstopdebatetest whitenoise=1`, `/rebuttalshowdown vpoint=1`.
+## Phase O: Nonstop Debate rule gaps — ✅ done
+Built, with these decisions from the user:
+- **Silencer time (DR1), both ways** (`trial/debateTime.js`, `changeDebateTime` in `trial/trialManager.js`): a White
+  Noise piece broken with the silencer adds 1.5 s to the debate timer (`hitWhiteNoise`), and a Truth Bullet fired into
+  White Noise takes 1.5 s off on top of the heart (`handleShoot`). Non-Stop and Mass Panic share the timer and the White
+  Noise code, so both get it. A green or red tag floats up from the timer.
+- **V-Points in Mass Panic** (`trial/vPointTarget.js`): the V-Point loop now runs in both debates, on the weak point of
+  the panel that carries it (none while its column is locked). Rebuttal Showdown already had V-Points.
+- **Back Routes: dropped.** They don't suit a text roleplay game.
+- **Stale comment in `vfx/nsdRefute.js`:** not found; its header doesn't list the green grade or red tracers, and the
+  "green" code left is live (the Rebuttal Showdown's tint).
+- **Test commands:** every `/nonstopdebate*` debug command now ignores the Danganronpa-like rules for that debate
+  (`debugStartNonStopDebateWithLines(lines, { ignoreRules: true })`).
+- **Debug:** `/nonstopdebatetest whitenoise=1` adds White Noise to every weak-point line.
 
 ## Phase P: Logic Dive (DR2)
 - **What the game does:** Hajime snowboards down a course in his mind. Each fork is a

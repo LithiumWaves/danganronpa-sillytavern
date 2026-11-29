@@ -1153,6 +1153,45 @@ body.dangan-nsd-shaking { animation: danganNsdScreenShake 80ms steps(2, end) inf
     50%      { opacity: 0.3; }
 }
 
+/* White Noise time (trial/debateTime.js): "+1.5" when the silencer breaks a
+   piece, "−1.5" when a bullet is fired into one. The tag floats up from the
+   digits and the digits flash the same colour. */
+.dangan-nsd-time-pop {
+    position: absolute;
+    left: 77px;
+    bottom: 100%;               /* rises from just above the bar, clear of the digits */
+    z-index: 2;
+    font-family: "Orbitron", "Impact", monospace;
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    pointer-events: none;
+    white-space: nowrap;
+    animation: danganNsdTimePop 0.95s ease-out forwards;
+}
+.dangan-nsd-time-pop.is-gain {
+    color: #7dff9e;
+    text-shadow: 0 0 10px #22e060, 0 0 3px #d6ffe0;
+}
+.dangan-nsd-time-pop.is-loss {
+    color: #ff5a5a;
+    text-shadow: 0 0 10px #ff1a1a, 0 0 3px #ffd0d0;
+}
+@keyframes danganNsdTimePop {
+    0%   { opacity: 0; transform: translateY(10px) scale(0.8); }
+    15%  { opacity: 1; transform: translateY(0) scale(1.15); }
+    100% { opacity: 0; transform: translateY(-30px) scale(1); }
+}
+#dangan-nsd-timer.time-gain { color: #7dff9e; text-shadow: 0 0 14px #22e060, 0 0 4px #d6ffe0; }
+#dangan-nsd-timer.time-loss { color: #ff5a5a; text-shadow: 0 0 14px #ff1a1a, 0 0 4px #ffd0d0; }
+@media (prefers-reduced-motion: reduce) {
+    .dangan-nsd-time-pop { animation: danganNsdTimePopStill 0.95s linear forwards; }
+}
+@keyframes danganNsdTimePopStill {
+    0%, 70% { opacity: 1; }
+    100%    { opacity: 0; }
+}
+
 /* ─── Status bar PNG (sits behind both gauges) ────────────────────────── */
 #dangan-nsd-status-bar {
     position: fixed;
