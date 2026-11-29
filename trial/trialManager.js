@@ -16,6 +16,7 @@ import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 import { pickIntro, INTRO_NAMES, INTRO_LABELS } from "./cameraShots.js";
 import { pickMove, resolveMoveKeys, keyToTransform2d } from "./cameraMoves.js";
+import { pickSpawn, compileSpawn } from "./lineSpawns.js";
 import { PANEL_LINES, PANEL_LAYOUT, panelAt, panelClipPath, panelTextFrame, pickPanelSpeaker, createStatementCursor } from "../vfx/mpdPanels.js";
 
 // Where the user dragged the trial's side panels (localStorage keys).
@@ -5604,6 +5605,8 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                 proxyContainer: holder,
                 scream: isAllCapsLine(raw.replace(/\[\[|\]\]/g, '')),
                 screen: frame,
+                spawn: pickLineSpawn('mpd'),
+                spawnScale: 0.4,     // offsets are fractions of the panel
             }).then((handle) => {
                 if (cancelled || !handle) { finish(false); return; }
                 if (isWeakPoint) {
@@ -5797,6 +5800,11 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         let lastNow   = performance.now();
         let elapsed   = 0;
         const isScreaming = isAllCapsLine(el.textContent);
+        // User line spawn: offsets are fractions of the panel (its width,
+        // and a third of the screen's height), around the panel's own spot
+        // and angle.
+        const spawn = pickLineSpawn('mpd');
+        const panelH = h * 0.34;
 
         if (Array.isArray(whiteNoise) && whiteNoise.length) {
             { const wpEl = el.querySelector('.dangan-weak-point, .mpd-weak-point'); spawnWhiteNoiseSet(whiteNoise, wnAnchorOf(wpEl || el), { max: wpEl ? 3 : 2 }); }
@@ -5824,6 +5832,17 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                 elapsed += delta;
 
                 const p     = Math.max(0, Math.min(1, elapsed / duration));
+                if (spawn) {
+                    const v = spawn.valuesAt(elapsed, duration);
+                    const sx = isScreaming ? (Math.sin(now / 28) * 2.2) : 0;
+                    const sy = isScreaming ? (Math.cos(now / 24) * 1.6) : 0;
+                    el.style.opacity = String(Math.max(0, Math.min(1, v.opacity)));
+                    el.style.filter = v.blur > 0.05 ? `blur(${v.blur.toFixed(2)}px)` : '';
+                    el.style.transform = spawnTransform2d(v, startX + v.x * cw + sx, startY + v.y * panelH + sy, rotStart);
+                    if (p >= 1) { el.remove(); finish(); return; }
+                    rafId = requestAnimationFrame(frame);
+                    return;
+                }
                 const x     = startX + (endX - startX) * p;
                 const y     = startY + (endY - startY) * p;
                 const peak  = 1 - Math.abs(p - 0.5) * 2;
@@ -6206,6 +6225,28 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
     function talkMovesOn() {
         return extensionSettings?.[extensionName]?.talkCameraMoves !== false;
     }
+    // ── User line spawn variations (trial/lineSpawns.js) ─────────────────
+    // A compiled user preset for `mode` ("nsd" | "mpd" | "rs"), or null to
+    // use the game's own spawn. Never the same preset twice running.
+    const lastLineSpawn = {};
+    let nsdStatementSpawn = null;   // the current NSD statement's user spawn spec
+    function pickLineSpawn(mode) {
+        const st = extensionSettings?.[extensionName] || {};
+        const list = Array.isArray(st.lineSpawns) ? st.lineSpawns : [];
+        if (!list.length) return null;
+        const bw = st.lineSpawnBuiltinWeight?.[mode];
+        const p = pickSpawn(mode, { extra: list, builtinWeight: Number.isFinite(Number(bw)) ? Number(bw) : 1, avoid: lastLineSpawn[mode] });
+        if (!p) return null;
+        lastLineSpawn[mode] = p.id;
+        return compileSpawn(p);
+    }
+    // CSS transform for a 2D line at (x, y) px with spawn values `v`.
+    function spawnTransform2d(v, x, y, baseRot = 0) {
+        const z = Math.min(0.85, v.z || 0) * 900;
+        const depth = (z || v.rotY) ? ` perspective(900px) translateZ(${z.toFixed(1)}px) rotateY(${(v.rotY || 0).toFixed(2)}deg)` : '';
+        return `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)${depth} rotate(${(baseRot + v.rot).toFixed(2)}deg) scale(${Math.max(0, v.scale).toFixed(3)})`;
+    }
+
     function userCameraMoves() {
         const list = extensionSettings?.[extensionName]?.cameraMoves;
         return Array.isArray(list) ? list : [];
@@ -6451,10 +6492,19 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             statementEl = holder;
             currentWeakPointInfo = null;
             clearAllWhiteNoise();
+            // One user line spawn (or none) per statement; each phrase gets
+            // its own sampled copy.
+            nsdStatementSpawn = pickLineSpawn('nsd')?.spec || null;
         }
         const holder = statementEl;
         const raw = String(text || '');
         const plainLen = raw.replace(/\[\[|\]\]|\(\(|\)\)/g, '').length;
+        const spawn = nsdStatementSpawn ? compileSpawn(nsdStatementSpawn) : null;
+        // The preset's spawn point pins the first phrase on screen; later
+        // phrases find free spots around the speaker as usual.
+        const pin = spawn?.spawn && phraseIndex === 0 && (spawn.spawn.x != null || spawn.spawn.y != null)
+            ? { x: (spawn.spawn.x ?? 0.5) * (window.innerWidth || 1200), y: (spawn.spawn.y ?? 0.45) * (window.innerHeight || 800), rot: 0, width: (window.innerWidth || 1200) * 0.55 }
+            : null;
 
         return new Promise((resolve) => {
             let cancelled = false;
@@ -6470,6 +6520,8 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                 first: phraseIndex === 0,
                 proxyContainer: holder,
                 scream: isAllCapsLine(raw.replace(/\[\[|\]\]/g, '')),
+                spawn,
+                screen: pin,
             }).then((handle) => {
                 if (cancelled || !handle) { finish(); return; }
                 if (isWeakPoint) {
@@ -6537,7 +6589,9 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         // brackets only count when this part is the weak point (a column picked
         // at random has no markup — the whole statement is the target then).
         const layoutSource = isWeakPoint ? rawText : rawText.replace(/\[\[|\]\]/g, '');
-        const stmtLayout = layoutStatement(layoutSource);
+        // A user line spawn (if any) may limit the layouts and drives the motion.
+        const spawn = pickLineSpawn('nsd');
+        const stmtLayout = layoutStatement(layoutSource, spawn?.layouts?.length ? { allow: spawn.layouts } : {});
         el.innerHTML = renderStatementHtml(stmtLayout, escapeHtml);
         el.dataset.layout = stmtLayout.layout;
         debateOverlay.appendChild(el);
@@ -6556,8 +6610,10 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
 
         const centerX = Math.round(w * 0.52);
         const centerY = Math.round(h * 0.50);
-        const startX = centerX + Math.round(Math.random() * 40 - 20);
-        const startY = centerY + Math.round(Math.random() * 36 - 18) + Math.round((baseY - centerY) * 0.15);
+        let startX = centerX + Math.round(Math.random() * 40 - 20);
+        let startY = centerY + Math.round(Math.random() * 36 - 18) + Math.round((baseY - centerY) * 0.15);
+        if (spawn?.spawn?.x != null) startX = spawn.spawn.x * w;
+        if (spawn?.spawn?.y != null) startY = spawn.spawn.y * h;
 
         // ── White noise pattern selection ───────────────────────────
         const WN_PATTERNS = [
@@ -6641,6 +6697,28 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                 elapsed += delta;
 
                 const p = Math.max(0, Math.min(1, elapsed / duration));
+
+                if (spawn) {
+                    // User line spawn: its keyframes drive everything.
+                    const v = spawn.valuesAt(elapsed, duration);
+                    const shake = isScreaming ? (Math.sin(now / 28) * 2.2) : 0;
+                    const shakeY = isScreaming ? (Math.cos(now / 24) * 1.6) : 0;
+                    el.style.opacity = String(Math.max(0, Math.min(1, v.opacity)));
+                    el.style.filter = v.blur > 0.05 ? `blur(${v.blur.toFixed(2)}px)` : '';
+                    el.style.transform = spawnTransform2d(v, startX + v.x * w + shake, startY + v.y * h + shakeY);
+                    if (p >= 1) {
+                        el.remove();
+                        if (statementEl === el) {
+                            statementEl = null;
+                            statementAnimation = null;
+                            if (currentWeakPointInfo?.element === el) currentWeakPointInfo = null;
+                        }
+                        finish();
+                        return;
+                    }
+                    rafId = requestAnimationFrame(frame);
+                    return;
+                }
 
                 const x = startX + (endX - startX) * p;
                 const y = startY + (endY - startY) * p;
@@ -11031,6 +11109,7 @@ RULES:
 
     return {
         getDebateStats,
+        pickLineSpawn,
         getCameraEditorPreview,
         onTalkLine,
         start: () => {

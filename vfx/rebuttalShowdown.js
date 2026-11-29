@@ -111,6 +111,7 @@ export function createRebuttalShowdownController(deps = {}) {
         onWin,
         onVPoint,
         getThinkingSprite,   // () => the player's "thinking" sprite label (setting)
+        pickLineSpawn,       // (mode) => a compiled user line spawn (trial/lineSpawns.js) or null
         onSilence,      // ({ opponentName, statement, weakText, onHurt }) => Promise: the weak point reached you
         onWrongBlade,   // ({ opponentName, statement, weakText, bladeTitle, onHurt }) => Promise: the wrong-shot scene
     } = deps;
@@ -455,7 +456,10 @@ export function createRebuttalShowdownController(deps = {}) {
         function spawnLine(data, phase) {
             const node = el("div", `rs-line ${phase === 2 ? "rows" : "stack"}${data.weak ? " weakline" : ""}`, linesLayer);
             const glyphs = [];
-            const style = data.weak ? (Math.random() < 0.5 ? "drift" : "tilt") : pickLineStyle(Math.random, phase, S.lastStyle);
+            // A user line spawn replaces the built-in style (its motion rides
+            // on top of the line's travel toward you).
+            const userSpawn = typeof pickLineSpawn === "function" ? pickLineSpawn("rs") : null;
+            const style = userSpawn ? "drift" : data.weak ? (Math.random() < 0.5 ? "drift" : "tilt") : pickLineStyle(Math.random, phase, S.lastStyle);
             S.lastStyle = style;
             node.classList.add(`st-${style}`);
             const words = [];
@@ -496,6 +500,8 @@ export function createRebuttalShowdownController(deps = {}) {
                 if (!tries) S.lastLane = lane;
                 const top = yRange[0], bottom = Math.max(top, yRange[1] - lh * 0.6);
                 y = data.weak ? H * 0.36 : top + (bottom - top) * (lane / 4) + rand(-18, 18);
+                // The preset's spawn height (kept inside the lanes' range).
+                if (userSpawn?.spawn?.y != null && !data.weak) y = Math.max(top, Math.min(bottom, userSpawn.spawn.y * H + (tries ? rand(-30, 30) : 0)));
                 const underStatus = x + lw > statusRect.left - 10 && y < statusRect.bottom + 10;
                 const clash = S.lines.some((o) => o.state === "live" && Math.abs(o.y - y) < lh);
                 if (!underStatus && !clash) break;
@@ -510,7 +516,7 @@ export function createRebuttalShowdownController(deps = {}) {
                 data, el: node, phase, glyphs, total: glyphs.length, alive: glyphs.length, strokes: 0,
                 born: S.gameTime, hold: lineHoldMs(data, phase), x, y, dx: 0, dy: 0, w: lw,
                 drift, state: "live", resolve: null,
-                style, words, spinWord,
+                style, words, spinWord, userSpawn,
                 tilt: (Math.random() < 0.5 ? -1 : 1) * rand(8, 14),
                 diveFrom: (Math.random() < 0.5 ? -1 : 1) * rand(60, 110),
                 wavePhase: rand(0, Math.PI * 2),
@@ -526,6 +532,20 @@ export function createRebuttalShowdownController(deps = {}) {
         // Motion styles: drift, tilt, spin-in, wave, dive, zoom, spinner, stagger.
         function positionLine(line) {
             const age = S.gameTime - line.born;
+            if (line.userSpawn) {
+                // User line spawn: its enter / hold values on top of the
+                // travel (exits stay the game's strike / shatter).
+                const v = line.userSpawn.valuesAt(age, Infinity);
+                line.dx = line.drift * (age / 1000);
+                line.dy = v.y * H;
+                const tx = line.dx + v.x * W;
+                const z = Math.min(0.85, v.z || 0) * 900;
+                const depth = (z || v.rotY) ? ` perspective(900px) translateZ(${z.toFixed(1)}px) rotateY(${(v.rotY || 0).toFixed(2)}deg)` : "";
+                line.el.style.transform = `translate(${tx.toFixed(1)}px,${line.dy.toFixed(1)}px)${depth} rotate(${v.rot.toFixed(2)}deg) scale(${Math.max(0, v.scale).toFixed(3)})`;
+                line.el.style.filter = v.blur > 0.1 ? `blur(${v.blur.toFixed(1)}px)` : "";
+                line.el.style.opacity = String(Math.max(0, Math.min(1, v.opacity)));
+                return;
+            }
             const e = easeOut(clamp01(age / 280));
             const t = age / 1000;
             line.dx = line.drift * t;

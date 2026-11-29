@@ -240,13 +240,14 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
     //   { markup: [{ kind, text, el }], landed: Promise, screenCenter() }
     // `screen` ({ x, y, rot, width }, viewport px / degrees) pins it to a
     // spot on screen instead of a free slot in the speaker's shot.
-    async function showPhrase({ raw, isWeakPoint = false, font, speaker, first = false, proxyContainer, scream = false, screen = null, layouts = null, entrance: forceEntrance = null }) {
+    async function showPhrase({ raw, isWeakPoint = false, font, speaker, first = false, proxyContainer, scream = false, screen = null, layouts = null, entrance: forceEntrance = null, spawn = null, spawnScale = 1 }) {
         const family = font || "'Noto Sans', sans-serif";
         const myEpoch = epoch;
         await ensureFont(family);
         if (disposed || myEpoch !== epoch) return null;
         const source = isWeakPoint ? raw : String(raw).replace(/\[\[|\]\]/g, "");
-        const layout = layoutStatement(source, layouts ? { allow: layouts } : {});
+        const allow = layouts || (spawn?.layouts?.length ? spawn.layouts : null);
+        const layout = layoutStatement(source, allow ? { allow } : {});
         const atlas = drawAtlas(layout, family);
         const tex = new THREE.CanvasTexture(atlas.canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
@@ -368,9 +369,20 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
             t: 0, duration: ENTRANCE_MS[entrance] || 900,
             leaving: null, scream, resolveLanded, landedDone: false, basis,
         };
+        if (spawn) {
+            // A user line spawn (trial/lineSpawns.js) drives this phrase:
+            // offsets in screen fractions at its depth, toward the camera by z.
+            const sd = pinned ? basis.dist * 0.8 : depth;
+            const shh = sd * Math.tan(THREE.MathUtils.degToRad(pinned ? camera.fov : basis.fov) / 2);
+            ph.spawn = spawn;
+            ph.age = 0;
+            ph.sp = { hw: shh * (camera.aspect || 16 / 9) * spawnScale, hh: shh * spawnScale, depth: sd, tilt0: tilt.rotation.z };
+            ph.entrance = "spawn";
+            applySpawn(ph, spawn.valuesAt(0, Infinity));
+        }
         live.push(ph);
         court.hold(HOLD_KEY, true);
-        applyEntrance(ph, 0);
+        if (!ph.spawn) applyEntrance(ph, 0);
         return {
             markup,
             landed,
@@ -382,6 +394,21 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
     // ── Animation ────────────────────────────────────────────────────────
     const tmpQ = new THREE.Quaternion();
     const yAxis = new THREE.Vector3(0, 1, 0);
+
+    const tmpV = new THREE.Vector3();
+    function applySpawn(ph, v) {
+        const { hw, hh, depth, tilt0 } = ph.sp;
+        const b = ph.basis;
+        ph.group.position.copy(ph.rest)
+            .addScaledVector(b.right, v.x * 2 * hw)
+            .addScaledVector(b.up, -v.y * 2 * hh)
+            .addScaledVector(tmpV.copy(b.fwd), -Math.min(0.85, v.z) * depth);
+        ph.group.quaternion.copy(ph.restQuat);
+        if (v.rotY) { tmpQ.setFromAxisAngle(yAxis, THREE.MathUtils.degToRad(v.rotY)); ph.group.quaternion.multiply(tmpQ); }
+        ph.tilt.rotation.z = tilt0 - THREE.MathUtils.degToRad(v.rot);
+        ph.group.scale.setScalar(Math.max(0.0001, v.scale));
+        ph.mat.opacity = Math.max(0, Math.min(1, v.opacity));
+    }
 
     function applyEntrance(ph, p) {
         // Travel eases out gently so the flight reads; tracking letters snap
@@ -429,6 +456,20 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
         if (disposed) return;
         for (let i = live.length - 1; i >= 0; i--) {
             const ph = live[i];
+            if (ph.spawn) {
+                if (ph.leaving) {
+                    // The preset's exit, from where the hold left it.
+                    ph.leaving.t += raw;
+                    const L = ph.leaving;
+                    applySpawn(ph, ph.spawn.valuesAt(L.at + L.t, L.at + ph.spawn.exitMs));
+                    if (L.t >= L.duration) { destroyPhrase(ph); live.splice(i, 1); }
+                    continue;
+                }
+                ph.age += dt;
+                applySpawn(ph, ph.spawn.valuesAt(ph.age, Infinity));
+                if (!ph.landedDone && ph.age >= ph.spawn.enterMs) { ph.landedDone = true; ph.resolveLanded(); }
+                continue;
+            }
             if (ph.leaving) {
                 ph.leaving.t += raw;
                 const q = Math.min(1, ph.leaving.t / ph.leaving.duration);
@@ -579,7 +620,10 @@ export function createNsdText3d(court, { camera: viewCamera = null, layer = 0 } 
             for (const mk of ph.markup) mk.el.remove();
             ph.markup = [];
             if (!animate) { destroyPhrase(ph); live.splice(i, 1); continue; }
-            if (!ph.leaving) ph.leaving = { t: 0, duration: 340, start: ph.group.position.clone(), opacity: ph.mat.opacity, kind: exitKind, dir: Math.random() < 0.5 ? -1 : 1 };
+            if (ph.leaving) continue;
+            if (ph.spawn && ph.spawn.exitMs > 0) { ph.leaving = { t: 0, duration: ph.spawn.exitMs, at: ph.age, kind: "spawn" }; continue; }
+            if (ph.spawn) { destroyPhrase(ph); live.splice(i, 1); continue; }
+            ph.leaving = { t: 0, duration: 340, start: ph.group.position.clone(), opacity: ph.mat.opacity, kind: exitKind, dir: Math.random() < 0.5 ? -1 : 1 };
         }
         placed = [];
     }

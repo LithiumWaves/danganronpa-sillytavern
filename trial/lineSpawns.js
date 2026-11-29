@@ -236,7 +236,7 @@ export const SPAWN_TEMPLATES = [
         enter: [{ t: 0, z: -3, opacity: 0, rotY: [-30, -15] }, { t: 650, z: 0, rotY: 0, opacity: 1, ease: "out" }],
         hold: { x: 0.008 }, exit: [{ t: 380, z: 0.7, opacity: 0, blur: 8, ease: "in" }] },
     { id: "tpl:columnsEdge", name: "Columns at the edge", modes: ["nsd"], layouts: ["columns", "vertical"],
-        spawn: { x: [0.12, 0.2], y: [0.36, 0.5] },
+        spawn: { x: [0.2, 0.27], y: [0.36, 0.5] },
         enter: [{ t: 0, y: -0.25, opacity: 0 }, { t: 500, y: 0, opacity: 1, ease: "out" }],
         hold: { y: 0.006 }, exit: [{ t: 300, y: 0.1, opacity: 0, ease: "in" }] },
 ].map((t) => Object.freeze(normalizeSpawn({ ...t, builtin: true })));

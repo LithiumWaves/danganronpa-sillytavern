@@ -17615,6 +17615,7 @@ STATEMENT: <third statement>`;
         onWin: (result) => trialManager?.beginTruthBladeExplanation?.(result),
         onVPoint: () => trialManager?.awardVPointForMinigame?.('V-Refute'),
         getThinkingSprite: () => extension_settings[extensionName]?.playerThinkingSprite || '',
+        pickLineSpawn: (mode) => trialManager?.pickLineSpawn?.(mode) ?? null,
         onSilence: async (o) => {
             if (typeof trialManager?.playRebuttalSilenceScene === 'function') return trialManager.playRebuttalSilenceScene(o);
             o?.onHurt?.();
