@@ -426,7 +426,7 @@ export function showTitleScreen({
         // one. It never blocks the menu, and is optional like the badge below.
         try {
             if (services.updates && services.isUpdateCheckEnabled?.() !== false) {
-                updateToast = mountUpdateToast(root, { service: services.updates, sfx, reload: () => (services.reloadPage ? services.reloadPage() : window.location.reload()) });
+                updateToast = mountUpdateToast(root, { service: services.updates, reload: () => (services.reloadPage ? services.reloadPage() : window.location.reload()) });
             }
         } catch (e) {
             console.warn("[Dangan][Title] update toast failed:", e);

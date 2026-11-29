@@ -7886,7 +7886,7 @@ function caseTruthFor(purpose, opts = {}) {
 // off the podiums and talks until Punishment Time. A wrong vote: GAME OVER.
 
 const TRIAL_RESULTS_SFX = {
-    tick: "ui/sfx_hover.mp3",
+    tick: "ui/count-up.wav",
     cursor: "ui/sfx_hover.mp3",
     open: "ui/sfx_open.mp3",
     next: "ui/sfx_click.mp3",
@@ -7898,7 +7898,7 @@ function playTrialResultsSfx(key) {
     if (!file) return;
     if (key === "tick") {
         const now = Date.now();
-        if (now - trialResultsTickAt < 160) return;
+        if (now - trialResultsTickAt < 70) return;
         trialResultsTickAt = now;
     }
     playSfx(new Audio(`${extensionFolderPath}/assets/sfx/${file}`));

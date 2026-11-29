@@ -139,7 +139,7 @@ export function resetUpdateToastForTests() { dismissedThisSession = false; }
 
 // Mounts the toast in the title screen's root once an update is found.
 // `reload` runs after a successful update. Returns { destroy() }.
-export function mountUpdateToast(root, { service, sfx = () => {}, reload = () => window.location.reload() } = {}) {
+export function mountUpdateToast(root, { service, reload = () => window.location.reload() } = {}) {
     let destroyed = false;
     let toast = null;
     if (!root || !service || dismissedThisSession) return { destroy() {} };
@@ -180,12 +180,10 @@ export function mountUpdateToast(root, { service, sfx = () => {}, reload = () =>
         }
         dismissBtn.addEventListener("click", () => {
             dismissedThisSession = true;
-            sfx("close");
             hide();
         });
         primary.addEventListener("click", async () => {
             if (toast.classList.contains("is-busy")) return;
-            sfx("click");
             state("updating");
             text.textContent = "UPDATING…";
             primary.disabled = true;
@@ -208,7 +206,6 @@ export function mountUpdateToast(root, { service, sfx = () => {}, reload = () =>
         root.classList.add("has-update-toast");
         // A frame later, so the slide-in plays.
         requestAnimationFrame(() => requestAnimationFrame(() => toast?.classList.add("is-in")));
-        sfx("open");
     };
 
     const hide = () => {
