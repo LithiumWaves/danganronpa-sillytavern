@@ -456,7 +456,9 @@ Moonsault) and DR2 Chapter 2 footage the user supplied.
   translucent fills with neon edges as flat quad strips plus a wider additive copy for the
   glow, jittered so they look cracked. Deep space: a nebula billboard, stars and warp streaks.
   The question zone crossfades to a blue grid with glowing squares drifting past. Branches are
-  their own meshes; the one lined up turns orange, with serif answer labels at their mouths and a
+  their own meshes, all alike (a full tube of the same length with an open end), and nothing past a
+  junction is drawn until the rider is through it, so the course never shows which branch goes on;
+  the one lined up turns orange, with serif answer labels at their mouths and a
   dark orb, ring and red crescent at the junction. The rider is the player's sprite filled
   white with a glow (a drawn figure without one) on a white board, with sparkles. The camera
   rolls with the rider, so the world turns round them.

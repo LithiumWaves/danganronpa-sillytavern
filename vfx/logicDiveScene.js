@@ -341,6 +341,7 @@ export async function createLogicDiveScene({ container, course, questions = [], 
                 // The far end of the last ring.
                 if (i === rings - 1) for (let j = 0; j < 12; j++) if (present(i, j - 5)) strip(verts[i + 1][j], verts[i + 1][(j + 1) % 12], 0, col);
             }
+            const chunkS0 = s0 + c0 * ((s1 - s0) / rings);
             const mesh = (P, C, mat, order) => {
                 if (!P.length) return;
                 const g = keep(new THREE.BufferGeometry());
@@ -349,6 +350,7 @@ export async function createLogicDiveScene({ container, course, questions = [], 
                 g.computeBoundingSphere();
                 const me = new THREE.Mesh(g, mat);
                 me.renderOrder = order;
+                me.userData.s0 = chunkS0; // where it starts, for hiding what's past a fork
                 parent.add(me);
             };
             mesh(fp, fc, mats.fill, 1);
@@ -391,10 +393,10 @@ export async function createLogicDiveScene({ container, course, questions = [], 
                 edge: keep(new THREE.MeshBasicMaterial({ color: BRANCH_GREEN, side: THREE.DoubleSide, vertexColors: true })),
                 glow: keep(new THREE.MeshBasicMaterial({ color: BRANCH_GREEN, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false, vertexColors: true })),
             };
-            // A wrong branch thins out and breaks off near its end.
-            const kindAt = (s) => (k !== f.correct && s > sB - 30 ? "ribbon" : "tube");
-            const gapAt = (s, m) => k !== f.correct && s > sB - 14 && (m + 7 + Math.floor(s)) % 3 === 0;
-            buildTube(path, sA, sB, { kindAt, colorAt: () => COLORS.white, gapAt, seed: 100 + f.index * 10 + k }, mats, group);
+            // Every branch looks the same (a full tube of the same length with
+            // an open end), so the shape never gives the answer away. A wrong
+            // one just ends: the rider rides off it into the void.
+            buildTube(path, sA, sB, { kindAt: () => "tube", colorAt: () => COLORS.white, seed: 100 + f.index * 10 + k }, mats, group);
             // The label at the branch mouth, toward the tube's middle.
             // Out to the branch's side, as in the footage (left and right of the junction).
             const mouth = sampleCourse({ path }, sA + 26);
@@ -429,9 +431,10 @@ export async function createLogicDiveScene({ container, course, questions = [], 
     // Boost pads: yellow chevron panels laid on their slot.
     const chevTex = tex(chevronCanvas());
     chevTex.wrapS = chevTex.wrapT = THREE.RepeatWrapping;
-    {
+    const boostMat = keep(new THREE.MeshBasicMaterial({ map: chevTex, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false }));
+    for (const h of course.hazards.filter((x) => x.type === "boost")) {
         const P = [], UV = [];
-        for (const h of course.hazards.filter((x) => x.type === "boost")) {
+        {
             for (const m of h.slots) {
                 const n = 6;
                 for (let i = 0; i < n; i++) {
@@ -453,9 +456,10 @@ export async function createLogicDiveScene({ container, course, questions = [], 
             g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
             g.setAttribute("uv", new THREE.Float32BufferAttribute(UV, 2));
             g.computeBoundingSphere();
-            const me = new THREE.Mesh(g, keep(new THREE.MeshBasicMaterial({ map: chevTex, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false })));
+            const me = new THREE.Mesh(g, boostMat);
             me.renderOrder = 4;
-            scene.add(me);
+            me.userData.s0 = h.s0;
+            track.add(me);
         }
     }
 
@@ -502,7 +506,7 @@ export async function createLogicDiveScene({ container, course, questions = [], 
     // ── Frame state ──
     let disposed = false;
     const camPos = new THREE.Vector3(), camUp = new THREE.Vector3(0, 1, 0), camLook = new THREE.Vector3();
-    let camInit = false, zoneMix = 0, t = 0, fov = 68;
+    let camInit = false, zoneMix = 0, t = 0, fov = 68, lastHideFrom = null;
     const branchCache = new Map();
     const pathFor = (state) => {
         if (!state.branch) return course;
@@ -603,11 +607,21 @@ export async function createLogicDiveScene({ container, course, questions = [], 
         }
         sparkGeo.attributes.position.needsUpdate = true;
 
+        // Nothing past the next junction shows until the rider is through it:
+        // otherwise the right branch is the one that keeps going.
+        const hideFrom = state.branch
+            ? course.forks[state.branch.fork].s
+            : (course.forks.find((f) => f.s > state.s)?.s ?? Infinity);
+        if (hideFrom !== lastHideFrom) {
+            lastHideFrom = hideFrom;
+            for (const m of track.children) m.visible = !(m.userData.s0 >= hideFrom - 0.5);
+        }
+
         // Branches: the one lined up turns orange; labels fade after the junction.
         for (const fv of forkViews) {
             const f = fv.fork;
             const near = state.s > f.zoneS0 - 200 && state.s < f.s + BRANCH_LENGTH + 40;
-            fv.group.visible = near || !!state.branch && state.branch.fork === f.index;
+            fv.group.visible = f.s <= hideFrom && (near || !!state.branch && state.branch.fork === f.index);
             if (!fv.group.visible) continue;
             const pickK = state.pick && state.pick.fork === f.index ? state.pick.k : -1;
             const past = state.branch ? state.branch.fork === f.index : state.s > f.s + 4;
