@@ -181,7 +181,7 @@ Body Discovery Announcements take a SillyTavern BG and animates randomly over it
 
 Class Trials are commenced once the user is in a Group Chat and either uses the `/startclasstrial` command, or clicks the blue Trial Grounds pin to access the Class Trial preparation screen. After beginning, the current Group Chat will be converted into a Class Trial Chat. Class Trials are composed of an `objective`, a current `topic`, and a list of `suspects` that grows as the chat continues.
 
-To make a classmate reply during a trial, use the **Speak** row in the Trial Panel: one chip per living, unmuted character (plus **Anyone**, which lets the chat pick). Click a name and they reply, with no need to open SillyTavern's group panel and press their talk button. The chips lock while a reply is being written.
+To make someone reply during a trial, use the **Speak** row in the Trial Panel: one chip per living, unmuted classmate, then the hosts (Monokuma and the others, in gold), plus **Anyone**, which lets the chat pick. Click a name and they reply, with no need to open SillyTavern's group panel and press their talk button. The chips lock while a reply is being written. Click the **Speak** heading to fold the row away; it stays folded between trials.
 
 Supplied in this extension are a wide array of minigames, including:
 

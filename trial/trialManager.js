@@ -2768,7 +2768,7 @@ ${historyText}
                     </div>
                     ${isGroupChat() ? `
                     <div class="dgn-trial-section dgn-trial-section--speak">
-                        <h3 class="dgn-trial-section-title">Speak</h3>
+                        <h3 class="dgn-trial-section-title dgn-speak-toggle" role="button" tabindex="0" aria-expanded="true" title="Show or hide the Speak row">Speak <span class="dgn-speak-chev" aria-hidden="true">▾</span></h3>
                         <div id="dangan-speak-grid" class="dgn-speak-grid" role="group" aria-label="Make a character reply"></div>
                     </div>` : ''}
                     <div class="dgn-trial-section dgn-trial-section--controls">
@@ -2907,12 +2907,57 @@ ${historyText}
 
         // SPEAK: one click makes that character reply, instead of opening the
         // SillyTavern group panel and pressing their talk button. Living,
-        // unmuted classmates only; the first chip lets the chat pick.
+        // unmuted classmates, then the hosts (Monokuma first); the first chip
+        // lets the chat pick. The header folds the row away.
         let speakRenderer = null;
         let onReplyBusy = null;
         const speakGrid = notification.querySelector('#dangan-speak-grid');
         if (speakGrid) {
+            const speakSection = speakGrid.closest('.dgn-trial-section--speak');
+            const speakToggle = speakSection.querySelector('.dgn-speak-toggle');
+            const SPEAK_FOLD_KEY = 'dangan-speak-collapsed';
+            const setSpeakFolded = (folded, save = true) => {
+                speakSection.classList.toggle('is-collapsed', folded);
+                speakToggle.setAttribute('aria-expanded', String(!folded));
+                if (save) { try { localStorage.setItem(SPEAK_FOLD_KEY, folded ? '1' : '0'); } catch { /* private mode */ } }
+                fitTrialPanel();
+            };
+            let folded = false;
+            try { folded = localStorage.getItem(SPEAK_FOLD_KEY) === '1'; } catch { /* private mode */ }
+            setSpeakFolded(folded, false);
+            speakToggle.addEventListener('click', () => setSpeakFolded(!speakSection.classList.contains('is-collapsed')));
+            speakToggle.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                setSpeakFolded(!speakSection.classList.contains('is-collapsed'));
+            });
+
             const playerKey = normalizeSeatName(getPlayerName() || '');
+            // Hosts that are members of this group (they sit muted until called;
+            // a trigger by name drafts them). When the group can't be read,
+            // every host is offered.
+            const groupHostNames = () => {
+                let hosts = [];
+                try { hosts = getHostNames?.() || []; } catch { return []; }
+                if (!hosts.length) return [];
+                let members = null;
+                try { members = getGroupChatMemberNames(); } catch { members = null; }
+                const ctx = window.SillyTavern?.getContext?.();
+                const group = (ctx?.groups || []).find((g) => String(g?.id) === String(ctx?.groupId));
+                if (group && Array.isArray(group.members)) {
+                    const chars = Array.isArray(ctx.characters) ? ctx.characters : [];
+                    members = [...(members || []), ...group.members.map((a) => chars.find((c) => c?.avatar === a)?.name).filter(Boolean)];
+                }
+                const have = members ? new Set(members.map(normalizeSeatName)) : null;
+                const seen = new Set();
+                const out = hosts.filter((n) => {
+                    const key = normalizeSeatName(n);
+                    if (!key || seen.has(key) || (have && !have.has(key))) return false;
+                    seen.add(key);
+                    return true;
+                });
+                return out.sort((a, b) => Number(isMonokuma(b)) - Number(isMonokuma(a)));
+            };
             const renderSpeak = () => {
                 const names = [];
                 for (const m of getChatCardMembers()) {
@@ -2921,6 +2966,7 @@ ${historyText}
                     if (playerKey && normalizeSeatName(n) === playerKey) continue;
                     if (!names.some((x) => normalizeSeatName(x) === normalizeSeatName(n))) names.push(n);
                 }
+                const hosts = groupHostNames();
                 const speaker = gcpSlots.length ? gcpSlots[Math.round(gcpCurrentFloat)]?.name : '';
                 speakGrid.replaceChildren();
                 const add = (label, name, title, extra = '') => {
@@ -2935,7 +2981,8 @@ ${historyText}
                 };
                 add('Anyone', null, 'Let the chat pick who replies next', ' is-any');
                 for (const n of names) add(((n.split(' ')[0] || n)).substring(0, 12), n, `Make ${n} reply`);
-                if (!names.length) speakGrid.classList.add('is-empty'); else speakGrid.classList.remove('is-empty');
+                for (const n of hosts) add(((n.split(' ')[0] || n)).substring(0, 12), n, `Make ${n} speak`, ' is-host');
+                speakGrid.classList.toggle('is-empty', !names.length && !hosts.length);
             };
             speakRenderer = renderSpeak;
             gcpSeatingListRenderers.add(renderSpeak);

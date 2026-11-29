@@ -527,7 +527,14 @@ body.dangan-trial-active .dgn-controls-grid .dangan-trial-start-btn:active {
     background: rgba(var(--dgn-neon-rgb), 0.32) !important;
 }
 
-/* Speak — a chip per character; one click makes them reply */
+/* Speak — a chip per character; one click makes them reply. The header folds it. */
+body.dangan-trial-active .dgn-speak-toggle { cursor: pointer; user-select: none; }
+body.dangan-trial-active .dgn-speak-toggle:hover { text-shadow: 0 0 10px var(--dgn-neon); }
+body.dangan-trial-active .dgn-speak-toggle:focus-visible { outline: 1px dashed var(--dgn-neon); outline-offset: 3px; }
+body.dangan-trial-active .dgn-speak-chev { display: inline-block; font-size: 11px; margin-left: 6px; transition: transform 0.2s ease; }
+body.dangan-trial-active .dgn-trial-section--speak.is-collapsed .dgn-speak-chev { transform: rotate(-90deg); }
+body.dangan-trial-active .dgn-trial-section--speak.is-collapsed .dgn-speak-grid { display: none; }
+body.dangan-trial-active .dgn-trial-section--speak.is-collapsed .dgn-speak-toggle { margin-bottom: 0; }
 body.dangan-trial-active .dgn-speak-grid {
     display: flex;
     flex-wrap: wrap;
@@ -555,6 +562,15 @@ body.dangan-trial-active .dgn-speak-chip:hover {
 }
 body.dangan-trial-active .dgn-speak-chip:active { transform: translateY(0); background: rgba(var(--dgn-neon-rgb), 0.32); }
 body.dangan-trial-active .dgn-speak-chip.is-any { border-style: dashed; }
+/* Hosts: gold, so they read apart from the classmates */
+body.dangan-trial-active .dgn-speak-chip.is-host {
+    color: #ffd86a; border-color: #ffd86a;
+    box-shadow: 0 0 6px rgba(255, 216, 106, 0.25), inset 0 0 8px rgba(255, 216, 106, 0.08);
+}
+body.dangan-trial-active .dgn-speak-chip.is-host:hover {
+    background: rgba(255, 216, 106, 0.16); color: #fff;
+    box-shadow: 0 0 14px #ffd86a, inset 0 0 12px rgba(255, 216, 106, 0.25);
+}
 body.dangan-trial-active .dgn-speak-chip.is-speaker { color: #fff; background: rgba(var(--dgn-neon-rgb), 0.22); }
 body.dangan-trial-active .dgn-speak-grid.busy .dgn-speak-chip { opacity: 0.35; pointer-events: none; }
 body.dangan-trial-active .dgn-speak-grid.busy::after {
