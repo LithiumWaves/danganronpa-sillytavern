@@ -93,6 +93,8 @@ import { createCameraMoveEditor } from "./vfx/cameraMoveEditor.js";
 import { createLineSpawnEditor } from "./vfx/lineSpawnEditor.js";
 import { createExecutionCinematicEditor } from "./vfx/executionCinematicEditor.js";
 import { createVoteResultsController } from "./vfx/voteResults.js";
+import { createTrialResultsController } from "./vfx/trialResults.js";
+import { totalResults, segmentsForRank, SAMPLE_SEGMENTS } from "./trial/trialResults.js";
 import { createVotingScreenController } from "./vfx/votingScreen.js";
 import { createQuestionTimeController } from "./vfx/questionTime.js";
 import { createQuestionTruthController } from "./vfx/questionTruth.js";
@@ -165,6 +167,7 @@ let cameraMoveEditor = null;
 let lineSpawnEditor = null;
 let executionCinematicEditor = null;
 let voteResultsController   = null;
+let trialResultsController  = null;
 let votingScreenController  = null;
 let questionTimeController    = null;
 let questionTruthController   = null;
@@ -7877,6 +7880,206 @@ function caseTruthFor(purpose, opts = {}) {
 }
 
 // The vote is cast: the case is over, and remembers how it went.
+// ── Phase N: after the vote ──────────────────────────────────────────────
+// A correct vote: the results screen, then back in the courtroom Monokuma
+// names the blackened (scripted, never posted to chat), and the class stands
+// off the podiums and talks until Punishment Time. A wrong vote: GAME OVER.
+
+const TRIAL_RESULTS_SFX = {
+    tick: "ui/sfx_hover.mp3",
+    cursor: "ui/sfx_hover.mp3",
+    open: "ui/sfx_open.mp3",
+    next: "ui/sfx_click.mp3",
+    stamp: "minigames/submission.wav",
+};
+let trialResultsTickAt = 0;
+function playTrialResultsSfx(key) {
+    const file = TRIAL_RESULTS_SFX[key];
+    if (!file) return;
+    if (key === "tick") {
+        const now = Date.now();
+        if (now - trialResultsTickAt < 160) return;
+        trialResultsTickAt = now;
+    }
+    playSfx(new Audio(`${extensionFolderPath}/assets/sfx/${file}`));
+}
+
+// The courtroom behind the screen (blurred): the chat background.
+function trialResultsBackdropUrl() {
+    const bg = document.getElementById("bg1") || document.getElementById("bg_custom");
+    const css = bg ? getComputedStyle(bg).backgroundImage : "";
+    const m = /url\(["']?(.*?)["']?\)/.exec(css || "");
+    return m ? m[1] : null;
+}
+
+function currentTrialResultProfile() {
+    const key = clampRewardDifficulty(getMonopadSetting("rewardDifficulty") || defaultSettings.rewardDifficulty);
+    return (REWARD_PROFILES[key] || REWARD_PROFILES.normal).trialResult || REWARD_PROFILES.normal.trialResult;
+}
+
+// Shows the results; resolves on black (call trialResultsController.close()).
+// award: pay the Monocoins (not for the debug sample).
+async function showTrialResults({ segments = null, rank = "", award = true } = {}) {
+    if (!trialResultsController) return null;
+    let segs = Array.isArray(segments) ? segments : (trialManager?.getSegments?.() || []);
+    if (rank) segs = segmentsForRank(segs.length ? segs : SAMPLE_SEGMENTS, rank);
+    const totals = totalResults(segs, currentTrialResultProfile(), { vPointCoins: MONOCOIN_REWARDS.vPoint ?? 0 });
+    const chapterNo = currentChapter() + 1;
+    const out = await trialResultsController.run({
+        caseNumber: chapterNo,
+        trialNumber: chapterNo,
+        playerName: getCasePlayerName() || getActivePersonaName() || "",
+        totals,
+    });
+    if (award && totals.coins > 0) awardMonocoins(totals.coins, "class trial results");
+    return { ...(out || {}), totals };
+}
+
+function verdictNames(blackened) {
+    const caseFile = getCaseFile();
+    const victim = String(caseFile?.victim?.name ?? caseFile?.victim ?? "").trim();
+    const killer = String(blackened || caseBlackened(caseFile) || "").trim();
+    return { victim, killer, title: closingUltimateOf(killer) };
+}
+
+function monokumaVerdictLines(blackened) {
+    const { victim, killer, title } = verdictNames(blackened);
+    return [
+        "Oh my! You all voted correctly! What an unexpected and unpredictable outcome!",
+        `The blackened who killed ${victim || "your classmate"} is ${killer || "the culprit"}${title ? `, ${title}` : ""}!`,
+    ];
+}
+
+async function runPostVerdict({ blackened = "", skipResults = false } = {}) {
+    const { victim, killer } = verdictNames(blackened);
+    if (!skipResults) await showTrialResults();
+    // Back in the courtroom: everyone off the podiums, the camera on Monokuma.
+    trialManager?.enterStandingPhase?.({ blackened: killer, victim });
+    trialManager?.focusCharacter?.("Monokuma");
+    await trialResultsController?.close?.({ fadeMs: 900 });
+    await trialManager?.playScriptedLines?.("Monokuma", monokumaVerdictLines(killer));
+    // The wide shot of the class (3D); on the 2D stage, back to the blackened.
+    if (!trialManager?.showStandingShot?.() && killer) trialManager?.focusCharacter?.(killer);
+}
+
+async function runWrongVerdict({ guess = "", blackened = "", hasCase = false } = {}) {
+    const { victim, killer, title } = verdictNames(blackened);
+    await trialManager?.playScriptedLines?.("Monokuma", [
+        `Oh dear, oh dear... ${guess ? `${guess} wasn't the blackened at all!` : "Nobody got it right!"}`,
+        `The blackened who killed ${victim || "your classmate"} was ${killer || "someone else"}${title ? `, ${title}` : ""}! And since you all voted wrong... the blackened goes free, and everyone else gets punished!`,
+    ]);
+    const choice = await openGameOver({
+        playSound: () => playSfx(new Audio(`${extensionFolderPath}/assets/sfx/etc/game-over.mp3`)),
+        onUndo: () => openGameOverConfirm({
+            title: "UNDO?",
+            message: "Go back to before the vote and vote again?",
+            confirmLabel: "UNDO",
+            cancelLabel: "CANCEL",
+        }),
+        onContinue: () => openGameOverConfirm({
+            title: "CONTINUE?",
+            message: "Keep the wrong verdict? The case closes and the trial ends.",
+            confirmLabel: "CONTINUE",
+            cancelLabel: "CANCEL",
+        }),
+    });
+    if (choice === "undo") {
+        trialManager?.resumeAfterActivity?.();
+        return;
+    }
+    if (hasCase) closeCaseAfterVote(guess);
+    trialManager?.clearSegments?.();
+    await leaveClassTrial({ confirm: false });
+}
+
+// The first floor's hallway, right outside the courtroom: Corridor F1, else
+// the floor-1 hub of the area you're in.
+function postTrialHallwayPin() {
+    const direct = mapPanelController?.getPinByLocationId?.("corridor_f1");
+    if (direct) return direct;
+    let pins = [];
+    try { pins = mapPanelController?.getAllPins?.() || []; } catch { pins = []; }
+    const here = mapPanelController?.getPinByLocationId?.(getCurrentLocationId());
+    const sameArea = pins.filter((p) => !here?.areaKey || p.areaKey === here.areaKey);
+    const floor1 = sameArea.filter((p) => /(^|_)floor_?1$/.test(String(p.floorKey || "")));
+    return floor1.find((p) => /corridor|hall/i.test(`${p.label} ${p.locationId}`))
+        || (floor1[0] && mapPanelController?.getFloorHubFor?.(floor1[0]))
+        || floor1[0]
+        || null;
+}
+
+// After the execution: the trial ends and everyone is out in the hallway.
+async function finishTrialToHallway() {
+    trialManager?.leaveStandingPhase?.();
+    trialManager?.clearSegments?.();
+    await leaveClassTrial({ confirm: false });
+    const pin = postTrialHallwayPin();
+    if (!pin) return;
+    performPinArrivalWithFade(pin);
+    const names = listCaseCast().map((c) => c.name);
+    overworldSceneController?.moveCharactersTo?.(names, pin.locationId);
+    overworldSceneController?.render?.();
+}
+
+// Punishment Time: the cinematic, then the character is dead.
+async function runPunishment(characterName) {
+    if (!characterName) return;
+    try {
+        const allCinematics = getMonopadSetting('executionCinematics') || [];
+        const cinematic = allCinematics.find(c => c.name?.toLowerCase() === characterName.toLowerCase()) ?? null;
+        await runExecutionCinematic(cinematic, characterName);
+        for (const [, char] of characters) {
+            if (normalizeName(char.name) === normalizeName(characterName)) {
+                char.dead = true;
+                saveCharacters();
+                break;
+            }
+        }
+        await trialManager?.markCharacterExecuted(characterName);
+        await executeSlashCommandsWithOptions(`/member-disable ${characterName}`, { handleParserErrors: true });
+    } catch (err) {
+        console.warn('[danganronpa] Punishment Time failed:', err);
+    }
+}
+
+function isPostVerdict() {
+    return !!trialManager && trialManager.getState?.() === trialManager.phases?.POST_VERDICT;
+}
+
+// ── Phase N: record each minigame in the trial tally ─────────────────────
+// Wraps a controller's run() so every way of starting it (trial panel,
+// slash command) records one attempt. A null result (aborted) records
+// nothing. timeOf(args) gives the time limit in ms, when there is one.
+function tallyMinigame(kind, result, { startedAt = Date.now(), timeTotalMs = null } = {}) {
+    if (result == null || !trialManager?.isTrialActive?.()) return;
+    const obj = typeof result === "object" ? result : null;
+    const won = obj ? !!obj.won : !!result;
+    let timeLeftMs = null;
+    if (won && obj && Number.isFinite(Number(obj.timeLeft))) timeLeftMs = Number(obj.timeLeft) * 1000;
+    else if (won && timeTotalMs) timeLeftMs = Math.max(0, timeTotalMs - (Date.now() - startedAt));
+    trialManager?.recordSegment?.({ kind, won, misses: Number(obj?.wrong) || 0, timeLeftMs, timeTotalMs });
+}
+
+function instrumentMinigame(ctrl, kind, timeOf = () => null) {
+    if (!ctrl || typeof ctrl.run !== "function" || ctrl.__danganTallied) return ctrl;
+    const orig = ctrl.run.bind(ctrl);
+    ctrl.run = async (args = {}, ...rest) => {
+        const startedAt = Date.now();
+        trialManager?.beginSegment?.();
+        const result = await orig(args, ...rest);
+        try {
+            const total = Number(timeOf(args || {}));
+            tallyMinigame(kind, result, { startedAt, timeTotalMs: total > 0 ? total : null });
+        } catch (err) { console.warn("[Dangan] trial tally failed:", err); }
+        return result;
+    };
+    ctrl.__danganTallied = true;
+    return ctrl;
+}
+
+// Mind Mine's run() returns at once; it reports through onWin / onEnd.
+let mindMineTally = null;
+
 function closeCaseAfterVote(guess) {
     const caseFile = getCaseFile();
     if (!caseFile || isCaseOver(caseFile)) return;
@@ -16858,9 +17061,25 @@ QUOTE: <climactic accusation>`;
                 }
 
                 await voteResultsController?.run({ guess, result: correctBlackened });
-                if (finalTrial) await finishFinalTrial(guess);
-                else if (caseKiller) closeCaseAfterVote(guess);
-                trialManager?.resumeAfterActivity?.();
+                if (finalTrial) {
+                    // The final trial: results, then the HOPE/DESPAIR ending.
+                    await showTrialResults();
+                    await trialResultsController?.close?.();
+                    await finishFinalTrial(guess);
+                    trialManager?.resumeAfterActivity?.();
+                    return;
+                }
+                if (!correctBlackened) {
+                    trialManager?.resumeAfterActivity?.();
+                    return;
+                }
+                const correct = !!guess && normalizeName(guess) === normalizeName(correctBlackened);
+                if (!correct) {
+                    await runWrongVerdict({ guess, blackened: correctBlackened, hasCase: !!caseKiller });
+                    return;
+                }
+                if (caseKiller) closeCaseAfterVote(guess);
+                await runPostVerdict({ blackened: correctBlackened });
             },
             onStartQuestionTime: async () => {
                 // Show a loading overlay while the LLM drafts a question + 4
@@ -17080,24 +17299,12 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                     trialManager?.resumeAfterActivity?.();
                 })().catch((err) => console.warn('[Dangan] Rebuttal Showdown failed:', err));
             },
-            onStartPunishmentTime: async ({ characterName } = {}) => {
+            onStartPunishmentTime: async ({ characterName, afterVerdict = false } = {}) => {
                 if (!characterName) return;
-                try {
-                    const allCinematics = getMonopadSetting('executionCinematics') || [];
-                    const cinematic = allCinematics.find(c => c.name?.toLowerCase() === characterName.toLowerCase()) ?? null;
-                    await runExecutionCinematic(cinematic, characterName);
-                    for (const [, char] of characters) {
-                        if (normalizeName(char.name) === normalizeName(characterName)) {
-                            char.dead = true;
-                            saveCharacters();
-                            break;
-                        }
-                    }
-                    await trialManager?.markCharacterExecuted(characterName);
-                    await executeSlashCommandsWithOptions(`/member-disable ${characterName}`, { handleParserErrors: true });
-                } catch (err) {
-                    console.warn('[danganronpa] onStartPunishmentTime failed:', err);
-                }
+                const verdict = afterVerdict || isPostVerdict();
+                await runPunishment(characterName);
+                // After the verdict, the execution ends the trial.
+                if (verdict) { await finishTrialToHallway(); return; }
                 trialManager?.resumeAfterActivity?.();
             },
             onStartScrumDebate: async () => {
@@ -17928,6 +18135,10 @@ STATEMENT: <third statement>`;
         },
     });
 
+    trialResultsController = createTrialResultsController({
+        playSfx: playTrialResultsSfx,
+        getBackdropUrl: trialResultsBackdropUrl,
+    });
     voteResultsController = createVoteResultsController({
         extensionFolderPath,
         getCustomGameMasterName,
@@ -17974,7 +18185,13 @@ STATEMENT: <third statement>`;
         pauseCurrentBgm: fadeOutAndPauseBgm,
         resumeCurrentBgm: resumeBgmAfterHG,
         playBgm: playMindMineBgm,
-        onWin: onMindMineWin,
+        onWin: (sentence) => {
+            if (mindMineTally) {
+                tallyMinigame("mindMine", true, mindMineTally);
+                mindMineTally = null;
+            }
+            return onMindMineWin(sentence);
+        },
         getPlayerSpriteUrl,
         onStart: () => {
             document.getElementById('dangan-trial-context-panel')?.style.setProperty('display', 'none');
@@ -17983,9 +18200,18 @@ STATEMENT: <third statement>`;
         onEnd: () => {
             document.getElementById('dangan-trial-context-panel')?.style.removeProperty('display');
             document.getElementById('dangan_monopad_button')?.style.removeProperty('display');
+            if (mindMineTally) { tallyMinigame("mindMine", false, mindMineTally); mindMineTally = null; }
             trialManager?.resumeAfterActivity?.();
         },
     });
+    if (mindMineController?.run) {
+        const mmRun = mindMineController.run.bind(mindMineController);
+        mindMineController.run = (args = {}, ...rest) => {
+            trialManager?.beginSegment?.();
+            mindMineTally = { startedAt: Date.now(), timeTotalMs: Math.max(30, Number(args?.timeLimit) || 120) * 1000 };
+            return mmRun(args, ...rest);
+        };
+    }
     closingArgumentController = createClosingArgumentController({
         pauseCurrentBgm: fadeOutAndPauseBgm,
         resumeCurrentBgm: resumeBgmAfterHG,
@@ -18001,6 +18227,11 @@ STATEMENT: <third statement>`;
             document.getElementById('dangan_monopad_button')?.style.removeProperty('display');
         },
     });
+    instrumentMinigame(questionTimeController, "questionTime", a => (Number(a.time) || 0) * 1000);
+    instrumentMinigame(questionTruthController, "questionTruth", a => (Number(a.time) || 0) * 1000);
+    instrumentMinigame(hangmansGambitController, "hangman", a => Math.max(10, Number(a.time) || 120) * 1000);
+    instrumentMinigame(argumentArmamentController, "armament", a => Number(a.timerMs) || 0);
+    instrumentMinigame(closingArgumentController, "closing", a => (Number(a.time) || 0) * 1000);
     scrumDebateController     = createScrumDebateController({ extensionFolderPath, awardMonocoins, deductMonocoins, getTruthBullets: getTruthBulletsSnapshot, pauseCurrentBgm: fadeOutAndPauseBgm, resumeCurrentBgm: resumeBgmAfterHG, getScrumTracks: () => extension_settings[extensionName]?.trialScrumTracks ?? [], playBgm: playBgmForScrum, getFinalPushTrack: () => findBgmTrackByName('Class Trial - Insurrection'), onWin: onScrumDebateWin, getSpriteUrl, isCharacterDead: (name) => characters.get(normalizeName(name))?.dead === true, getPlayerSpriteUrl, getPlayerName: getActivePersonaName, getCharacterHeightCm, getCustomGameMasterName });
     rebuttalShowdownController = createRebuttalShowdownController({
         extensionFolderPath, getTruthBullets: getTruthBulletsSnapshot,
@@ -18027,6 +18258,8 @@ STATEMENT: <third statement>`;
             o?.onHurt?.();
         },
     });
+    instrumentMinigame(scrumDebateController, "scrum", a => Number(a.timerMs) || 0);
+    instrumentMinigame(rebuttalShowdownController, "rebuttal");
     interjectionRunner = createInterjectionCinematicRunner({ extensionFolderPath, getSpriteUrl });
     chooseCharacterController    = createChooseCharacterController({ extensionFolderPath, getLecternUrl, getSpriteUrl, getPlayerSpriteUrl, playSfx, getSfx: () => sfx });
     introduceCharacterController = createIntroduceCharacterController({ extensionFolderPath });
@@ -19963,6 +20196,14 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         const allCinematics = getMonopadSetting('executionCinematics') || [];
         const cinematic = allCinematics.find(c => c.name?.toLowerCase() === charName.toLowerCase()) ?? null;
 
+        // After the verdict it's the real thing: the trial ends in the hallway.
+        if (isPostVerdict()) {
+            document.getElementById('dangan-trial-pre-debate-notif')?.remove();
+            await runPunishment(charName);
+            await finishTrialToHallway();
+            return '';
+        }
+
         await runExecutionCinematic(cinematic, charName);
 
         // Mark character as dead after execution
@@ -20529,6 +20770,44 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
             typeList: [ARGUMENT_TYPE.STRING],
             isRequired: true,
         }),
+    ],
+}));
+
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'trialresults',
+    callback: async (args) => {
+        const rank = String(args.rank || '').trim().toUpperCase();
+        const sample = /^(1|true|yes|on)$/i.test(String(args.sample || ''));
+        const segments = sample ? SAMPLE_SEGMENTS : null;
+        // A test: no Monocoins are paid.
+        await showTrialResults({ segments, rank: ['S', 'A', 'B', 'C', 'D'].includes(rank) ? rank : '', award: false });
+        await trialResultsController?.close?.();
+        return '';
+    },
+    helpString: 'Shows the Class Trial results screen (Phase N) for the current trial\'s tally. sample=1 uses a sample 16-segment trial; rank=S|A|B|C|D forces every row to that rank. No Monocoins are paid.',
+    namedArgumentList: [
+        SlashCommandNamedArgument.fromProps({ name: 'rank', description: 'Force every row to this rank (S, A, B, C or D)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'sample', description: '1 to use a sample trial instead of the real tally', typeList: [ARGUMENT_TYPE.BOOLEAN], isRequired: false }),
+    ],
+}));
+
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'postverdict',
+    callback: async (args) => {
+        if (!trialManager?.isTrialActive?.()) {
+            window.toastr?.warning?.('Start a Class Trial first.', 'After the verdict');
+            return '';
+        }
+        const blackened = String(args.blackened || '').trim() || getCaseBlackened(getCaseFile()) || '';
+        const skipResults = /^(1|true|yes|on)$/i.test(String(args.skipresults || ''));
+        document.getElementById('dangan-trial-pre-debate-notif')?.remove();
+        await runPostVerdict({ blackened, skipResults });
+        return '';
+    },
+    helpString: 'Runs what follows a correct vote: the results screen, Monokuma naming the blackened, then everyone standing off the podiums until Punishment Time. blackened= overrides the case\'s killer; skipresults=1 skips the results screen.',
+    namedArgumentList: [
+        SlashCommandNamedArgument.fromProps({ name: 'blackened', description: 'The blackened (default: the case killer)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'skipresults', description: '1 to skip the results screen', typeList: [ARGUMENT_TYPE.BOOLEAN], isRequired: false }),
     ],
 }));
 

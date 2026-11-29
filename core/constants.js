@@ -519,6 +519,8 @@ export const REWARD_DIFFICULTY_LABELS = {
 
 export const REWARD_PROFILES = {
     easy: {
+        // Phase N results screen: difficulty multipliers and the score → Monocoin rate.
+        trialResult: { logic: { name: 'Easy', mult: 1.0 }, action: { name: 'Easy', mult: 1.0 }, coinDivisor: 200 },
         monocoins: {
             vPoint: 30,
             truthBullet: 5,
@@ -543,6 +545,8 @@ export const REWARD_PROFILES = {
         },
     },
     normal: {
+        // Phase N results screen: difficulty multipliers and the score → Monocoin rate.
+        trialResult: { logic: { name: 'Normal', mult: 1.2 }, action: { name: 'Normal', mult: 1.2 }, coinDivisor: 200 },
         monocoins: {
             vPoint: 20,
             truthBullet: 3,
@@ -567,6 +571,8 @@ export const REWARD_PROFILES = {
         },
     },
     hard: {
+        // Phase N results screen: difficulty multipliers and the score → Monocoin rate.
+        trialResult: { logic: { name: 'Hard', mult: 1.5 }, action: { name: 'Hard', mult: 1.5 }, coinDivisor: 200 },
         monocoins: {
             vPoint: 12,
             truthBullet: 2,

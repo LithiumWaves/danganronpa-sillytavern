@@ -42,6 +42,13 @@ const HOST_STEP = 0.2;         // radians between neighbours (~1 unit)
 const HOST_BASE_Y = 0.22;      // standing on the floor
 const DEAD_PORTRAIT_H = 0.85;  // memorial portraits are a fixed size
 const DEAD_PORTRAIT_Y = 1.05;  // ...propped up on the podium
+// After the verdict (Phase N) the living stand on the floor in front of the
+// podium ring, on the side across from the throne, facing out (the camera).
+const STAND_RADIUS = 3.7;      // first row, just outside the podiums
+const STAND_ROW_GAP = 0.9;     // a second row behind it when the class is large
+const STAND_SPACING = 0.78;    // world units between neighbours
+const STAND_PER_ROW = 9;
+const STAND_BASE_Y = 0.02;
 
 // Bump when the meaning of the numeric settings changes, so values saved by
 // an older version fall back to the new defaults instead of misframing.
@@ -245,7 +252,41 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         return a.seat === 'throne' ? THRONE_RADIUS : cfg.charDistance;
     }
 
+    let standing = false;
+    // Where a living, seated actor stands after the verdict, or null.
+    function standSpot(a) {
+        if (!standing || a.dead || a.seat === 'throne' || a.seat === 'host' || typeof a.seat !== 'number') return null;
+        const living = [...actors.values()]
+            .filter(x => !x.dead && typeof x.seat === 'number')
+            .sort((x, y) => x.seat - y.seat);
+        const i = living.indexOf(a);
+        if (i < 0) return null;
+        const rows = Math.ceil(living.length / STAND_PER_ROW);
+        const perRow = Math.ceil(living.length / rows);
+        const row = Math.floor(i / perRow);
+        const inRow = Math.min(perRow, living.length - row * perRow);
+        const col = i % perRow;
+        // The last row stands just outside the podiums; earlier rows stand in
+        // front of it (nearer the camera), offset by half a step.
+        const r = STAND_RADIUS + (rows - 1 - row) * STAND_ROW_GAP;
+        // Wide sprites need more room; the body is about 60% of the image.
+        const widest = Math.max(...living.map(x => actorHeight(x) * (x.aspect || 0.6)));
+        const step = Math.min(1.3, Math.max(STAND_SPACING, widest * 0.62)) / r;
+        const mid = podiumAngle(PODIUMS / 2) + Math.PI;
+        const ang = mid + (col - (inRow - 1) / 2 + (row % 2 ? 0.5 : 0)) * step;
+        return { ang, r };
+    }
+
     function layoutActor(a) {
+        const spot = standSpot(a);
+        if (spot) {
+            const h = actorHeight(a);
+            a.mesh.position.set(Math.sin(spot.ang) * spot.r, STAND_BASE_Y, Math.cos(spot.ang) * spot.r);
+            // Facing out of the ring, toward the standing camera.
+            a.mesh.rotation.set(0, Math.atan2(a.mesh.position.x, a.mesh.position.z), 0);
+            a.mesh.scale.set(h * (a.aspect || 0.6), h, 1);
+            return;
+        }
         const ang = actorAngle(a);
         const r = actorRadius(a);
         const h = actorHeight(a);
@@ -380,7 +421,23 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         };
     }
 
+    // A standing actor (after the verdict): framed from outside the ring,
+    // looking in at them, the same size as a podium shot.
+    function standingDialogueRig(spot, { fov = cfg.fov, distMul = 1 } = {}) {
+        const sx = Math.sin(spot.ang), sz = Math.cos(spot.ang);
+        const lookY = STAND_BASE_Y + UNITS_PER_170CM * cfg.charScale * REF_LOOK_FRAC;
+        const d = (REF_VISIBLE * cfg.charScale / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2))) * cfg.shotDistance * distMul;
+        return {
+            pos: new THREE.Vector3(sx * (spot.r + d), lookY - 0.05 + cfg.shotHeight, sz * (spot.r + d)),
+            look: new THREE.Vector3(sx * spot.r, lookY, sz * spot.r),
+            roll: 0,
+            fov,
+        };
+    }
+
     function rigForActor(a, opts) {
+        const spot = standSpot(a);
+        if (spot) return standingDialogueRig(spot, opts);
         if (a.seat === 'throne') return throneRig();
         if (a.seat === 'host') return hostRig(a);
         return dialogueRig(actorAngle(a), actorRadius(a), opts);
@@ -418,6 +475,20 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             look: new THREE.Vector3(sx * HOST_RADIUS, eyeY, sz * HOST_RADIUS),
             roll: 0,
             fov: cfg.fov,
+        };
+    }
+
+    // After the verdict: from beyond the standing class, looking across the
+    // ring at the throne, the class in front (the last frame of the results clip).
+    function standingRig() {
+        const ang = podiumAngle(PODIUMS / 2);
+        const sx = Math.sin(ang), sz = Math.cos(ang);
+        const camR = Math.min(ROOM_RADIUS - 0.8, STAND_RADIUS + STAND_ROW_GAP + 4.4);
+        return {
+            pos: new THREE.Vector3(-sx * camR, 1.9, -sz * camR),
+            look: new THREE.Vector3(sx * 1.5, 1.35, sz * 1.5),
+            roll: 0,
+            fov: 52,
         };
     }
 
@@ -839,7 +910,9 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
                 const img = tex.image;
                 if (img?.width && img?.height) a.aspect = img.width / img.height;
                 a.mesh.visible = a.hidden !== true;
-                layoutActor(a);
+                // Standing spacing depends on everyone's width.
+                if (standing) for (const x of actors.values()) layoutActor(x);
+                else layoutActor(a);
                 render();
             }).catch((err) => console.warn(`[Dangan][3D] sprite failed to load for ${a.name}:`, s, err));
         },
@@ -879,6 +952,20 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             return true;
         },
         // Monokuma on the throne.
+        // Phase N: everyone off the podiums and onto the floor, or back.
+        setStanding(on) {
+            standing = !!on;
+            for (const a of actors.values()) layoutActor(a);
+            render();
+        },
+        isStanding() { return standing; },
+        standingShot() {
+            const r = standingRig();
+            setShot(() => r);
+            main.drift = null;
+            startDrift({ dolly: 0.04 }, 12000);
+            return true;
+        },
         throne() {
             const r = throneRig();
             setShot(() => r);

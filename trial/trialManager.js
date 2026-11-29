@@ -9,6 +9,7 @@ import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdR
 import { playMpdTitle } from "../vfx/mpdTitle.js";
 import { createVPointMarker } from "../vfx/vPointMarker.js";
 import { SILENCER_BONUS_MS, WHITE_NOISE_SHOT_PENALTY_MS, adjustedDuration, popTimeDelta } from "./debateTime.js";
+import { mergeSegment } from "./trialResults.js";
 import { pickVPointTarget } from "./vPointTarget.js";
 import { parseScenarioText, normalizeScenario } from "../vfx/rebuttalShowdownCore.js";
 import { buildSolvePrompt, parseSolution, isCorrectShot, matchBullet, buildPlanPrompt, parsePlan } from "./debateSolution.js";
@@ -35,6 +36,9 @@ export const TrialPhases = {
     NON_STOP_DEBATE: 'non_stop_debate',
     MASS_PANIC_DEBATE: 'mass_panic_debate',
     TRUTH_BULLET_EXPLANATION: 'truth_bullet_explanation',
+    // After a correct vote: everyone stands off the podiums and talks until
+    // Punishment Time (Phase N).
+    POST_VERDICT: 'post_verdict',
 };
 
 export function createTrialManager(deps) {
@@ -271,8 +275,16 @@ export function createTrialManager(deps) {
         }, 1000);
     }
 
+    function debateTimeLeftMs() {
+        return Math.max(0, Math.round(debateTimerDurationMs - (performance.now() - debateTimerStartTs)));
+    }
+
     function triggerNsdBreak() {
         try { deductMonocoins?.(NSD_BREAK_PENALTY, 'Debate break (health depleted)'); } catch {}
+        recordSegment({
+            kind: currentState === TrialPhases.MASS_PANIC_DEBATE ? 'massPanic' : 'nonStop',
+            won: false, misses: NSD_HEALTH_MAX - nsdHealth,
+        });
         window.setTimeout(() => {
             if (isDebateActive()) {
                 setState(TrialPhases.PRE_DEBATE);
@@ -315,6 +327,10 @@ export function createTrialManager(deps) {
     let vPointMarker = null;         // vfx/vPointMarker.js
     let vPointShown = null;          // { el, x, y } while visible
     let vPointHits = 0;
+    // Phase N: V-Points struck since the last recorded segment, and when the
+    // current segment began. The tally itself is saved per chat (trialEntry().segments).
+    let pendingVPoints = 0;
+    let segmentStartedAt = 0;
     // The debug debate commands (/nonstopdebate*, /startNonStopDebateTest*)
     // ignore the Danganronpa-like rules: no answer is planned or judged. It
     // lasts for that debate only (cleared when the debate ends).
@@ -651,6 +667,8 @@ export function createTrialManager(deps) {
             extensionSettings[extensionName].trials[key].persistentDebateHistory = persistentDebateHistory;
             saveSettingsDebounced();
         }
+
+        if (oldState === TrialPhases.POST_VERDICT && newState !== TrialPhases.POST_VERDICT) applyStanding(false);
 
         const wasDebate = oldState === TrialPhases.NON_STOP_DEBATE || oldState === TrialPhases.MASS_PANIC_DEBATE;
         const isDebate  = newState === TrialPhases.NON_STOP_DEBATE || newState === TrialPhases.MASS_PANIC_DEBATE;
@@ -2045,6 +2063,8 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 { cmd: '/setclasstrialgoal', desc: 'Sets the overall objective text shown in the Trial Context panel.', opts: ['(unnamed, required) — The goal text, e.g. /setclasstrialgoal Who killed the victim?'] },
                 { cmd: '/givetruthbullet', desc: 'Manually adds a Truth Bullet to the Monopad. Add an image via the Truth Bullet Monopad tab afterwards.', opts: ['name (required) — Truth Bullet title; quote if it contains spaces', '(unnamed, required) — The Truth Bullet description'] },
                 { cmd: '/suspectchoosing', desc: 'Opens the character selection screen to single out a suspect. Arrow keys to navigate, Enter to confirm.' },
+                { cmd: '/trialresults', desc: 'Shows the Class Trial results screen for this trial\'s tally (no Monocoins paid).', opts: ['rank — Force every row to S, A, B, C or D', 'sample — 1 to use a sample 16-segment trial'] },
+                { cmd: '/postverdict', desc: 'Runs what follows a correct vote: results, Monokuma names the blackened, then everyone stands off the podiums until Punishment Time.', opts: ['blackened — Override the case killer', 'skipresults — 1 to skip the results screen'] },
                 { cmd: '/votingtime', desc: 'Spins the class trial vote roulette. A correct guess awards XP; an incorrect one triggers failure.', opts: ['guess (required) — The character that was voted for (partial name match)', 'result — The actual blackened character (omit to pick randomly)'] },
             ],
         },
@@ -2352,6 +2372,11 @@ ${historyText}
                 break;
             case TrialPhases.MASS_PANIC_DEBATE:
                 setupNonStopDebate();
+                break;
+            case TrialPhases.POST_VERDICT:
+                cleanupDebateUI();
+                applyStanding(true);
+                if (isGroupChat()) showPreDebateNotification();
                 break;
             case TrialPhases.TRUTH_BULLET_EXPLANATION:
                 cleanupDebateUI();
@@ -2856,11 +2881,22 @@ ${historyText}
         });
         notifObserver.observe(document.body, { childList: true, subtree: true });
 
-        // Show debate buttons after 5 seconds
-        setTimeout(() => {
-            notification.querySelectorAll('.dangan-trial-start-btn').forEach(btn => btn.style.display = 'block');
+        // After the verdict (Phase N) the panel offers Punishment Time only.
+        if (currentState === TrialPhases.POST_VERDICT) {
+            notification.classList.add('dgn-trial-panel--verdict');
+            const label = notification.querySelector('.dangan-trial-topic-label');
+            if (label) label.textContent = 'AFTER THE VERDICT';
+            const pb = notification.querySelector('#dangan-start-punishment-btn');
+            if (pb) { pb.style.display = 'block'; pb.textContent = 'PUNISHMENT TIME'; }
             notification.querySelector('.dgn-trial-section--controls')?.classList.add('loaded');
-        }, 5000);
+        } else {
+            // Show debate buttons after 5 seconds
+            setTimeout(() => {
+                if (currentState === TrialPhases.POST_VERDICT) return;
+                notification.querySelectorAll('.dangan-trial-start-btn').forEach(btn => btn.style.display = 'block');
+                notification.querySelector('.dgn-trial-section--controls')?.classList.add('loaded');
+            }, 5000);
+        }
 
         notification.querySelector('#dangan-start-nonstop-btn').onclick = () => {
             notification.remove();
@@ -2913,8 +2949,9 @@ ${historyText}
         };
         notification.querySelector('#dangan-start-punishment-btn').onclick = () => {
             notification.remove();
-            const speakerName = gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? null;
-            onStartPunishmentTime?.({ characterName: speakerName });
+            const verdict = currentState === TrialPhases.POST_VERDICT ? getPostVerdict() : null;
+            const speakerName = verdict?.blackened || (gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? null);
+            onStartPunishmentTime?.({ characterName: speakerName, afterVerdict: !!verdict });
         };
         notification.querySelector('#dangan-start-qtime-btn').onclick = () => {
             notification.remove();
@@ -4379,6 +4416,7 @@ ${historyText}
             : (preparedDebateSections?.timeLimitMs ?? null);
         setDebateTimeLimit(requestedLimit ?? DEBATE_TIMER_MIN_MS);
         debateTimerStartTs = performance.now();
+        beginSegment();
 
         // NSD time-limit timer (bottom-left). Uses Hangman's Gambit font/colors.
         const timerWrap = document.createElement('div');
@@ -7448,10 +7486,79 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
 
     function awardVPointForMinigame(label = 'V-Refute') { awardVPoint(label); }
 
+    // XP now; the Monocoins are paid with the trial results (Phase N).
     function awardVPoint(label) {
         vPointHits++;
         awardXp?.(xpRewards?.vPoint ?? 10, label);
-        awardMonocoins?.(monocoinRewards?.vPoint ?? 20, label);
+        // Outside a trial (a test minigame) there are no results: pay now.
+        if (trialActive) pendingVPoints++;
+        else awardMonocoins?.(monocoinRewards?.vPoint ?? 20, label);
+    }
+
+    // ── Phase N: the per-trial tally ──────────────────────────────────────
+    function trialEntry() {
+        const trials = (extensionSettings[extensionName].trials ??= {});
+        return (trials[getTrialPersistenceKey()] ??= {});
+    }
+    function getSegments() {
+        const list = trialEntry().segments;
+        return Array.isArray(list) ? list.map(x => ({ ...x })) : [];
+    }
+    function beginSegment() {
+        segmentStartedAt = Date.now();
+    }
+    // One attempt at a debate or minigame: { kind, won, misses, timeLeftMs, timeTotalMs }.
+    function recordSegment(attempt = {}) {
+        if (!attempt?.kind || !trialActive) return;
+        const entry = trialEntry();
+        const now = Date.now();
+        entry.segments = mergeSegment(entry.segments || [], {
+            ...attempt,
+            vPoints: (Number(attempt.vPoints) || 0) + pendingVPoints,
+            startedAt: segmentStartedAt || now,
+            endedAt: now,
+        });
+        pendingVPoints = 0;
+        segmentStartedAt = 0;
+        saveSettingsDebounced?.();
+    }
+    function clearSegments() {
+        const entry = trialEntry();
+        delete entry.segments;
+        pendingVPoints = 0;
+        segmentStartedAt = 0;
+        saveSettingsDebounced?.();
+    }
+
+    // ── Phase N: after a correct vote everyone stands on the courtroom floor ─
+    function getPostVerdict() {
+        const pv = trialEntry().postVerdict;
+        return pv && typeof pv === 'object' ? { ...pv } : null;
+    }
+    function applyStanding(on) {
+        document.body.classList.toggle('dangan-trial-standing', !!on);
+        try { gcp3d?.setStanding?.(!!on); } catch (err) { console.warn('[Dangan][Trial] setStanding failed:', err); }
+    }
+    function showStandingShot() {
+        try { if (gcp3d?.standingShot) return gcp3d.standingShot(); } catch { /* ignore */ }
+        return false;
+    }
+    // { blackened, victim }: the vote was right; the class stands and talks
+    // until Punishment Time.
+    function enterStandingPhase(info = {}) {
+        if (!trialActive) return false;
+        const entry = trialEntry();
+        entry.postVerdict = { blackened: String(info.blackened || ''), victim: String(info.victim || '') };
+        document.getElementById('dangan-trial-pre-debate-notif')?.remove();
+        document.getElementById('dangan-trial-context-panel')?.remove();
+        setState(TrialPhases.POST_VERDICT);
+        return true;
+    }
+    function leaveStandingPhase() {
+        applyStanding(false);
+        const entry = trialEntry();
+        delete entry.postVerdict;
+        saveSettingsDebounced?.();
     }
 
     function showShotEffect(x, y) {
@@ -7700,9 +7807,12 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         const played = bannerType === 'counter'
             ? playCounterRefute(wp, parentStatement, targetX, targetY, isVPoint)
             : showTrialBanner(bannerType);
+        const timeLeftMs = debateTimeLeftMs();
         played.then(() => {
             if (isVPoint) awardVPoint(vLabel);
             awardXp?.(xpAmount, isMpd ? 'mass panic debate completed' : 'non-stop debate completed');
+            recordSegment({ kind: isMpd ? 'massPanic' : 'nonStop', won: true,
+                misses: NSD_HEALTH_MAX - nsdHealth, timeLeftMs, timeTotalMs: debateTimerDurationMs });
             setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
             void playPullInToPlayer();
             showExplanationUI(currentBullet, refutedText);
@@ -7813,6 +7923,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         const xpKey    = isMpd ? 'massPanicDebate' : 'nonStopDebate';
         const xpAmount = xpRewards?.[xpKey] ?? (isMpd ? 18 : 15);
         awardXp?.(xpAmount, isMpd ? 'mass panic debate completed' : 'non-stop debate completed');
+        const agreeTimeLeftMs = debateTimeLeftMs();
 
         const speakerName = parentStatement?.dataset?.speakerName
             || gcpSlots[Math.round(gcpCurrentFloat)]?.name
@@ -7820,6 +7931,8 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         if (isVPoint) playVStamp('V-AGREE');
         showTrialBanner('consent', { speakerName }).then(() => {
             if (isVPoint) awardVPoint('V-Agree');
+            recordSegment({ kind: isMpd ? 'massPanic' : 'nonStop', won: true,
+                misses: NSD_HEALTH_MAX - nsdHealth, timeLeftMs: agreeTimeLeftMs, timeTotalMs: debateTimerDurationMs });
             setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
             void playPullInToPlayer();
             showExplanationUI(currentBullet, agreeEl.textContent, 'agree');
@@ -9346,6 +9459,7 @@ RULES:
 
     function endTrial() {
         console.log('[Dangan][Trial] Ending trial and clearing persistent state.');
+        applyStanding(false);
         persistentDebateHistory = [];
         trialActive      = false;
         debateSeatingPlan = null;
@@ -9367,6 +9481,7 @@ RULES:
                 extensionSettings[extensionName].trials[key].trialTopic = '';
                 extensionSettings[extensionName].trials[key].trialGoal  = '';
                 delete extensionSettings[extensionName].trials[key].suspended;
+                delete extensionSettings[extensionName].trials[key].postVerdict;
                 saveSettingsDebounced();
             }
         }
@@ -9392,6 +9507,7 @@ RULES:
 
         trialActive = false;
         debateSeatingPlan = null;
+        applyStanding(false);
         unmountTrialAesthetic();
         destroyGroupChatPortraits();
         document.getElementById('dangan-trial-pre-debate-notif')?.remove();
@@ -9620,7 +9736,8 @@ RULES:
                 document.body.classList.add('dangan-court3d');
                 gcp3d.setTimeScale((currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) ? cameraDelta : null);
                 gcpSync3dCast();
-                if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
+                if (currentState === TrialPhases.POST_VERDICT) { gcp3d.setStanding?.(true); gcp3d.standingShot?.(); }
+                else if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
                 else gcp3d.cut(gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? Math.round(gcpCurrentFloat), { drift: false });
             })
             .catch((err) => {
@@ -11363,6 +11480,7 @@ RULES:
         onTalkLine,
         start: () => {
             trialActive = true;
+            clearSegments();
             mountTrialAesthetic();
             setState(TrialPhases.PRE_DEBATE);
             // The carousel may have been built during CHAT_CHANGED while trialActive
@@ -11407,6 +11525,10 @@ RULES:
         // finished so the controls panel is restored. No-op if a debate is still running.
         resumeAfterActivity: () => {
             if (!trialActive) return;
+            if (currentState === TrialPhases.POST_VERDICT) {
+                if (isGroupChat()) showPreDebateNotification();
+                return;
+            }
             if (currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) return;
             // A won Rebuttal Showdown hands off to the explanation step; keep it,
             // but bring the trial panel back (starting the showdown removed it).
@@ -11444,6 +11566,32 @@ RULES:
         sceneCut: (actor) => sceneCut(actor),
         isCanonDebateRules: isCanonRules,
         awardVPointForMinigame,
+        // Scripted lines in the talk box, never posted to chat; each waits for
+        // the player to read on. The camera turns to the speaker first.
+        playScriptedLines: async (name, lines = [], { focus = true } = {}) => {
+            beginCutscene();
+            try {
+                if (focus && name) focusCharacter(String(name));
+                for (const l of lines) {
+                    const line = String(l || '').trim();
+                    if (!line) continue;
+                    document.body.classList.add('dangan-trial-talk');
+                    const shown = vnModeController?.showAside?.({ name, text: line, whole: true });
+                    if (shown) await shown; else await fallbackAside(name, line);
+                }
+            } finally {
+                endCutscene();
+            }
+        },
+        // Phase N: the per-trial tally and the standing phase.
+        enterStandingPhase,
+        leaveStandingPhase,
+        getPostVerdict,
+        showStandingShot,
+        beginSegment,
+        recordSegment,
+        getSegments,
+        clearSegments,
         getGcpInfo: async () => ({
             characters: await Promise.all(gcpSlots.map(async s => ({
                 name:     s.name,

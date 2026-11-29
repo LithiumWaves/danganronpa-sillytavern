@@ -24,7 +24,7 @@ They are **proposed**: confirm a phase with the user before building it.
 | K | A scripted prologue | ⬜ To do |
 | L | Evidence readout | ✅ Done |
 | M | Closing Argument (V3) | ✅ Done |
-| N | Trial results: score, rank, Monocoins | ⬜ To do |
+| N | Trial results: score, rank, Monocoins | ✅ Done |
 | O | Nonstop Debate rule gaps (silencer time, V-Points in Mass Panic) | ✅ Done (Back Routes dropped) |
 | P | Logic Dive (DR2) | ⬜ To do |
 | Q | Psyche Taxi (V3) | ⬜ To do |
@@ -370,7 +370,39 @@ picker later). Differences from the plan below:
 - **Debug:** `/closingargument [style=…]`, `/closingargument test`, which uses a fixed sample case.
 - **Tests:** beat ordering and decoy validation as pure helpers.
 
-## Phase N: Trial results — score, rank and Monocoins
+## Phase N: Trial results — score, rank and Monocoins — ✅ done
+Built from a frame-by-frame study of V3's "Rank" screen. Differences from the plan below:
+- **When:** right after a correct vote, not after the execution (the user's choice). A correct vote runs
+  `runPostVerdict` (index.js): the results screen, then back in the courtroom Monokuma says two scripted
+  lines in the talk box (never posted to chat): "Oh my! You all voted correctly! What an unexpected and
+  unpredictable outcome!" and "The blackened who killed {victim} is {killer}, {the Ultimate X}!"
+  (`trialManager.playScriptedLines`).
+- **Standing phase:** a new `TrialPhases.POST_VERDICT` (saved, so a reload resumes it). Everyone stands off the
+  podiums: in 3D `courtroom3d.setStanding(true)` puts the living on the floor across from the throne, facing
+  the camera, with a wide `standingShot()` and dialogue cuts that frame them where they stand; in 2D
+  `body.dangan-trial-standing` hides the lecterns and the horse. The class talks freely; the trial panel offers
+  only PUNISHMENT TIME, preset to the blackened.
+- **After the execution** (`finishTrialToHallway`): the trial ends and everyone is moved to Corridor F1 (else
+  the floor-1 hub of the current area), back to daily life.
+- **Wrong vote:** Monokuma names the real blackened, then GAME OVER. UNDO goes back to the trial panel to vote
+  again; CONTINUE keeps the wrong verdict, closes the case and ends the trial.
+- **Final trial:** the results screen, then the existing HOPE/DESPAIR ending.
+- **Tally:** `beginSegment` / `recordSegment` / `getSegments` / `clearSegments` in `trial/trialManager.js`,
+  saved per chat. Debates record misses (hearts lost) and time left; minigames are recorded by wrapping each
+  controller's `run()` (`instrumentMinigame` in index.js; Mind Mine through its onWin/onEnd). A failed attempt
+  folds into the next try at the same minigame as a retry. Minigames other than the debates and the Closing
+  Argument don't report their misses yet (0), only won/lost and the time used.
+- **Scoring** (`trial/trialResults.js` + test): base per minigame − 300 per miss − 600 per retry + up to 1000 for
+  time left + 150 per V-Point, × the Logic and Action multipliers (`trialResult` in `REWARD_PROFILES`: easy
+  ×1.0, normal ×1.2, hard ×1.5). Ranks S ≥ 90%, A ≥ 75%, B ≥ 55%, C ≥ 35%, else D. Coins = final score ÷ 200,
+  plus the V-Point Monocoins, which are no longer paid on the spot (XP still is).
+- **UI:** `vfx/trialResults.js`, `vfx/trialResultsArt.js` (own SVG minigame logos, laurel medallions, the
+  certificate frame, the rubber stamp), `styles/systems/trial/trial-results.css`. Rows count up together, then
+  Final Results, the rank stamp, Obtained Coins; then Up/Down walk the rows and Details (D / Space / click)
+  opens the breakdown. Enter or a click skips the count; Enter is Next. A portrait layout for phones.
+- **Debug:** `/trialresults [rank=S|A|B|C|D] [sample=1]` (no coins paid), `/postverdict [blackened=] [skipresults=1]`.
+
+### The original plan
 - **What the games do:** after the trial, a results screen totals the performance: a
   rank, and Monocoins scaled by difficulty.
 - **Build:**
