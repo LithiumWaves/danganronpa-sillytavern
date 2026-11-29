@@ -4837,9 +4837,11 @@ function createVnModeController() {
         // Shows `text` as `name`'s line without adding it to the chat. Resolves
         // once the player reads past it; null when the VN box isn't showing.
         // auto: advance on its own after the reading time (clicks still skip).
-        showAside({ name = '', text = '', auto = false } = {}) {
+        // whole: show the text as one bit instead of splitting it by sentence.
+        showAside({ name = '', text = '', auto = false, whole = false } = {}) {
             if (!vnEnabled || !host.classList.contains('active')) return null;
-            const chunks = splitIntoChunks(String(text).replace(/\s+/g, ' ').trim());
+            const clean = String(text).replace(/\s+/g, ' ').trim();
+            const chunks = whole ? (clean ? [clean] : []) : splitIntoChunks(clean);
             if (!chunks.length) return Promise.resolve();
             aside?.resolve();
             return new Promise((resolve) => {
@@ -16181,6 +16183,7 @@ debugSTGlobals();
             deductMonocoins,
             getHostEntranceElapsed: (name) => getHostEntranceElapsed(name, 'chat'),
             isHostCharacter: (name) => isHostCharacter(name),
+            getHostNames: () => getHostNames(),
             getOverworldRoomOccupants: () => {
                 const loc = getCurrentLocationId();
                 return overworldSceneController?.getCharactersInRoom?.(loc) || [];

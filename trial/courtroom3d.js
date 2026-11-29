@@ -35,6 +35,11 @@ const REF_LOOK_FRAC = 0.66;    // aim at the chest of a 170 cm sprite
 const REF_VISIBLE = 1.8;       // world units visible top-to-bottom in a dialogue shot
 const THRONE_RADIUS = 5.1;    // seat cushion, in front of the backrest
 const THRONE_SEAT_Y = 1.45;
+// Other hosts (the Monokubs…) stand on the floor either side of the throne, taking turns
+// left and right and working outwards.
+const HOST_RADIUS = 4.9;       // at the foot of the throne
+const HOST_STEP = 0.2;         // radians between neighbours (~1 unit)
+const HOST_BASE_Y = 0.22;      // standing on the floor
 const DEAD_PORTRAIT_H = 0.85;  // memorial portraits are a fixed size
 const DEAD_PORTRAIT_Y = 1.05;  // ...propped up on the podium
 
@@ -209,23 +214,32 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         return THREE.MathUtils.degToRad(cfg.rotationDeg) + cfg.direction * i * (Math.PI * 2 / n);
     }
 
+    function hostOffset(a) {
+        const i = Math.max(0, Math.floor(Number(a.hostSlot) || 0));
+        const side = i % 2 === 0 ? 1 : -1;
+        return side * HOST_STEP * (Math.floor(i / 2) + 1);
+    }
+
     function actorAngle(a) {
+        if (a.seat === 'host') return podiumAngle(PODIUMS / 2) + cfg.direction * hostOffset(a);
         return a.seat === 'throne' ? podiumAngle(PODIUMS / 2) : seatAngle(a.seat);
     }
 
     function actorHeight(a) {
         if (a.dead) return DEAD_PORTRAIT_H;
-        const cm = Number(a.heightCm) > 0 ? Number(a.heightCm) : (a.seat === 'throne' ? 65 : 170);
+        const cm = Number(a.heightCm) > 0 ? Number(a.heightCm) : (a.seat === 'throne' || a.seat === 'host' ? 65 : 170);
         return (cm / 170) * UNITS_PER_170CM * cfg.charScale;
     }
 
     function actorBase(a) {
         if (a.seat === 'throne') return THRONE_SEAT_Y + cfg.throneLift;
+        if (a.seat === 'host') return HOST_BASE_Y + cfg.throneLift;
         if (a.dead) return DEAD_PORTRAIT_Y;
         return cfg.spriteBase + (a.lift || 0);
     }
 
     function actorRadius(a) {
+        if (a.seat === 'host') return HOST_RADIUS;
         return a.seat === 'throne' ? THRONE_RADIUS : cfg.charDistance;
     }
 
@@ -366,6 +380,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
 
     function rigForActor(a, opts) {
         if (a.seat === 'throne') return throneRig();
+        if (a.seat === 'host') return hostRig(a);
         return dialogueRig(actorAngle(a), actorRadius(a), opts);
     }
 
@@ -385,6 +400,20 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         return {
             pos: new THREE.Vector3(sx * camR, eyeY, sz * camR),
             look: new THREE.Vector3(sx * THRONE_RADIUS, eyeY, sz * THRONE_RADIUS),
+            roll: 0,
+            fov: cfg.fov,
+        };
+    }
+
+    // A host beside the throne: the same level shot, at their eye height.
+    function hostRig(a) {
+        const ang = actorAngle(a);
+        const sx = Math.sin(ang), sz = Math.cos(ang);
+        const eyeY = actorBase(a) + actorHeight(a) * 0.6;
+        const camR = cfg.charDistance + 0.6;
+        return {
+            pos: new THREE.Vector3(sx * camR, eyeY, sz * camR),
+            look: new THREE.Vector3(sx * HOST_RADIUS, eyeY, sz * HOST_RADIUS),
             roll: 0,
             fov: cfg.fov,
         };
@@ -758,10 +787,11 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
     const api = {
         // ── Cast ──
         // list: [{ name, index, heightCm, lift, dead }] in seating order, plus
-        // optionally { name, seat: 'throne' } for Monokuma. Seated entries are
-        // spread evenly over the podiums.
+        // optionally { name, seat: 'throne' } for Monokuma and { name, seat:
+        // 'host' } for the other hosts, who stand beside the throne. Seated
+        // entries are spread evenly over the podiums.
         setActors(list) {
-            const seated = list.filter(x => x && x.seat !== 'throne');
+            const seated = list.filter(x => x && x.seat !== 'throne' && x.seat !== 'host');
             seatCount = Math.max(1, seated.length);
             const keep = new Set();
             const place = (entry, seat) => {
@@ -778,6 +808,11 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             };
             seated.forEach((entry, i) => place(entry, i));
             list.filter(x => x && x.seat === 'throne').forEach(entry => place(entry, 'throne'));
+            list.filter(x => x && x.seat === 'host').forEach((entry, i) => {
+                place(entry, 'host');
+                const a = actors.get(String(entry.name || ''));
+                if (a) { a.hostSlot = i; layoutActor(a); }
+            });
             for (const [name, a] of actors) {
                 if (keep.has(name)) continue;
                 castGroup.remove(a.mesh);

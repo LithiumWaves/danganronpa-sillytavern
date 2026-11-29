@@ -93,6 +93,7 @@ export function createTrialManager(deps) {
         getOverworldRoomOccupants,
         getHostEntranceElapsed, // optional — (name) => ms into a called-in host's slide-up, or null
         isHostCharacter, // optional — (name) => boolean; hosts with no height stand mascot-sized
+        getHostNames, // optional — () => string[]; every host card (Monokuma, the Monokubs…)
         getTrialRoster, // optional — () => string[]; participants picked for the current trial
         onSuspendRequest, // optional — trial panel "Suspend Trial" button
         onLeaveRequest, // optional — trial panel "Leave Trial" button
@@ -4576,13 +4577,20 @@ ${historyText}
         return extensionSettings?.[extensionName]?.[key] === 'ai' ? 'ai' : 'generic';
     }
 
-    async function sayLine(name, text) {
+    // The player's silent thoughts read as *thoughts* in the box, like the
+    // games' inner monologue.
+    function asThought(text) {
+        const line = String(text || '').trim().replace(/^[*"“]+|[*"”]+$/g, '').trim();
+        return line ? `*${line}*` : '';
+    }
+
+    async function sayLine(name, text, { whole = false } = {}) {
         const line = String(text || '').trim();
         if (!line) return;
         // The box appears with the first scripted line (not before it, when it
         // would still show the last chat reply).
         document.body.classList.add('dangan-trial-talk');
-        const vnShown = vnModeController?.showAside?.({ name, text: line, auto: true });
+        const vnShown = vnModeController?.showAside?.({ name, text: line, auto: true, whole });
         if (vnShown) { await vnShown; return; }
         await fallbackAside(name, line);
     }
@@ -4772,7 +4780,7 @@ Reply with ONLY JSON: {"lines": ["...", "...", "..."]}`;
             void setCastExpression(getPlayerName(), thinkingLabels());
             const line = (lineSource('loopAsideLines') === 'ai' && aiLoopAsides.length) ? aiLoopAsides.shift() : pickLoopAside();
             try {
-                await sayLine(playerDisplayName(), line);
+                await sayLine(playerDisplayName(), asThought(line));
             } finally {
                 restoreCastExpressions();
                 endCutscene();
@@ -4837,7 +4845,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             if (typeof focus === 'function') await focus('player', playerActorName());
             else { cutToPlayer(); void setCastExpression(getPlayerName(), thinkingLabels()); }
             const alive = onHurt ? onHurt() !== false : true;
-            await sayLine(playerDisplayName(), lines.self);
+            await sayLine(playerDisplayName(), asThought(lines.self));
             return alive;
         } finally {
             if (typeof focus !== 'function') restoreCastExpressions();
@@ -4892,7 +4900,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
             if (typeof focus === 'function') await focus('player', playerActorName());
             else { cutToPlayer(); void setCastExpression(getPlayerName(), thinkingLabels()); }
             const alive = onHurt ? onHurt() !== false : true;
-            await sayLine(playerDisplayName(), lines.self);
+            await sayLine(playerDisplayName(), asThought(lines.self));
             return alive;
         } finally {
             if (typeof focus !== 'function') restoreCastExpressions();
@@ -10067,9 +10075,28 @@ RULES:
         return true;
     }
 
+    // The other hosts (the Monokubs…) stand around Monokuma's throne in 3D.
+    const HOST_ACTOR_PREFIX = '__host__:';
+    function trialSideHosts() {
+        if (!trialActive || typeof getHostNames !== 'function') return [];
+        let names = [];
+        try { names = getHostNames() || []; } catch { return []; }
+        const seen = new Set();
+        return names.filter(n => {
+            const key = normalizeSeatName(n);
+            if (!key || isMonokuma(n) || seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+    }
+
     function gcp3dActorName(name) {
         if (!name) return null;
         if (isMonokuma(name)) return THRONE_ACTOR;
+        if (gcp3d && isNonPlayer(name)) {
+            const host = trialSideHosts().find(n => normalizeSeatName(n) === normalizeSeatName(name));
+            if (host) return HOST_ACTOR_PREFIX + host;
+        }
         const idx = gcpFindIdx(name);
         if (idx >= 0) return gcpSlots[idx]?.name ?? null;
         if (normalizeSeatName(name) === normalizeSeatName(getPlayerName() || '')) {
@@ -10106,7 +10133,18 @@ RULES:
             };
         });
         if (trialActive) list.push({ name: THRONE_ACTOR, seat: 'throne', heightCm: 65 });
+        const sideHosts = trialSideHosts();
+        for (const host of sideHosts) {
+            list.push({ name: HOST_ACTOR_PREFIX + host, seat: 'host', heightCm: getCharacterHeightCm(host) });
+        }
         gcp3d.setActors(list);
+        for (const host of sideHosts) {
+            const actor = HOST_ACTOR_PREFIX + host;
+            const emo = characterEmotions.get(host) || 'neutral';
+            getCharSpriteUrl(host, emo)
+                .then(url => { if (url && gcp3d?.hasActor(actor) && !gcp3d.getActorTexture(actor)) gcp3d.setActorTexture(actor, url); })
+                .catch(() => {});
+        }
 
         const mirror = (actor, img, el) => {
             const push = () => {
@@ -10929,6 +10967,8 @@ RULES:
         // for an unseated speaker, tear down and rebuild the whole 3D court
         // (the lag after the first loop).
         if (isDebateActive()) return;
+        // The opening's camera belongs to Monokuma's speech (playTrialOpening).
+        if (trialOpeningActive) return;
         currentSpeaker = speakerName || null;
         // Keep the CG label in sync with whichever message is highlighted.
         if (cgNameTextEl) cgNameTextEl.textContent = currentSpeaker || '';
@@ -11111,6 +11151,93 @@ RULES:
         };
     }
 
+    // ── Trial opening ─────────────────────────────────────────────────────
+    // Like the games: a new trial opens on Monokuma explaining the rules in
+    // the box (not sent to the chat). The camera starts on him, sweeps round
+    // the cast while he talks, and comes back to him for the last line.
+    const TRIAL_OPENING_LINES = [
+        "Ahem! Now then, let's begin with a basic explanation of the class trial!",
+        "During the trial you'll present your arguments for who the culprit is, and vote for whodunnit.",
+        "Vote correctly, and only the blackened will be punished. But if you pick the wrong person...",
+        "I'll punish everyone besides the blackened, and that person will graduate from this academy!",
+        "Also, refusing to vote will result in your death, so you better vote for someone!",
+        "Now, let's get this crazy, awesome, crazy-awesome to the max trial underway!",
+    ];
+    let trialOpeningToken = 0;
+    let trialOpeningActive = false;
+
+    async function playTrialOpening() {
+        const token = ++trialOpeningToken;
+        const live = () => token === trialOpeningToken && trialActive;
+        trialOpeningActive = true;
+        try { await runTrialOpening(live); }
+        finally { if (token === trialOpeningToken) trialOpeningActive = false; }
+    }
+
+    async function runTrialOpening(live) {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const t0 = Date.now();
+        // Behind the loading screen the stage is rebuilt (start() below):
+        // frame Monokuma as soon as it's up, so the trial opens on him (the 3D
+        // room frames the throne when it loads, see gcpAttach3d).
+        await wait(700);
+        for (let i = 0; i < 40 && live() && !gcpSlots.length; i++) await wait(200);
+        if (!live() || !gcpSlots.length) return;
+        showMonokumaOverlay(characterEmotions.get('Monokuma') || 'neutral');
+        // He speaks once the loading screen is gone and the 3D room is in (or gave up).
+        const want3d = getCourtroom3dSettings().enabled;
+        while (live() && (Date.now() - t0 < 1900 || (want3d && !gcp3d && Date.now() - t0 < 9000))) await wait(150);
+        if (!live()) return;
+
+        const gm = (typeof getCustomGameMasterName === 'function' && getCustomGameMasterName()) || 'Monokuma';
+        const name = (typeof getCharacterDisplayName === 'function' && getCharacterDisplayName(gm)) || gm;
+        const onBear = () => {
+            hideMonokumaOverlay();              // so showMonokumaOverlay frames him again
+            showMonokumaOverlay(characterEmotions.get('Monokuma') || 'neutral');
+        };
+        let sweepTimer = 0;
+        const sweep = () => {
+            if (gcp3d) {
+                // Keep him as the speaker (nothing re-frames the throne) while
+                // the camera circles the room.
+                gcp3d.orbit({ degPerSec: 30, startTarget: THRONE_ACTOR });
+                return;
+            }
+            // 2D: pan the carousel round the ring, a few seats at a time.
+            hideMonokumaOverlay();
+            const n = gcpSlots.length;
+            const from = Math.round(gcpCurrentFloat);
+            let k = 0;
+            const step = () => {
+                if (!live()) return;
+                k += 1;
+                gcpScrollTo(((from + Math.round(k * n / 5)) % n + n) % n, { force: true });
+                if (k < 4) sweepTimer = setTimeout(step, 1900);
+            };
+            step();
+        };
+        const backToBear = () => {
+            clearTimeout(sweepTimer);
+            if (gcp3d) {
+                gcp3d.swoop(THRONE_ACTOR, { duration: 900 });
+                document.body.classList.add('dangan-mono-speaker');
+            } else onBear();
+        };
+
+        beginCutscene();
+        try {
+            onBear();
+            for (let i = 0; i < TRIAL_OPENING_LINES.length && live(); i++) {
+                if (i === 1) sweep();
+                if (i === TRIAL_OPENING_LINES.length - 1) backToBear();
+                await sayLine(name, TRIAL_OPENING_LINES[i], { whole: true });
+            }
+        } finally {
+            clearTimeout(sweepTimer);
+            endCutscene();
+        }
+    }
+
     return {
         getDebateStats,
         pickLineSpawn,
@@ -11132,6 +11259,7 @@ RULES:
                 try { destroyGroupChatPortraits(); } catch {}
                 initGroupChatPortraits();
             }, 500);
+            void playTrialOpening().catch(err => console.warn('[Dangan][Trial] opening failed:', err));
         },
         stop: () => {
             endTrial();
