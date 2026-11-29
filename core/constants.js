@@ -161,9 +161,9 @@ export const defaultSettings = {
     playerThinkingSprite: "thinking",
     debateCameraMoves: true,        // debates: play the user's moves tagged "Debate statement/phrase" (no built-ins; classic camera otherwise)
     talkCameraMoves: true,          // talk phase: V3-style framings (trial/cameraMoves.js)
-    talkCameraRefresh: "long",
+    talkCameraRefresh: "long",      // new framing: "speaker" changes only, "long" also once in a long speech, "line" every line
     lineSpawns: [],                 // user line spawn variations (trial/lineSpawns.js, line spawn editor)
-    lineSpawnBuiltinWeight: { nsd: 1, mpd: 1, rs: 1 },   // how often the game's own spawns play next to yours (0 = only yours)      // new framing: "speaker" changes only, "long" also once in a long speech, "line" every line
+    lineSpawnBuiltinWeight: { nsd: 1, mpd: 1, rs: 1 },   // how often the game's own spawns play next to yours (0 = only yours)
     builtinCameraMoves: true,       // include the built-in shots alongside user camera moves
     cameraMoves: [],                // user camera moves (camera move editor)
     hangmansGambitLineSource: "main",
