@@ -6,6 +6,7 @@ import { DEFAULT_EVENT_MARKER_TEMPLATE, DEFAULT_EVENT_PROPOSAL_TEMPLATE } from "
 import { DEFAULT_WORLD_TRUTH_TEMPLATE } from "./world/worldTruth.js";
 import { DEFAULT_COMIC_PROMPT, DEFAULT_CONDENSE_PROMPT } from "../trial/closingArgument.js";
 import { DEFAULT_HANGMAN_PROMPT } from "../vfx/hangmansGambitCore.js";
+import { DEFAULT_LOGIC_DIVE_PROMPT } from "../vfx/logicDiveCore.js";
 export const extensionName = "danganronpa-extension";
 
 function normalizeWebExtensionPath(pathname = "") {
@@ -372,6 +373,7 @@ export const DEFAULT_TRIAL_PROMPT_TEMPLATES = {
     closingArgument: DEFAULT_COMIC_PROMPT,
     closingCondense: DEFAULT_CONDENSE_PROMPT,
     hangman: DEFAULT_HANGMAN_PROMPT,
+    logicDive: DEFAULT_LOGIC_DIVE_PROMPT,
     nsd: `You are {{speakerName}}.
 
 Write the next spoken line for a Danganronpa-style Non-stop Debate.

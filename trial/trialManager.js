@@ -82,6 +82,7 @@ export function createTrialManager(deps) {
         onStartPunishmentTime,
         onStartScrumDebate,
         onStartMindMine,
+        onStartLogicDive,
         onStartClosingArgument,
         getEquippedSkillsSnapshot,
         resolveSkillParam = (_key, base) => base,
@@ -2752,6 +2753,7 @@ ${historyText}
                             <button id="dangan-start-rebuttal-btn" class="dangan-trial-start-btn" style="display:none">Start Rebuttal Showdown</button>
                             <button id="dangan-start-scrum-btn"    class="dangan-trial-start-btn" style="display:none">Start Scrum Debate</button>
                             <button id="dangan-start-mindmine-btn" class="dangan-trial-start-btn" style="display:none">Start Mind Mine</button>
+                            <button id="dangan-start-logicdive-btn" class="dangan-trial-start-btn" style="display:none">Start Logic Dive</button>
                             <button id="dangan-start-aa-btn"      class="dangan-trial-start-btn" style="display:none">Start Argument Armament</button>
                             <button id="dangan-start-qtime-btn"    class="dangan-trial-start-btn" style="display:none">Start Question Time</button>
                             <button id="dangan-start-qtruth-btn"   class="dangan-trial-start-btn" style="display:none">Start Question Truth</button>
@@ -2968,6 +2970,10 @@ ${historyText}
         notification.querySelector('#dangan-start-mindmine-btn').onclick = () => {
             notification.remove();
             onStartMindMine?.();
+        };
+        notification.querySelector('#dangan-start-logicdive-btn').onclick = () => {
+            notification.remove();
+            onStartLogicDive?.();
         };
         notification.querySelector('#dangan-start-choosing-btn').onclick = async () => {
             notification.remove();

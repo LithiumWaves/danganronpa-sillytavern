@@ -61,6 +61,13 @@ const ICONS = {
             <rect x="40" y="10" width="14" height="14" rx="2" fill="#e651b3"/><rect x="17" y="25" width="14" height="14" rx="2" fill="#e651b3"/>
             <rect x="32" y="25" width="14" height="14" rx="2" fill="#ff7ccf"/></g>
         ${word("Mind", { y: 50, stroke: "#6b0d45" })}`,
+    // A neon-green tube going into the distance, with a white board.
+    dive: () => `<g fill="none" stroke="#3cff38" stroke-width="2">
+            <ellipse cx="32" cy="22" rx="22" ry="15" fill="#0b2a5a"/><ellipse cx="32" cy="20" rx="13" ry="9"/>
+            <ellipse cx="32" cy="18" rx="6" ry="4" fill="#c9a2ff" stroke="#9b6bff"/>
+            <path d="M10 22L26 18M54 22L38 18M32 7v7M32 37v-8M15 12l12 5M49 12l-12 5"/></g>
+        <rect x="27" y="30" width="10" height="3" rx="1.5" fill="#fff"/>
+        ${word("Dive", { y: 50, stroke: "#0d4a14" })}`,
     // A blue round badge with a question mark.
     question: () => `<circle cx="32" cy="24" r="17" fill="#2f6fe0" stroke="#0e2a6b" stroke-width="1.6"/>
         <circle cx="32" cy="24" r="12" fill="none" stroke="#9fd0ff" stroke-width="1.4"/>

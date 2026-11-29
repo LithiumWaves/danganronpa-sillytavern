@@ -105,6 +105,8 @@ import { normalizeMinigameStyle, resolveMinigameStyle } from "./core/minigameSty
 import { createArgumentArmamentController } from "./vfx/argumentArmament.js";
 import { createScrumDebateController, buildTeams as buildScrumTeams } from "./vfx/scrumDebate.js";
 import { createMindMineController } from "./vfx/mindMine.js";
+import { createLogicDiveController } from "./vfx/logicDive.js";
+import { parseLogicDive, questionsFromArgs, SAMPLE_QUESTIONS as LOGIC_DIVE_SAMPLE, DEFAULT_PHYSICS as LOGIC_DIVE_PHYSICS } from "./vfx/logicDiveCore.js";
 import { createClosingArgumentController, resolveComicArt, showExplainModeScreen } from "./vfx/closingArgument.js";
 import { playClosingPlayback } from "./vfx/closingArgumentPlayback.js";
 import { normalizeComic, defaultFinale, narrationScript, buildClosingNote, renderTemplate as renderClosingTemplate, SAMPLE_COMIC_RAW, compileExplanation, buildCondensePrompt, trimNote, explainModeFrom } from "./trial/closingArgument.js";
@@ -178,6 +180,7 @@ let hangmansGambitController    = null;
 let argumentArmamentController   = null;
 let scrumDebateController      = null;
 let mindMineController         = null;
+let logicDiveController        = null;
 let closingArgumentController  = null;
 let rebuttalShowdownController  = null;
 let interjectionRunner          = null;
@@ -12186,6 +12189,73 @@ function hangmanRunOptions({ question, answer, style, time, health, difficulty }
     };
 }
 
+// Logic Dive's run options with the player's skills applied, shared by the
+// trial and /logicdive.
+function logicDiveRunOptions({ questions, time, life, seed } = {}) {
+    const n = Number(seed);
+    return {
+        questions,
+        time: resolveSkillParam("logicDiveTimer", Math.max(30, Number(time) || 240)),
+        life: resolveSkillParam("logicDiveLife", Math.max(1, Number(life) || 5)),
+        seed: seed != null && seed !== "" && Number.isFinite(n) ? n : null,
+        physics: {
+            accel: LOGIC_DIVE_PHYSICS.accel * resolveSkillParam("logicDiveAccel", 1),
+            topSpeed: LOGIC_DIVE_PHYSICS.topSpeed * resolveSkillParam("logicDiveSpeed", 1),
+            turn: LOGIC_DIVE_PHYSICS.turn * resolveSkillParam("logicDiveTurn", 1),
+            jump: LOGIC_DIVE_PHYSICS.jump * resolveSkillParam("logicDiveJump", 1),
+        },
+    };
+}
+
+function logicDivePromptTemplate() {
+    const edited = getMonopadSetting("logicDivePromptTemplate");
+    return typeof edited === "string" && edited.trim() ? edited : getDefaultPromptTemplate("logicDive");
+}
+
+// After a Logic Dive in a trial: the chain of answers goes to the AI for its
+// next reply, and a card shows it until the player sends a message.
+async function onLogicDiveWin(questions, result) {
+    if (!result?.won || !Array.isArray(questions) || !questions.length) return;
+    const steps = questions.map((q) => `${q.q} ${q.answers[q.correct]}.`);
+    const ctx = window.SillyTavern?.getContext?.();
+    const setPrompt = ctx?.setExtensionPrompt || window.setExtensionPrompt;
+    if (typeof setPrompt === 'function') {
+        setPrompt('dangan_logicdive_result',
+            `[LOGIC DIVE RESULT]\n${getActivePersonaName?.() || 'The player'} worked it out step by step:\n${steps.map((x) => `- ${x}`).join('\n')}`,
+            0, 1, true, 'system');
+    }
+    const notif = document.createElement('div');
+    notif.id = 'dangan-logicdive-win-notif';
+    notif.className = 'dangan-trial-notification rebuttal-active';
+    notif.innerHTML = `
+        <div class="dangan-trial-notif-content">
+            <div class="rebuttal-header">LOGIC DIVE COMPLETE</div>
+            <div class="rebuttal-info"></div>
+        </div>`;
+    const info = notif.querySelector('.rebuttal-info');
+    for (const q of questions) {
+        const row = document.createElement('div');
+        const em = document.createElement('em');
+        em.textContent = q.answers[q.correct];
+        row.append(`${q.q} `, em);
+        info.appendChild(row);
+    }
+    document.getElementById('dangan-logicdive-win-notif')?.remove();
+    document.body.appendChild(notif);
+    const onUserSend = () => {
+        notif.remove();
+        eventSource.removeListener(event_types.MESSAGE_SENT, onUserSend);
+    };
+    eventSource.on(event_types.MESSAGE_SENT, onUserSend);
+    const onAiResponded = () => {
+        const ctx2 = window.SillyTavern?.getContext?.();
+        const sp = ctx2?.setExtensionPrompt || window.setExtensionPrompt;
+        if (typeof sp === 'function') sp('dangan_logicdive_result', '', 0, 0, false, 'system');
+        eventSource.removeListener(event_types.CHARACTER_MESSAGE_RENDERED, onAiResponded);
+    };
+    eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, onAiResponded);
+}
+
 function hangmanPromptTemplate() {
     const edited = getMonopadSetting("hangmanPromptTemplate");
     return typeof edited === "string" && edited.trim() ? edited : getDefaultPromptTemplate("hangman");
@@ -17409,6 +17479,59 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                 }
             },
             onStartClosingArgument: () => { void startClosingArgument(); },
+            onStartLogicDive: async () => {
+                if (!logicDiveController) return;
+                // Three questions from the trial so far (the case truth keeps
+                // the right answers right). The Chapter 2 sample if that fails.
+                const loadingEl = showMinigameLoadingState('Loading Logic Dive', { command: '/logicdive' });
+                loadingEl?.setProgress?.(0);
+                let softProgress = 0;
+                const softInterval = window.setInterval(() => {
+                    softProgress = Math.min(0.95, softProgress + (0.95 - softProgress) * 0.08);
+                    loadingEl?.setProgress?.(softProgress);
+                }, 200);
+                fadeOutAndPauseBgm().catch(() => {});
+                let questions = [];
+                try {
+                    const ctx = trialManager?.getTrialContext?.() ?? {};
+                    const topic    = String(ctx.topic || '').trim() || 'a mysterious crime';
+                    const goal     = String(ctx.goal  || '').trim() || 'find the culprit';
+                    const suspects = (Array.isArray(ctx.suspects) ? ctx.suspects : [])
+                        .map(s => s?.name).filter(Boolean).join(', ') || 'unknown';
+                    const extra = [];
+                    if (getMonopadSetting('hangmansGambitUseDebateHistory') === true) {
+                        extra.push(`DEBATE HISTORY\n${getDanganExtensionPromptText('dangan_debate_history') || 'NONE'}`);
+                    }
+                    if (getMonopadSetting('hangmansGambitUseRecentContext') === true) {
+                        extra.push(`RECENT CHAT CONTEXT\n${buildRecentChatContextLines(14) || 'NONE'}`);
+                    }
+                    const prompt = renderClosingTemplate(logicDivePromptTemplate(), {
+                        count: 3,
+                        playerName: getActivePersonaName?.() || 'the player',
+                        topic, goal, suspects,
+                        caseTruth: caseTruthFor('logicDive'),
+                        extraContext: extra.length ? `\n\n${extra.join('\n\n')}` : '',
+                    });
+                    const out = await generateWithConfiguredSource("questionTimeLineSource", prompt, { maxTokens: 360, temperature: 0.8 });
+                    questions = parseLogicDive(out, 3);
+                } catch (err) {
+                    console.warn('[danganronpa] Failed to generate Logic Dive questions, using the sample:', err);
+                } finally {
+                    window.clearInterval(softInterval);
+                    loadingEl?.setProgress?.(1);
+                    loadingEl?.hide?.();
+                }
+                if (!questions.length) questions = LOGIC_DIVE_SAMPLE;
+                try {
+                    const result = await logicDiveController.run(logicDiveRunOptions({ questions }));
+                    if (result?.won) {
+                        awardXp(XP_REWARDS.logicDive ?? 15, "logic dive completed");
+                        void onLogicDiveWin(questions, result);
+                    }
+                } finally {
+                    trialManager?.resumeAfterActivity?.();
+                }
+            },
             onStartMindMine: async () => {
                 if (!mindMineController) return;
                 // Generate three case-relevant statements via the LLM. One of
@@ -18250,6 +18373,9 @@ STATEMENT: <third statement>`;
             document.getElementById('dangan_monopad_button')?.style.removeProperty('display');
         },
     });
+    // Logic Dive (DR2): the trial's Hangman's Gambit music.
+    logicDiveController = createLogicDiveController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playHGBgm, getPlayerSpriteUrl });
+    instrumentMinigame(logicDiveController, "logicDive", a => Math.max(30, Number(a.time) || 240) * 1000);
     instrumentMinigame(questionTimeController, "questionTime", a => (Number(a.time) || 0) * 1000);
     instrumentMinigame(questionTruthController, "questionTruth", a => (Number(a.time) || 0) * 1000);
     instrumentMinigame(hangmansGambitController, "hangman", a => Math.max(10, Number(a.time) || 120) * 1000);
@@ -22663,6 +22789,40 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         SlashCommandNamedArgument.fromProps({ name: 'time',       description: 'Time limit in seconds (default 120)',           typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
         SlashCommandNamedArgument.fromProps({ name: 'health',     description: 'Health / Influence (default 7)',                typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
         SlashCommandNamedArgument.fromProps({ name: 'difficulty', description: 'Difficulty 1–5: letter speed and count (default 2)', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+    ],
+}));
+
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'logicdive',
+    callback: async (args, value) => {
+        // `/logicdive test` plays DR2 Chapter 2's three questions.
+        const test = String(value || '').trim().toLowerCase() === 'test';
+        let questions = questionsFromArgs(args);
+        if (!questions.length) {
+            if (!test) {
+                console.warn('[LogicDive] give q1=… a1=*right|wrong (up to q3/a3), or use /logicdive test.');
+                return '';
+            }
+            questions = LOGIC_DIVE_SAMPLE;
+        }
+        const result = await logicDiveController?.run(logicDiveRunOptions({ questions, time: args.time, life: args.life, seed: args.seed }));
+        if (result?.won) awardXp(XP_REWARDS.logicDive ?? 15, "logic dive completed");
+        return '';
+    },
+    helpString: 'Plays a Logic Dive (DR2): ride a board down a neon tube; at each question it splits into one branch per answer, so line up with the right one. Arrow keys or A/D steer, Space jumps, Shift brakes. <code>/logicdive test</code> plays a sample; otherwise give <code>q1="…" a1="*Right|Wrong"</code> (up to q3/a3, 2–4 answers each, * marks the right one).',
+    unnamedArgumentList: [
+        SlashCommandArgument.fromProps({ description: '"test" for the sample questions', typeList: [ARGUMENT_TYPE.STRING], isRequired: false, enumList: ['test'] }),
+    ],
+    namedArgumentList: [
+        SlashCommandNamedArgument.fromProps({ name: 'q1',   description: 'First question',                               typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'a1',   description: 'Its answers, split by |, the right one starting with *', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'q2',   description: 'Second question',                              typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'a2',   description: 'Its answers',                                  typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'q3',   description: 'Third question',                               typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'a3',   description: 'Its answers',                                  typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'time', description: 'Time limit in seconds (default 240)',          typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'life', description: 'Falls you can take (default 5)',               typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'seed', description: 'Course seed, for the same course every time',  typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
     ],
 }));
 

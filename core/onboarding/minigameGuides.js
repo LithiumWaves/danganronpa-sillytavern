@@ -94,6 +94,12 @@ export const MINIGAME_GUIDES = {
         imageAlt: "A question with four numbered answers and a countdown timer.",
         bodyHtml: `<p><strong>Question Time</strong> puts a <strong>Question</strong> on screen with four possible <strong>Answers</strong> and a <strong>Timer</strong> counting down below them. <strong>Click</strong> an answer, press its number (<strong>1</strong> to <strong>4</strong>), or move with <strong>Arrow Up</strong> and <strong>Arrow Down</strong> and press <strong>Enter</strong>. A correct answer passes and earns you <strong>Monocoins</strong> and <strong>XP</strong>. A wrong one crosses that answer out and costs a heart of <strong>Health</strong>, shown in the <strong>Status</strong> panel; you can try again with what's left. Run out of <strong>Health</strong> or let the <strong>Timer</strong> hit zero and you fail. Think fast!</p>`,
     },
+    logicDive: {
+        title: "Logic Dive",
+        promptName: "a Logic Dive",
+        theme: "logicDive",
+        bodyHtml: `<p>In a <strong>Logic Dive</strong> you ride a board down a neon <strong>Course</strong> inside your own mind. Steer round the tube with <strong>Arrow Left</strong> / <strong>Arrow Right</strong> (or <strong>A</strong> / <strong>D</strong>), <strong>Jump</strong> with <strong>Space</strong>, and hold <strong>Shift</strong> to <strong>Brake</strong>. The tube sometimes opens into a half-pipe or a narrow strip: ride off its edge, or into a <strong>Gap</strong> without jumping, and you fall, losing a piece of your <strong>Life</strong> heart (bottom-right) and a few seconds. <strong>Yellow Chevrons</strong> are boost pads. When a <strong>Question</strong> appears, the course splits into one branch per <strong>Answer</strong>: line yourself up with the right one (it turns orange) and ride into it. The wrong branch breaks off under you and costs more time. Answer every question and reach the end before the <strong>Timer</strong> (top-right) runs out!</p>`,
+    },
     mindMine: {
         title: "Mind Mine",
         promptName: "Mind Mine",
@@ -313,6 +319,12 @@ function ensureStyles() {
     --mg-line: rgba(255, 200, 90, 0.5); --mg-glow: rgba(255, 190, 80, 0.2); --mg-hover-glow: rgba(255, 210, 110, 0.4);
     --mg-bg: rgba(6, 10, 26, 0.98); --mg-btn-bg: rgba(40, 30, 6, 0.85); --mg-btn-hover: rgba(80, 60, 12, 0.9);
     --mg-text: rgba(226, 226, 236, 0.9);
+}
+.theme-logicDive {
+    --mg-accent: #59ff4a; --mg-strong: #b4ff6a;
+    --mg-line: rgba(80, 255, 70, 0.5); --mg-glow: rgba(120, 60, 255, 0.25); --mg-hover-glow: rgba(90, 255, 80, 0.4);
+    --mg-bg: rgba(6, 8, 34, 0.98); --mg-btn-bg: rgba(10, 40, 14, 0.85); --mg-btn-hover: rgba(20, 80, 28, 0.9);
+    --mg-text: rgba(220, 230, 244, 0.9);
 }
 .theme-closing {
     --mg-accent: #ff2fa0; --mg-strong: #ffe14a;

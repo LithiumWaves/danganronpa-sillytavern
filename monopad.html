@@ -2359,6 +2359,17 @@
                             </div>
                         </div>
                     </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT LOGIC DIVE PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Writes the Logic Dive's questions (QUESTION / ANSWER lines, the right answer marked with *). Uses the Question Time line source. Placeholders: <code>{{count}}</code>, <code>{{playerName}}</code>, <code>{{topic}}</code>, <code>{{goal}}</code>, <code>{{suspects}}</code>, <code>{{caseTruth}}</code>, <code>{{extraContext}}</code></div>
+                            <textarea id="dangan_logicdive_prompt_template" class="settings-prompt-textarea" data-setting="logicDivePromptTemplate" data-template-key="logicDive" rows="16" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="logicDivePromptTemplate" data-template-key="logicDive">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
                 </div>
             </section>
 

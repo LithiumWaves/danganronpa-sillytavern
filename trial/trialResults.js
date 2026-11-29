@@ -15,6 +15,7 @@ export const SEGMENT_KINDS = {
     armament:      { label: 'Argument Armament',  icon: 'armament', base: 3000 },
     scrum:         { label: 'Scrum Debate',       icon: 'scrum',    base: 2800 },
     mindMine:      { label: 'Mind Mine',          icon: 'mind',     base: 2600 },
+    logicDive:     { label: 'Logic Dive',         icon: 'dive',     base: 2600 },
     questionTime:  { label: 'Question Time',      icon: 'question', base: 1500 },
     questionTruth: { label: 'Question Truth',     icon: 'question', base: 1800 },
     closing:       { label: 'Closing Argument',   icon: 'closing',  base: 3000 },

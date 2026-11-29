@@ -1,6 +1,6 @@
 // What the trial minigames with a right answer are told about the case, so
 // the answer matches what really happened: Hangman's Gambit, Question Time,
-// Question Truth, Mind Mine and Argument Armament. Non-Stop Debate and its
+// Question Truth, Mind Mine, Logic Dive and Argument Armament. Non-Stop Debate and its
 // variants are left alone on purpose: the player is allowed to steer a debate
 // the wrong way.
 
@@ -12,6 +12,7 @@ const PURPOSE_RULES = {
     hangman: "Make the ANSWER a key word of this truth that the players can work out from the evidence (the weapon, a place, an object, how it was done). Never the blackened's or the killer's name, and never something nobody could know yet.",
     questionTime: "The correct answer must be true according to this; the three distractors must be false according to it. Ask about something the evidence found so far can settle.",
     questionTruth: "Prefer a Truth Bullet that matters to how the murder really happened.",
+    logicDive: "Every question's right answer must be true according to this, and the wrong answers false. The questions walk toward how it really happened, one step at a time, without naming the killer.",
     mindMine: "All three statements must be TRUE according to this and lead toward how it really happened, without naming the killer.",
     closingArgument: "The comic must retell what REALLY happened, in time order, following this truth: the pages follow the real timeline, the answer panels are the key evidence and actions, the decoys are plausible pictures from the case that are false or beside the point. The culprit is the blackened above; never show their face before the finale (art kind \"silhouette\").",
 };

@@ -22,6 +22,7 @@
 
 import { INTRO_SEQUENCES, CAMERA_MOVES } from './cameraShots.js';
 import { compiledMove } from './cameraMoves.js';
+import { loadThree } from '../vfx/threeLoader.js';
 
 const ROOM_RADIUS = 10;
 const PODIUMS = 16;
@@ -85,17 +86,6 @@ export function normalizeCourtroom3dSettings(raw) {
     return out;
 }
 
-let threePromise = null;
-function loadThree() {
-    if (!threePromise) {
-        threePromise = Promise.all([
-            import('../vendor/three/three.module.min.js'),
-            import('../vendor/three/GLTFLoader.js'),
-        ]).then(([THREE, { GLTFLoader }]) => ({ THREE, GLTFLoader }))
-          .catch((err) => { threePromise = null; throw err; });
-    }
-    return threePromise;
-}
 
 // Parsed + normalised model, cached by resolved URL so rebuilding the
 // carousel (speaker changes, re-entering a trial) doesn't re-download it.

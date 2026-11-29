@@ -195,6 +195,7 @@ Supplied in this extension are a wide array of minigames, including:
     - **DR2 (Improved):** a blue grid where every letter is a spinning gem with its own shape and colour, drifting in from the edges. Two of the same letter touching merge into a big gem; click it to fill the next blank. Different letters touching explode and cost Influence. Click a small letter to put it in your **Stock**, and click again to send it back out where you aim, ideally onto its twin. Right-click or X destroys a big gem. The score, the Influence and Focus bars and **Display Question** (or Tab) are along the top.
     - **V3:** spheres in the dark under a spotlight; pair two of the same letter in your Stock.
   - DR1 and DR2 answers can be a short phrase (up to three words, like CHESS PIECE or UNDER THE FLOOR); V3's stay one word. Hold Shift to concentrate in all three. The puzzle prompt is editable under Settings → Trials → **EDIT HANGMAN'S GAMBIT PROMPT**.
+- **Logic Dive (LGD):** DR2's board ride through your own mind. You ride down a neon tube of glowing panels in deep space; it opens into half-pipes and narrow strips over the void, with gaps to jump and yellow boost pads. At each of the three questions the tube splits into one branch per answer: line up with the right one (it turns orange) and ride into it. A wrong branch breaks off and costs 10 seconds and a piece of your LIFE heart; a fall costs 5 seconds. ←/→ or A/D steer round the tube, Space jumps, Shift brakes (touch: on-screen buttons). The AI writes the questions from the trial so far (the case truth keeps the right answers right). Commenced either via the UI, or through the `/logicdive` command. The prompt is editable under Settings → Trials → **EDIT LOGIC DIVE PROMPT**; the skills Shred Guitar, Clock Up, Maneuver and Moonsault tune it.
 - **Question Truth (QTT):** Gets your LLM to generate a question revolving around the current Class Trial that has an associated Truth Bullet answer. Can help you figure new branches of discussion. Commenced either via the UI, or through the `/questiontruth` command.
 - **Question Time (QTM):** Gets your LLM to generate a four-answer question revolving around the current Class Trial that has a definitive answer. Can help you figure new branches of discussion. Commenced either via the UI, or through the `/questiontime` command.
 - **Suspect Choosing (SCC):** Single out a suspect to direct the flow of the conversation towards them. Commenced either via the UI, or through the `/suspectchoosing` command.
@@ -515,6 +516,17 @@ Starts a Hangman's Gambit in the DR1, DR2 or V3 version (see Class Trials above)
 | `time` | No | `120` | Time limit in seconds (at least 120; skills can change it) |
 | `health` | No | `7` | Health (V3) or Influence (DR1, DR2) |
 | `difficulty` | No | `2` | Difficulty 1–5: letter speed and how many letters are on screen |
+---
+
+#### `/logicdive`
+Starts a Logic Dive (see Class Trials above). `/logicdive test` plays DR2 Chapter 2's three questions.
+| Option | Required | Default | Description |
+|---|---|---|---|
+| `q1`, `q2`, `q3` | Yes, unless `test` | — | The questions, in order (1 to 3) |
+| `a1`, `a2`, `a3` | With each question | — | 2–4 answers split by `\|`, the right one starting with `*`, e.g. `a1="*Before Hiyoko arrived\|After Hiyoko arrived"` |
+| `time` | No | `240` | Time limit in seconds (skills can change it) |
+| `life` | No | `5` | Falls you can take |
+| `seed` | No | random | The same course every time |
 ---
 
 #### `/questiontime`

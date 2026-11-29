@@ -26,14 +26,14 @@ They are **proposed**: confirm a phase with the user before building it.
 | M | Closing Argument (V3) | ✅ Done |
 | N | Trial results: score, rank, Monocoins | ✅ Done |
 | O | Nonstop Debate rule gaps (silencer time, V-Points in Mass Panic) | ✅ Done (Back Routes dropped) |
-| P | Logic Dive (DR2) | ⬜ To do |
+| P | Logic Dive (DR2) | ✅ Done |
 | Q | Psyche Taxi (V3) | ⬜ To do |
-| R | Rhythm duels: Bullet Time Battle (DR1) and Panic Talk Action (DR2) | ⬜ To do |
+| R | Rhythm duels: Bullet Time Battle (DR1) and Panic Talk Action (DR2) | ❌ Dropped |
 | S | Hangman's Gambit, DR1 and DR2 versions | ✅ Done (DR2 Rebuttal Showdown dropped) |
-| T | Report Card and Hope Fragments (Free Time → skills) | ⬜ To do |
-| U | Optional: Pets (DR2), Monopad themes (V3) | ⬜ To do |
+| T | Report Card and Hope Fragments (Free Time → skills) | ❌ Dropped |
+| U | Optional: Pets (DR2), Monopad themes (V3) | ❌ Dropped |
 
-Suggested order: M, N, I, O, T, P, R, S, Q, K, U. Each phase is independent.
+Suggested order for what's left: Q, I, K. Each phase is independent. R, T and U were dropped by the user.
 
 ### Decisions from the user
 - Planned murders can be foiled. If the deadline passes, the motive's penalty happens.
@@ -439,18 +439,38 @@ Built, with these decisions from the user:
   (`debugStartNonStopDebateWithLines(lines, { ignoreRules: true })`).
 - **Debug:** `/nonstopdebatetest whitenoise=1` adds White Noise to every weak-point line.
 
-## Phase P: Logic Dive (DR2)
-- **What the game does:** Hajime snowboards down a course in his mind. Each fork is a
-  multiple-choice question; the wrong lane throws him off and costs time. There are jumps
-  and gaps along the way.
-- **Build:** `vfx/logicDive.js` on the vendored Three.js (as `trial/courtroom3d.js` does).
-  - A procedural ribbon track with lanes, neon edges and a starfield.
-  - The player's sprite as a billboard on a board.
-  - Left/right to change lane, Space to jump.
-  - 3–5 forks, each with question text floating ahead and answers on the lanes.
-- **Questions:** a hidden call from the current debate's context (or `/logicdive
-  q1=… a1=…|…|…` by hand), like Mind Mine's input.
-- **Debug:** `/logicdive`, `/logicdive test`.
+## Phase P: Logic Dive (DR2) — ✅ done
+Matched to the wiki (Class Trials/Danganronpa 2: three questions per dive, 2–3 answers each, a
+wrong route throws you off and wastes time; the skills Shred Guitar, Clock Up, Maneuver and
+Moonsault) and DR2 Chapter 2 footage the user supplied.
+- **Rules** (`vfx/logicDiveCore.js` + test, no DOM): a seeded course of sections (`tube`,
+  `halfpipe` with 7 of 12 panels, `ribbon` with 3) with gaps and boost pads, a question zone
+  and a fork per question, a yellow run-in and a rainbow run-out. The centreline is sampled
+  every 4 units; "down" is world-down made square to the track, rolled by each section's bank.
+  The rider is at (s, θ) round the tube. Fork branches leave toward their wall
+  (`forkCenters`: 2 answers left/right, 3 at upper-left/bottom/upper-right); `sectorOf`
+  picks the branch. `stepRider` (accel, top speed, turn, jump, boost, brake), falls,
+  `respawnPoint`, `parseLogicDive` (QUESTION / *ANSWER lines), `questionsFromArgs`.
+- **3D** (`vfx/logicDiveScene.js`, the vendored Three.js through the shared
+  `vfx/threeLoader.js`, also used by the courtroom): all `MeshBasicMaterial`. Panels are
+  translucent fills with neon edges as flat quad strips plus a wider additive copy for the
+  glow, jittered so they look cracked. Deep space: a nebula billboard, stars and warp streaks.
+  The question zone crossfades to a blue grid with glowing squares drifting past. Branches are
+  their own meshes; the one lined up turns orange, with serif answer labels at their mouths and a
+  dark orb, ring and red crescent at the junction. The rider is the player's sprite filled
+  white with a glow (a drawn figure without one) on a white board, with sparkles. The camera
+  rolls with the rider, so the world turns round them.
+- **Overlay** (`vfx/logicDive.js`): the "Logic Dive" banner on an orange band, a blue-ringed
+  3-2-1, DIVE START. HUD: the 1/2/3 diamond, the timer pill (mm:ss:mmm) with TIME, nested
+  squares spinning with speed, the LIFE pixel heart, the question plate. The end: a white
+  flash, DIVE RESULTS, the eyes cut-in, a burst, COMPLETE! over shattering glass. ←/→ or A/D,
+  Space, Shift; touch buttons. A fall costs 5 s and a piece of LIFE; a wrong branch 10 s.
+- **Wiring:** a Start Logic Dive button in the trial controls; `onStartLogicDive` writes the
+  questions with the Question Time line source (`DEFAULT_TRIAL_PROMPT_TEMPLATES.logicDive`,
+  EDIT LOGIC DIVE PROMPT, the case truth's `logicDive` rule), plays Hangman's Gambit's music,
+  and sends the chain of answers to the AI (`dangan_logicdive_result`). Trial results kind
+  `logicDive`; skills `logicDiveTimer|Accel|Speed|Turn|Jump|Life`; tutorial page `logicDive`.
+- **Debug:** `/logicdive test`, `/logicdive q1=… a1=*right|wrong … seed=N`.
 
 ## Phase Q: Psyche Taxi (V3)
 - **What the game does:** Shuichi drives a taxi down a neon road collecting letters that
@@ -461,10 +481,11 @@ Built, with these decisions from the user:
   - **Passenger stops:** the answer options stand at the roadside, and you drive into the
     right one.
   - 2–4 questions per run.
-- **Questions:** the same input as Logic Dive (a shared question-set helper).
+- **Questions:** the same input as Logic Dive (`parseLogicDive` / `questionsFromArgs` in
+  `vfx/logicDiveCore.js`).
 - **Debug:** `/psychetaxi`, `/psychetaxi test`.
 
-## Phase R: Rhythm duels — Bullet Time Battle (DR1) and Panic Talk Action (DR2)
+## Phase R: Rhythm duels — Bullet Time Battle (DR1) and Panic Talk Action (DR2) — ❌ dropped
 - **What the games do:** a one-on-one argument to a beat.
   - **DR1:** the opponent's statements float up in bubbles; lock on and fire in time to
     break them. At the end, pick the right Truth Bullet for the final weak point.
@@ -523,7 +544,7 @@ PIECE, UNDER THE FLOOR, KILL US ALL).
   to three for DR1/DR2; `parseHangmanPuzzle` checks the reply.
 - **Debug:** `/hangmansgambit test [style=dr1|dr2|v3]`.
 
-## Phase T: Report Card and Hope Fragments (Free Time → skills)
+## Phase T: Report Card and Hope Fragments (Free Time → skills) — ❌ dropped
 - **What the games do:** the Report Card lists each classmate with their Free Time Event
   progress. Each Free Time Event earns Hope Fragments (DR2) or skill points, spent on
   skills.
@@ -538,7 +559,7 @@ PIECE, UNDER THE FLOOR, KILL US ALL).
   - Old saves get fragments for ranks they already have.
 - **Debug:** `/fragments add N`, `/reportcard`.
 
-## Phase U (optional): Pets (DR2) and Monopad themes (V3)
+## Phase U (optional): Pets (DR2) and Monopad themes (V3) — ❌ dropped
 - **Pets:** a small Tamagotchi-style pet in the Monopad.
   - It hatches, grows on the player's actions (steps walked, presents given, rules kept or
     broken), and leans Hope or Despair.
@@ -595,8 +616,7 @@ PIECE, UNDER THE FLOOR, KILL US ALL).
   - `/prologue`;
   - `/closingargument test` (M);
   - `/trialresults` (N);
-  - `/logicdive test` (P);
+  - `/logicdive test` (P), then a trial's Start Logic Dive;
   - `/psychetaxi test` (Q);
-  - `/argumentarmament style=dr1` (R);
   - `/hangmansgambit style=dr2` (S);
-  - `/reportcard` (T).
+  - the trial results show a Logic Dive row (P).

@@ -406,6 +406,12 @@ export const SKILL_PARAM_REGISTRY = [
     { key: "hangmanTimer",     label: "Hangman's Gambit — Timer",        group: "Hangman's Gambit",  valueTypes: ["percent", "absolute"], unit: "s",  base: 120,    dynamicBase: true, clampMin: 30,   clampMax: 1200,   integer: true },
     { key: "mindMinePenalty",  label: "Mind Mine — Incorrect Block Penalty", group: "Mind Mine", valueTypes: ["percent", "absolute"], unit: "s", base: 10,  clampMin: 0,    clampMax: 120,    integer: true, lowerIsBetter: true },
     { key: "mindMineTimer",    label: "Mind Mine — Timer",        group: "Mind Mine",         valueTypes: ["percent", "absolute"], unit: "s",  base: 120,    dynamicBase: true, clampMin: 30,   clampMax: 1200,   integer: true },
+    { key: "logicDiveTimer",   label: "Logic Dive — Timer",               group: "Logic Dive",        valueTypes: ["percent", "absolute"], unit: "s",  base: 240,    dynamicBase: true, clampMin: 30,   clampMax: 1200,   integer: true },
+    { key: "logicDiveAccel",   label: "Logic Dive — Acceleration",        group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.25, clampMax: 4,      integer: false },
+    { key: "logicDiveSpeed",   label: "Logic Dive — Top Speed",           group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.4,  clampMax: 2,      integer: false },
+    { key: "logicDiveTurn",    label: "Logic Dive — Turning",             group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.25, clampMax: 4,      integer: false },
+    { key: "logicDiveJump",    label: "Logic Dive — Jump Power",          group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.5,  clampMax: 2,      integer: false },
+    { key: "logicDiveLife",    label: "Logic Dive — Life",                group: "Logic Dive",        valueTypes: ["percent", "absolute"], unit: "hp", base: 5,      dynamicBase: true, clampMin: 1, clampMax: 9, integer: true },
     { key: "scrumTimer",       label: "Scrum Debate — Timer",        group: "Scrum Debate",      valueTypes: ["percent", "absolute"], unit: "ms", base: 180000, dynamicBase: true, clampMin: 30000, clampMax: 600000, integer: true },
     { key: "scrumHealth",      label: "Scrum Debate — Your Health",  group: "Scrum Debate",      valueTypes: ["percent", "absolute"], unit: "hp", base: 3,      clampMin: 1,      clampMax: 99,     integer: true },
     { key: "qthTimer",         label: "Question Truth — Timer",        group: "Question Truth",    valueTypes: ["percent", "absolute"], unit: "s",  base: 0,      dynamicBase: true, clampMin: 0,    clampMax: 1200,   integer: true },
@@ -662,6 +668,16 @@ const DEFAULT_SKILLS = [
       description: "Increases the chance of characters being swayed to the Disgust emotion by 25%." },
     { id: "custom_skill_def_cringelord", name: "Cringelord", rarity: "N", skillPointCost: 2, cost: 8, effects: [_fx("emotion_embarrassment", "percent", 25)],
       description: "Increases the chance of characters being swayed to the Embarrassment emotion by 25%." },
+
+    // --- DR2's Logic Dive skills.
+    { id: "custom_skill_def_shred_guitar", name: "Shred Guitar", rarity: "R", skillPointCost: 5, cost: 20, effects: [_fx("logicDiveAccel", "percent", 50)],
+      description: "Increases your acceleration in Logic Dive." },
+    { id: "custom_skill_def_clock_up", name: "Clock Up", rarity: "R", skillPointCost: 5, cost: 20, effects: [_fx("logicDiveSpeed", "percent", 20)],
+      description: "Increases your top speed in Logic Dive." },
+    { id: "custom_skill_def_maneuver", name: "Maneuver", rarity: "R", skillPointCost: 5, cost: 20, effects: [_fx("logicDiveTurn", "percent", 40)],
+      description: "Increases your turning power in Logic Dive." },
+    { id: "custom_skill_def_moonsault", name: "Moonsault", rarity: "R", skillPointCost: 5, cost: 20, effects: [_fx("logicDiveJump", "percent", 30)],
+      description: "Increases your jumping power in Logic Dive." },
 ];
 
 // Default cast skills are seeded into customSkills but are treated as BASE skills:
