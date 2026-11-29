@@ -527,6 +527,40 @@ body.dangan-trial-active .dgn-controls-grid .dangan-trial-start-btn:active {
     background: rgba(var(--dgn-neon-rgb), 0.32) !important;
 }
 
+/* Speak — a chip per character; one click makes them reply */
+body.dangan-trial-active .dgn-speak-grid {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-speak-chip {
+    background: transparent;
+    color: var(--dgn-neon);
+    border: 1.5px solid var(--dgn-neon);
+    border-radius: 0;
+    padding: 5px 9px;
+    font: 500 9px 'Orbitron', sans-serif;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    box-shadow: 0 0 6px var(--dgn-neon-faint), inset 0 0 8px rgba(var(--dgn-neon-rgb), 0.08);
+    transition: background 0.15s ease, box-shadow 0.15s ease, color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+body.dangan-trial-active .dgn-speak-chip:hover {
+    background: rgba(var(--dgn-neon-rgb), 0.18);
+    color: #fff;
+    box-shadow: 0 0 14px var(--dgn-neon), inset 0 0 12px rgba(var(--dgn-neon-rgb), 0.25);
+    transform: translateY(-1px);
+}
+body.dangan-trial-active .dgn-speak-chip:active { transform: translateY(0); background: rgba(var(--dgn-neon-rgb), 0.32); }
+body.dangan-trial-active .dgn-speak-chip.is-any { border-style: dashed; }
+body.dangan-trial-active .dgn-speak-chip.is-speaker { color: #fff; background: rgba(var(--dgn-neon-rgb), 0.22); }
+body.dangan-trial-active .dgn-speak-grid.busy .dgn-speak-chip { opacity: 0.35; pointer-events: none; }
+body.dangan-trial-active .dgn-speak-grid.busy::after {
+    content: "…"; width: 100%; text-align: center; color: var(--dgn-neon); font: 500 12px 'Orbitron', sans-serif; letter-spacing: 0.3em;
+}
+
 body.dangan-trial-active .dgn-controls-footer {
     margin: 10px -18px -12px;
     padding: 8px 10px 10px;

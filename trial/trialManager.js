@@ -108,6 +108,7 @@ export function createTrialManager(deps) {
         onStartLogicDive,
         onStartPsycheTaxi,
         onStartClosingArgument,
+        onForceReply, // optional — (name|null) => void; makes that member reply (no name: whoever's next)
         getEquippedSkillsSnapshot,
         resolveSkillParam = (_key, base) => base,
         rollBiasedEmotion = (emotion) => emotion,
@@ -2765,6 +2766,11 @@ ${historyText}
                         </div>
                         <div class="dgn-suspects-grid dangan-context-suspects"></div>
                     </div>
+                    ${isGroupChat() ? `
+                    <div class="dgn-trial-section dgn-trial-section--speak">
+                        <h3 class="dgn-trial-section-title">Speak</h3>
+                        <div id="dangan-speak-grid" class="dgn-speak-grid" role="group" aria-label="Make a character reply"></div>
+                    </div>` : ''}
                     <div class="dgn-trial-section dgn-trial-section--controls">
                         <h3 class="dgn-trial-section-title">Controls</h3>
                         <div class="dgn-controls-loading" aria-live="polite" aria-label="Loading controls">
@@ -2899,10 +2905,53 @@ ${historyText}
             };
         }
 
+        // SPEAK: one click makes that character reply, instead of opening the
+        // SillyTavern group panel and pressing their talk button. Living,
+        // unmuted classmates only; the first chip lets the chat pick.
+        let speakRenderer = null;
+        let onReplyBusy = null;
+        const speakGrid = notification.querySelector('#dangan-speak-grid');
+        if (speakGrid) {
+            const playerKey = normalizeSeatName(getPlayerName() || '');
+            const renderSpeak = () => {
+                const names = [];
+                for (const m of getChatCardMembers()) {
+                    const n = m?.name;
+                    if (!n || isNonPlayer(n) || isCharacterDead(n) || isCharacterMuted(n)) continue;
+                    if (playerKey && normalizeSeatName(n) === playerKey) continue;
+                    if (!names.some((x) => normalizeSeatName(x) === normalizeSeatName(n))) names.push(n);
+                }
+                const speaker = gcpSlots.length ? gcpSlots[Math.round(gcpCurrentFloat)]?.name : '';
+                speakGrid.replaceChildren();
+                const add = (label, name, title, extra = '') => {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = `dgn-speak-chip${extra}`;
+                    b.textContent = label;
+                    b.title = title;
+                    if (name && speaker && normalizeSeatName(name) === normalizeSeatName(speaker)) b.classList.add('is-speaker');
+                    b.addEventListener('click', () => { if (!speakGrid.classList.contains('busy')) onForceReply?.(name); });
+                    speakGrid.appendChild(b);
+                };
+                add('Anyone', null, 'Let the chat pick who replies next', ' is-any');
+                for (const n of names) add(((n.split(' ')[0] || n)).substring(0, 12), n, `Make ${n} reply`);
+                if (!names.length) speakGrid.classList.add('is-empty'); else speakGrid.classList.remove('is-empty');
+            };
+            speakRenderer = renderSpeak;
+            gcpSeatingListRenderers.add(renderSpeak);
+            renderSpeak();
+            // Locked while a reply is being written (index.js says when).
+            onReplyBusy = (e) => speakGrid.classList.toggle('busy', !!e.detail?.busy);
+            document.addEventListener('dangan-reply-busy', onReplyBusy);
+            speakGrid.classList.toggle('busy', !!window.__danganReplyBusy);
+        }
+
         // Clear the live seating renderer when the panel is removed
         const notifObserver = new MutationObserver(() => {
             if (!document.body.contains(notification)) {
                 if (seatingRenderer) gcpSeatingListRenderers.delete(seatingRenderer);
+                if (speakRenderer) gcpSeatingListRenderers.delete(speakRenderer);
+                if (onReplyBusy) document.removeEventListener('dangan-reply-busy', onReplyBusy);
                 notifObserver.disconnect();
             }
         });

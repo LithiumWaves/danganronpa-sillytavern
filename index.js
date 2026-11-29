@@ -10194,6 +10194,36 @@ const effectLedger = createEffectLedger({
 });
 let generationInProgress = false;
 
+// The Trial Panel's Speak chips lock while a reply is being written.
+let replyBusyTimer = null;
+function setReplyBusy(busy) {
+    if (window.__danganReplyBusy === busy) { if (busy) armReplyBusyTimer(); return; }
+    window.__danganReplyBusy = busy;
+    clearTimeout(replyBusyTimer);
+    if (busy) armReplyBusyTimer();
+    document.dispatchEvent(new CustomEvent('dangan-reply-busy', { detail: { busy } }));
+}
+// A reply that never reports back must not leave the chips locked.
+function armReplyBusyTimer() {
+    clearTimeout(replyBusyTimer);
+    replyBusyTimer = setTimeout(() => setReplyBusy(false), 120000);
+}
+
+// Makes a group member reply (no name: whoever the chat picks next), the way
+// the talk button on their card in SillyTavern's group panel does.
+async function forceTrialReply(name) {
+    if (window.__danganReplyBusy) return;
+    const who = String(name || "").replace(/"/g, '\\"').trim();
+    const cmd = who ? `/trigger await=false "${who}"` : "/trigger await=false";
+    setReplyBusy(true);
+    try {
+        await executeSlashCommandsWithOptions(cmd, { handleParserErrors: true });
+    } catch (err) {
+        console.warn("[Dangan][Trial] Force reply failed:", err);
+        setReplyBusy(false);
+    }
+}
+
 function getLedgerRefForElement(msgEl) {
     const ctx = window.SillyTavern?.getContext?.();
     const mesId = Number(msgEl?.getAttribute?.("mesid"));
@@ -10316,6 +10346,7 @@ let rescanV3CMessages = null;
 
 function onGenerationFinished() {
     generationInProgress = false;
+    setReplyBusy(false);
     // Markers held back while the message streamed (School Regulations) apply now.
     setTimeout(() => { try { rescanV3CMessages?.(); } catch (e) { console.warn("[Dangan] rescan failed:", e); } }, 0);
     const ctx = window.SillyTavern?.getContext?.();
@@ -17616,6 +17647,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                 }
             },
             onStartClosingArgument: () => { void startClosingArgument(); },
+            onForceReply: (name) => { void forceTrialReply(name); },
             onStartLogicDive: async () => {
                 if (!logicDiveController) return;
                 // Three questions from the trial so far (the case truth keeps
@@ -17874,7 +17906,7 @@ STATEMENT: <third statement>`;
         // Message effects: track generations, and take back what a swiped,
         // deleted or edited message did.
         eventSource.on(event_types.GENERATION_STARTED, (type, _options, dryRun) => {
-            if (!dryRun && type !== "quiet") generationInProgress = true;
+            if (!dryRun && type !== "quiet") { generationInProgress = true; setReplyBusy(true); }
             // Catch streaming turned back on, or settings that loaded late.
             if (!dryRun && getMonopadSetting("vnModeEnabled")) syncStStreamingForVn(true);
             // Right before the prompt is built, so trials starting or ending
