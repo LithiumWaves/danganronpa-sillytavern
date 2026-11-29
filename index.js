@@ -16084,7 +16084,15 @@ debugSTGlobals();
     vfxCleanup = initVfxSystem();
     initEmotionFontsSystem();
     initSpriteManager({ getPlayerTarget: getPlayerSpriteTarget });
-    initMugshotGenerator({ getPlayerTarget: getPlayerSpriteTarget });
+    initMugshotGenerator({
+        getPlayerTarget: getPlayerSpriteTarget,
+        // Style (background, frame, size, overlay, crop) and per-character
+        // crop / expression overrides, kept in the extension settings.
+        getStyle: () => getMonopadSetting("mugshotStyle") || {},
+        saveStyle: (v) => setMonopadSetting("mugshotStyle", v),
+        getOverrides: () => getMonopadSetting("mugshotOverrides") || {},
+        saveOverrides: (v) => setMonopadSetting("mugshotOverrides", v),
+    });
     initDeathPortraitGenerator({ getPlayerTarget: getPlayerSpriteTarget });
     setExpressionTarget(() => trialManager?.getGcpSpeakerImg?.() ?? document.getElementById('expression-image'));
     setEmotionBiasResolver(rollBiasedEmotion);
