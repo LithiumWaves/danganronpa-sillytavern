@@ -71,36 +71,49 @@ function buildStyles() {
     -webkit-mask: radial-gradient(ellipse at 50% 55%, transparent 45%, #000 80%); mask: radial-gradient(ellipse at 50% 55%, transparent 45%, #000 80%);
     backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
 
-/* Bottom bar */
-.pt-bar { position: absolute; left: 3%; right: 3%; bottom: 2.4%; height: 30px; display: flex; align-items: center; gap: 10px; }
-.pt-bar .pt-ico { width: 16px; height: 18px; background: repeating-linear-gradient(180deg, var(--pt-cyan) 0 2px, transparent 2px 4px); box-shadow: 0 0 6px rgba(79,230,255,.6); }
-.pt-tag { font: 700 11px/1 ${HUD_FONT}; letter-spacing: 1px; color: var(--pt-pink); text-shadow: 0 0 6px rgba(255,79,184,.8); }
-.pt-time { font: 400 clamp(13px, 1.7vw, 18px)/1 ${MONO}; color: #cfefff; letter-spacing: 1px; min-width: 9ch; text-align: right;
-    text-shadow: 0 0 6px rgba(79,200,255,.9); padding: 4px 10px; background: rgba(4,10,30,.55); border-radius: 3px; }
+/* Bottom bar: dark slanted panels joined by thin neon rails */
+.pt-bar { position: absolute; left: 3.5%; right: 3.5%; bottom: 3%; height: clamp(26px, 4.4vh, 38px); display: flex; align-items: center; gap: 0; }
+.pt-panel { height: 100%; display: flex; align-items: center; gap: clamp(8px, 1.4vw, 18px); padding: 0 clamp(10px, 1.6vw, 22px);
+    background: linear-gradient(180deg, rgba(8,14,44,.82), rgba(4,8,28,.7)); border-top: 1px solid rgba(110,210,255,.28); border-bottom: 1px solid rgba(110,210,255,.18);
+    clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); box-shadow: inset 0 0 14px rgba(40,120,255,.18); }
+.pt-panel.pt-left { flex: 0 0 auto; clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%); }
+.pt-panel.pt-mid { flex: 0 0 auto; min-width: 22%; justify-content: space-between; }
+.pt-ico { display: block; width: clamp(12px, 1.3vw, 18px); height: 62%;
+    background: repeating-linear-gradient(180deg, #7ae8ff 0 2px, transparent 2px 4px); filter: drop-shadow(0 0 3px #3fc8ff); }
+.pt-ico.pt-wide { width: clamp(34px, 5vw, 70px); height: 60%; background: repeating-linear-gradient(180deg, #7ae8ff 0 2px, transparent 2px 4px);
+    -webkit-mask: linear-gradient(90deg, transparent, #000 40%); mask: linear-gradient(90deg, transparent, #000 40%); }
+.pt-tag { font: 800 clamp(9px, 1.05vw, 13px)/1 "Arial Black", ${HUD_FONT}; letter-spacing: .5px; color: #ff5ac4; text-shadow: 0 0 6px rgba(255,79,184,.9); }
+.pt-time { font: 400 clamp(13px, 1.75vw, 21px)/1 "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #c8f2ff; letter-spacing: 1.5px; min-width: 9ch; text-align: right;
+    text-shadow: 0 0 6px rgba(79,200,255,.95), 0 0 1px #fff; font-variant-numeric: tabular-nums; }
 .pt-time.pt-pen { color: #ff6a8a; text-shadow: 0 0 6px #ff1a4a; }
-.pt-rails { flex: 1; height: 8px; border-top: 2px solid var(--pt-rail); border-bottom: 2px solid var(--pt-rail); opacity: .85; box-shadow: 0 0 6px rgba(63,200,255,.7), inset 0 0 6px rgba(63,200,255,.5); }
-.pt-rails.pt-short { flex: 0 0 12%; }
-.pt-phase { font: 400 clamp(14px, 1.9vw, 20px)/1 ${HUD_FONT}; color: #fff; letter-spacing: 1px; min-width: 3ch; text-shadow: 0 0 6px rgba(200,230,255,.8); }
-.pt-steps { width: 34px; height: 16px; background: linear-gradient(90deg, transparent 0 4px, var(--pt-rail) 4px 6px, transparent 6px 10px, var(--pt-rail) 10px 12px, transparent 12px 16px, var(--pt-rail) 16px 18px, transparent 18px); opacity: .8; }
+.pt-rails { flex: 1; height: 9px; position: relative; margin: 0 -2px; }
+.pt-rails::before, .pt-rails::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: #6ad8ff; box-shadow: 0 0 6px #2ab0ff, 0 0 2px #fff; }
+.pt-rails::before { top: 0; } .pt-rails::after { bottom: 0; }
+.pt-rails.pt-short { flex: 0 0 9%; }
+.pt-phase { font: 300 clamp(17px, 2.3vw, 27px)/1 "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #f4fbff; letter-spacing: 2px; text-shadow: 0 0 6px rgba(140,210,255,.9); }
 
 /* Speedometer + Influence */
-.pt-gauge { position: absolute; right: 7.5%; bottom: 6%; width: clamp(96px, 15vw, 150px); aspect-ratio: 1; }
-.pt-gauge svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 4px rgba(79,230,255,.6)); }
-.pt-speed { position: absolute; left: 0; right: 0; top: 34%; text-align: center; font: 400 clamp(22px, 3.6vw, 40px)/1 ${HUD_FONT}; color: #d8f6ff; text-shadow: 0 0 8px #2ab8ff; }
-.pt-kmh { position: absolute; left: 0; right: 0; top: 60%; text-align: center; font: 400 9px/1 ${HUD_FONT}; color: #aee8ff; }
+.pt-gauge { position: absolute; right: 6.5%; bottom: 5.5%; width: clamp(104px, 15.5vw, 170px); aspect-ratio: 1; }
+.pt-gauge svg { width: 100%; height: 100%; overflow: visible; }
+.pt-speed { position: absolute; left: 0; right: 0; top: 33%; text-align: center; font: 200 clamp(24px, 3.9vw, 46px)/1 "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color: #e4f8ff; letter-spacing: -1px; text-shadow: 0 0 8px #2ab8ff, 0 0 2px #fff; font-variant-numeric: tabular-nums; }
+.pt-kmh { position: absolute; left: 0; right: 0; top: 60%; text-align: center; font: 400 clamp(8px, .9vw, 11px)/1 "Segoe UI", Arial, sans-serif; color: #9fe2ff; letter-spacing: .5px; }
 
-/* The question */
-.pt-q { position: absolute; left: 50%; top: 4.5%; transform: translateX(-50%); width: min(92vw, 900px); text-align: center; pointer-events: none; }
-.pt-line { display: flex; justify-content: center; flex-wrap: nowrap; gap: 0; margin: 2px 0; }
-.pt-c { display: inline-flex; align-items: center; justify-content: center; width: clamp(12px, 2.05vw, 22px); height: clamp(16px, 2.5vw, 26px);
-    font: 700 clamp(14px, 2.3vw, 25px)/1 ${MONO}; color: #fff; text-shadow: 0 0 5px #ff3ab0, 0 0 2px #ff3ab0; }
-.pt-c.pt-sp { width: clamp(8px, 1.2vw, 13px); }
-.pt-c.pt-box::before { content: ""; width: 78%; height: 74%; border: 2px solid #ff4fb8; border-radius: 2px; box-shadow: 0 0 5px #ff4fb8, inset 0 0 4px rgba(255,79,184,.6); background: rgba(40,0,30,.25); }
+/* The question: one slot per letter, rounded bold letters in pink neon */
+.pt-q { position: absolute; left: 50%; top: 4.5%; transform: translateX(-50%); width: min(94vw, 980px); text-align: center; pointer-events: none; }
+.pt-line { display: flex; justify-content: center; flex-wrap: nowrap; gap: 0; margin: 3px 0; }
+.pt-c { position: relative; display: inline-flex; align-items: center; justify-content: center; width: clamp(13px, 2.15vw, 25px); height: clamp(18px, 2.9vw, 32px);
+    font: 900 clamp(15px, 2.45vw, 28px)/1 "Arial Rounded MT Bold", "Varela Round", "Nunito", "Trebuchet MS", "Segoe UI", sans-serif; color: #fff;
+    -webkit-text-stroke: 1px #ff4fb8; paint-order: stroke fill;
+    text-shadow: 0 0 2px #ff4fb8, 0 0 7px #ff3ab0, 0 0 14px rgba(255,58,176,.55); }
+.pt-c.pt-sp { width: clamp(9px, 1.3vw, 15px); }
+.pt-c.pt-box::before { content: ""; width: 80%; height: 76%; border: 2px solid #ff5ac4; border-radius: 3px;
+    box-shadow: 0 0 6px #ff3ab0, inset 0 0 5px rgba(255,79,184,.65); background: linear-gradient(180deg, rgba(60,0,40,.35), rgba(20,0,20,.2)); }
 .pt-c.pt-new { animation: ptLetter .55s ease-out; }
-@keyframes ptLetter { 0% { transform: scale(1.9); opacity: 0; filter: brightness(3); } 40% { opacity: 1; } 100% { transform: none; filter: none; } }
-.pt-q.pt-done .pt-c { color: #ffd23a; text-shadow: 0 0 0 transparent; -webkit-text-stroke: 1px #5a1400; paint-order: stroke fill;
-    background: linear-gradient(180deg, #ffe87a 20%, #ff9a1a 70%, #ff5a0a); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
-    filter: drop-shadow(0 1px 0 #3a0a00) drop-shadow(0 0 3px rgba(255,120,30,.7)); }
+@keyframes ptLetter { 0% { transform: scale(2); opacity: 0; filter: brightness(3); } 40% { opacity: 1; } 100% { transform: none; filter: none; } }
+.pt-q.pt-done .pt-c { color: #ffb21e; -webkit-text-stroke: 2px #6a1000; text-shadow: none;
+    background: linear-gradient(180deg, #fff27a 15%, #ffb21e 55%, #ff6a0a 90%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 2px 0 #3a0600) drop-shadow(0 0 4px rgba(255,120,30,.6)); }
 .pt-q.pt-done { animation: ptDone .5s ease-out; }
 @keyframes ptDone { 0% { transform: translateX(-50%) scale(1.06); filter: brightness(2); } 100% { transform: translateX(-50%); } }
 .pt-spark { position: absolute; width: 10px; height: 10px; pointer-events: none; background: radial-gradient(circle, #fff 0 30%, transparent 70%); animation: ptSpark .7s ease-out forwards; }
@@ -223,21 +236,30 @@ function gaugeSvg() {
         ticks += `<line x1="${50 + Math.cos(a) * r0}" y1="${50 + Math.sin(a) * r0}" x2="${50 + Math.cos(a) * r1}" y2="${50 + Math.sin(a) * r1}" stroke="#8fe8ff" stroke-width="${big ? 1.4 : 0.7}"/>`;
     }
     return `<svg viewBox="0 0 100 100">
-        <circle cx="50" cy="50" r="38" fill="rgba(4,10,34,.55)" stroke="rgba(79,230,255,.35)" stroke-width="1"/>
-        ${ticks}
-        <path class="pt-needle" d="" stroke="#bff4ff" stroke-width="2.2" fill="none" stroke-linecap="round" opacity=".9"/>
-        <path d="${arcPath(1)}" stroke="rgba(255,79,184,.18)" stroke-width="5" fill="none" stroke-linecap="round"/>
-        <path class="pt-life" d="${arcPath(1)}" stroke="#ff4fb8" stroke-width="4.5" fill="none" stroke-linecap="round" style="filter:drop-shadow(0 0 3px #ff4fb8)"/>
-        <path class="pt-life2" d="${arcPath(1, 30.5)}" stroke="#bfff5a" stroke-width="1.4" fill="none" opacity=".8"/>
-        <path class="pt-star" d="" fill="#5aff7a" style="filter:drop-shadow(0 0 3px #5aff7a)"/>
-        <text x="${50 + Math.cos(2.6) * 35}" y="${50 + Math.sin(2.6) * 35 + 3}" fill="#ff4fb8" font-size="7" font-family="Arial" text-anchor="middle">E</text>
-        <text x="${50 + Math.cos(-0.72) * 41 + 4}" y="${50 + Math.sin(-0.72) * 41 + 2}" fill="#ff4fb8" font-size="7" font-family="Arial">F</text>
-        <path d="M${50 + Math.cos(-0.82) * 41} ${50 + Math.sin(-0.82) * 41 - 1} l-2.4 -2.4 a1.6 1.6 0 0 1 2.4 -2 a1.6 1.6 0 0 1 2.4 2 z" fill="#ff4fb8"/>
+        <defs>
+            <radialGradient id="ptDial" cx="50%" cy="42%" r="60%"><stop offset="0" stop-color="#16285a" stop-opacity=".85"/><stop offset=".7" stop-color="#070c26" stop-opacity=".85"/><stop offset="1" stop-color="#03051a" stop-opacity=".9"/></radialGradient>
+            <filter id="ptGlow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        </defs>
+        <circle cx="50" cy="50" r="39" fill="url(#ptDial)"/>
+        <circle cx="50" cy="50" r="46.5" fill="none" stroke="rgba(80,200,255,.35)" stroke-width=".6"/>
+        <g filter="url(#ptGlow)">${ticks}
+        <path d="${arcPath(1, 46.5, 120, 330)}" stroke="#4fd8ff" stroke-width="1.2" fill="none" opacity=".85"/>
+        <path class="pt-needle" d="" stroke="#e8fbff" stroke-width="2.4" fill="none" stroke-linecap="round"/></g>
+        <circle cx="50" cy="50" r="27" fill="none" stroke="rgba(80,200,255,.25)" stroke-width=".6"/>
+        <path d="${arcPath(1)}" stroke="rgba(255,79,184,.16)" stroke-width="5.5" fill="none" stroke-linecap="round"/>
+        <g filter="url(#ptGlow)">
+            <path class="pt-life" d="${arcPath(1)}" stroke="#ff5ac4" stroke-width="5" fill="none" stroke-linecap="round"/>
+            <path class="pt-life2" d="${arcPath(1, 30.2)}" stroke="#d8ff5a" stroke-width="1.4" fill="none" stroke-dasharray="2.2 1.2"/>
+            <path class="pt-star" d="" fill="#5aff7a"/>
+        </g>
+        <text x="${50 + Math.cos(2.62) * 37}" y="${50 + Math.sin(2.62) * 37 + 3}" fill="#ff5ac4" font-size="7" font-weight="700" font-family="Arial" text-anchor="middle">E</text>
+        <text x="${50 + Math.cos(-0.7) * 42 + 3}" y="${50 + Math.sin(-0.7) * 42 + 3}" fill="#ff5ac4" font-size="7" font-weight="700" font-family="Arial">F</text>
+        <path d="M${50 + Math.cos(-0.86) * 42} ${50 + Math.sin(-0.86) * 42 + 0.5} l-2.6 -2.6 a1.7 1.7 0 0 1 2.6 -2.2 a1.7 1.7 0 0 1 2.6 2.2 z" fill="#ff5ac4"/>
     </svg>`;
 }
 // The Influence arc runs from 150° (E) clockwise to -45° (F), at radius 35.
-function arcPath(frac, r = 35) {
-    const a0 = 150 * Math.PI / 180, span = (360 - 150 - 45) * Math.PI / 180;
+function arcPath(frac, r = 35, from = 150, span0 = 165) {
+    const a0 = from * Math.PI / 180, span = span0 * Math.PI / 180;
     const a1 = a0 + span * Math.max(0.0001, Math.min(1, frac));
     const p = (a) => `${(50 + Math.cos(a) * r).toFixed(2)} ${(50 + Math.sin(a) * r).toFixed(2)}`;
     return `M${p(a0)} A${r} ${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${p(a1)}`;
@@ -310,9 +332,10 @@ export function createPsycheTaxiController({
                 <div class="pt-answers"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg></div>
                 <div class="pt-gauge">${gaugeSvg()}<div class="pt-speed">0</div><div class="pt-kmh">Km/h</div></div>
                 <div class="pt-bar">
-                    <i class="pt-ico"></i><span class="pt-tag">TIME</span><span class="pt-time">${fmtTaxiTime(game.timeLeft)}</span>
-                    <i class="pt-rails pt-short"></i><span class="pt-tag">PHASE</span><span class="pt-phase">1/${qs.length}</span>
-                    <i class="pt-rails"></i><i class="pt-steps"></i>
+                    <div class="pt-panel pt-left"><i class="pt-ico"></i><span class="pt-tag">TIME</span><span class="pt-time">${fmtTaxiTime(game.timeLeft)}</span></div>
+                    <i class="pt-rails pt-short"></i>
+                    <div class="pt-panel pt-mid"><span class="pt-tag">PHASE</span><span class="pt-phase">1/${qs.length}</span></div>
+                    <i class="pt-rails"></i><i class="pt-ico pt-wide"></i>
                 </div>
                 <div class="pt-touch">
                     <div><button type="button" data-k="left">◀</button><button type="button" data-k="right">▶</button></div>
@@ -456,7 +479,7 @@ export function createPsycheTaxiController({
                 speedEl.textContent = String(kmh);
                 const f = game.life / game.life0;
                 lifeEl.setAttribute("d", arcPath(f));
-                life2El.setAttribute("d", arcPath(f, 30.5));
+                life2El.setAttribute("d", arcPath(f, 30.2));
                 const a = (150 + (360 - 195) * Math.max(0.0001, f)) * Math.PI / 180;
                 const sx = 50 + Math.cos(a) * 35, sy = 50 + Math.sin(a) * 35;
                 starEl.setAttribute("d", `M${sx} ${sy - 3.2} L${sx + 1} ${sy - 1} L${sx + 3.2} ${sy - 1} L${sx + 1.4} ${sy + 0.6} L${sx + 2} ${sy + 3} L${sx} ${sy + 1.6} L${sx - 2} ${sy + 3} L${sx - 1.4} ${sy + 0.6} L${sx - 3.2} ${sy - 1} L${sx - 1} ${sy - 1} Z`);
