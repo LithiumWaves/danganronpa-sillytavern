@@ -7887,9 +7887,6 @@ function caseTruthFor(purpose, opts = {}) {
 
 const TRIAL_RESULTS_SFX = {
     tick: "ui/count-up.wav",
-    cursor: "ui/sfx_hover.mp3",
-    open: "ui/sfx_open.mp3",
-    next: "ui/sfx_click.mp3",
     stamp: "minigames/submission.wav",
 };
 let trialResultsTickAt = 0;

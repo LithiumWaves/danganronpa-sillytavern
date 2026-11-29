@@ -94,8 +94,8 @@ export function createTrialResultsController({
                 </div>
                 <div class="dtr-footer">
                     <span class="dtr-prompts">
-                        <button type="button" class="dtr-btn dtr-next"><span class="dtr-glyph">✕</span>Next</button>
-                        <button type="button" class="dtr-btn dtr-detail-btn"><span class="dtr-glyph dtr-glyph-sq">▢</span>Details</button>
+                        <button type="button" class="dtr-btn dtr-next">Next</button>
+                        <button type="button" class="dtr-btn dtr-detail-btn">Details</button>
                     </span>
                 </div>
             </div></div>
