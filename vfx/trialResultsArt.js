@@ -68,6 +68,12 @@ const ICONS = {
             <path d="M10 22L26 18M54 22L38 18M32 7v7M32 37v-8M15 12l12 5M49 12l-12 5"/></g>
         <rect x="27" y="30" width="10" height="3" rx="1.5" fill="#fff"/>
         ${word("Dive", { y: 50, stroke: "#0d4a14" })}`,
+    // A yellow car from behind on a neon road.
+    taxi: () => `<path d="M6 44L26 14h12l20 30z" fill="#1a1440"/><path d="M6 44L26 14M58 44L38 14" stroke="#3fe8ff" stroke-width="2"/>
+        <path d="M32 18v6M32 30v6" stroke="#ff4fb8" stroke-width="1.6"/>
+        <g stroke="#6b4a00" stroke-width="1.3"><rect x="18" y="28" width="28" height="11" rx="3" fill="#ffd21e"/><rect x="22" y="23" width="20" height="7" rx="2" fill="#e0a812"/></g>
+        <rect x="20" y="32" width="5" height="2.4" fill="#ff2a2a"/><rect x="39" y="32" width="5" height="2.4" fill="#ff2a2a"/>
+        ${word("Taxi", { y: 50, stroke: "#5a0d45" })}`,
     // A blue round badge with a question mark.
     question: () => `<circle cx="32" cy="24" r="17" fill="#2f6fe0" stroke="#0e2a6b" stroke-width="1.6"/>
         <circle cx="32" cy="24" r="12" fill="none" stroke="#9fd0ff" stroke-width="1.4"/>

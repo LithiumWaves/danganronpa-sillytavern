@@ -41,6 +41,29 @@ export const TrialPhases = {
     POST_VERDICT: 'post_verdict',
 };
 
+// Keep the Trial Panel's body above the dialogue box and the typing bar:
+// measure where they start (when they sit under the panel) and cap the body
+// there, so it scrolls instead of running under them. The panel can be
+// dragged, so this follows its real position.
+export function fitTrialPanel() {
+    const panel = document.getElementById('dangan-trial-pre-debate-notif');
+    const body = panel?.querySelector('.dangan-trial-notif-body');
+    if (!panel || !body) return;
+    const pr = panel.getBoundingClientRect();
+    const top = body.getBoundingClientRect().top;
+    let limit = window.innerHeight;
+    for (const el of [document.querySelector('#dangan-vn-overlay .dangan-vn-frame'), document.getElementById('send_form')]) {
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height || r.right <= pr.left || r.left >= pr.right || r.top <= top) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+        limit = Math.min(limit, r.top);
+    }
+    const max = `${Math.max(120, Math.floor(limit - top - 8))}px`;
+    if (panel.style.getPropertyValue('--dgn-trial-panel-max') !== max) panel.style.setProperty('--dgn-trial-panel-max', max);
+}
+
 export function createTrialManager(deps) {
     const {
         extensionName,
@@ -83,6 +106,7 @@ export function createTrialManager(deps) {
         onStartScrumDebate,
         onStartMindMine,
         onStartLogicDive,
+        onStartPsycheTaxi,
         onStartClosingArgument,
         getEquippedSkillsSnapshot,
         resolveSkillParam = (_key, base) => base,
@@ -1486,7 +1510,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                     document.documentElement.style.setProperty('--dgn-input-height', `${distFromBottom}px`);
                 }
             };
-            inputResizeObserver = new ResizeObserver(updateInputHeight);
+            inputResizeObserver = new ResizeObserver(() => { updateInputHeight(); fitTrialPanel(); });
             inputResizeObserver.observe(sendForm);
             inputWindowResizeHandler = updateInputHeight;
             window.addEventListener('resize', inputWindowResizeHandler);
@@ -1494,7 +1518,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             // ST's flex layout can move #send_form vertically without resizing it
             // (e.g. on chat scroll, sidebar toggles, attachment drawer). Poll so
             // the dialogue's bottom stays glued to the input's actual top edge.
-            inputPollIntervalId = setInterval(updateInputHeight, 250);
+            inputPollIntervalId = setInterval(() => { updateInputHeight(); fitTrialPanel(); }, 250);
             // Defer the first measurement until after the browser has applied
             // the body class change and re-laid out — otherwise rect.top can
             // reflect the pre-trial #sheld height (overworld 100px cap) and the
@@ -2754,6 +2778,7 @@ ${historyText}
                             <button id="dangan-start-scrum-btn"    class="dangan-trial-start-btn" style="display:none">Start Scrum Debate</button>
                             <button id="dangan-start-mindmine-btn" class="dangan-trial-start-btn" style="display:none">Start Mind Mine</button>
                             <button id="dangan-start-logicdive-btn" class="dangan-trial-start-btn" style="display:none">Start Logic Dive</button>
+                            <button id="dangan-start-psychetaxi-btn" class="dangan-trial-start-btn" style="display:none">Start Psyche Taxi</button>
                             <button id="dangan-start-aa-btn"      class="dangan-trial-start-btn" style="display:none">Start Argument Armament</button>
                             <button id="dangan-start-qtime-btn"    class="dangan-trial-start-btn" style="display:none">Start Question Time</button>
                             <button id="dangan-start-qtruth-btn"   class="dangan-trial-start-btn" style="display:none">Start Question Truth</button>
@@ -2974,6 +2999,10 @@ ${historyText}
         notification.querySelector('#dangan-start-logicdive-btn').onclick = () => {
             notification.remove();
             onStartLogicDive?.();
+        };
+        notification.querySelector('#dangan-start-psychetaxi-btn').onclick = () => {
+            notification.remove();
+            onStartPsycheTaxi?.();
         };
         notification.querySelector('#dangan-start-choosing-btn').onclick = async () => {
             notification.remove();

@@ -389,9 +389,10 @@ function clean(s) {
 }
 
 // `/logicdive q1=… a1=*right|wrong` → the same shape.
-export function questionsFromArgs(args = {}) {
+// Up to `max` questions (Logic Dive 3, Psyche Taxi 4).
+export function questionsFromArgs(args = {}, max = 3) {
     const out = [];
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= max; i++) {
         const q = String(args[`q${i}`] || "").trim();
         const a = String(args[`a${i}`] || "").split("|").map((x) => x.trim()).filter(Boolean);
         if (!q || a.length < 2) continue;

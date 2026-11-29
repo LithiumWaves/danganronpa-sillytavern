@@ -656,6 +656,7 @@
                             <button class="bgm-tracks-subtab" data-subtab="trial-rebuttal">REBUTTAL SHOWDOWN</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-mindmine">MIND MINE</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-logicdive">LOGIC DIVE</button>
+                            <button class="bgm-tracks-subtab" data-subtab="trial-psychetaxi">PSYCHE TAXI</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-closing">CLOSING ARGUMENT</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-interjection">INTERJECTION</button>
                             <button class="bgm-tracks-subtab" data-subtab="trial-suspect-choice">SUSPECT CHOICE</button>
@@ -722,6 +723,14 @@
                             <div class="investigation-tracks-wrap">
                                 <div id="trial-logicdive-tracks-list" class="investigation-tracks-list"></div>
                                 <div id="trial-logicdive-selected-list" class="investigation-selected-list">
+                                    <div class="investigation-selected-empty">NONE SELECTED</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="bgm-tracks-subpanel" data-subtab="trial-psychetaxi">
+                            <div class="investigation-tracks-wrap">
+                                <div id="trial-psychetaxi-tracks-list" class="investigation-tracks-list"></div>
+                                <div id="trial-psychetaxi-selected-list" class="investigation-selected-list">
                                     <div class="investigation-selected-empty">NONE SELECTED</div>
                                 </div>
                             </div>
@@ -1571,7 +1580,7 @@
                     <div class="settings-item">
                         <div class="settings-text">
                             <span class="settings-label">Trial minigames use the case</span>
-                            <div class="settings-note">Hangman's Gambit, Question Time, Question Truth, Mind Mine and Argument Armament are built from what really happened, and the vote's right answer is the real killer. Debates (Non-Stop, Mass Panic, Scrum, Rebuttal) never are, so you can still steer them wrong.</div>
+                            <div class="settings-note">Hangman's Gambit, Question Time, Question Truth, Mind Mine, Logic Dive, Psyche Taxi and Argument Armament are built from what really happened, and the vote's right answer is the real killer. Debates (Non-Stop, Mass Panic, Scrum, Rebuttal) never are, so you can still steer them wrong.</div>
                         </div>
                         <button type="button" class="settings-toggle" data-setting="trialUseCaseTruth"></button>
                     </div>
@@ -2251,6 +2260,18 @@
 
                     <div class="settings-item">
                         <div class="settings-text">
+                            <label class="settings-label" for="dangan_psychetaxi_line_source">Psyche Taxi</label>
+                        </div>
+                        <select id="dangan_psychetaxi_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_psychetaxi_profile" class="settings-select settings-profile-only is-hidden" aria-label="Psyche Taxi connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
                             <label class="settings-label" for="dangan_closing_line_source">Closing Argument</label>
                         </div>
                         <select id="dangan_closing_line_source" class="settings-select">
@@ -2388,6 +2409,16 @@
                             <textarea id="dangan_logicdive_prompt_template" class="settings-prompt-textarea" data-setting="logicDivePromptTemplate" data-template-key="logicDive" rows="16" spellcheck="false"></textarea>
                             <div class="settings-prompt-actions">
                                 <button type="button" class="settings-small-button settings-prompt-reset" data-setting="logicDivePromptTemplate" data-template-key="logicDive">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT PSYCHE TAXI PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Writes the Psyche Taxi's questions (QUESTION / ANSWER lines, the right answer marked with *). Uses the Psyche Taxi line source. Placeholders: <code>{{count}}</code>, <code>{{playerName}}</code>, <code>{{topic}}</code>, <code>{{goal}}</code>, <code>{{suspects}}</code>, <code>{{caseTruth}}</code>, <code>{{extraContext}}</code></div>
+                            <textarea id="dangan_psychetaxi_prompt_template" class="settings-prompt-textarea" data-setting="psycheTaxiPromptTemplate" data-template-key="psycheTaxi" rows="16" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="psycheTaxiPromptTemplate" data-template-key="psycheTaxi">RESET TO DEFAULT</button>
                             </div>
                         </div>
                     </details>

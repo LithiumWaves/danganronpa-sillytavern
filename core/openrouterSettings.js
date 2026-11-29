@@ -14,6 +14,7 @@ export function createOpenRouterSettingsManager({ extensionName, extension_setti
         const hadMindMineLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "mindMineLineSource");
         const hadClosingArgumentLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "closingArgumentLineSource");
         const hadLogicDiveLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "logicDiveLineSource");
+        const hadPsycheTaxiLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "psycheTaxiLineSource");
         extension_settings[extensionName] ||= {};
         extension_settings[extensionName] = {
             ...defaultSettings,
@@ -80,6 +81,11 @@ export function createOpenRouterSettingsManager({ extensionName, extension_setti
 
         if (!hadLogicDiveLineSource || !["main", "openrouter", "profile"].includes(extension_settings[extensionName].logicDiveLineSource)) {
             extension_settings[extensionName].logicDiveLineSource = generationProvider;
+            settingsChanged = true;
+        }
+
+        if (!hadPsycheTaxiLineSource || !["main", "openrouter", "profile"].includes(extension_settings[extensionName].psycheTaxiLineSource)) {
+            extension_settings[extensionName].psycheTaxiLineSource = generationProvider;
             settingsChanged = true;
         }
 

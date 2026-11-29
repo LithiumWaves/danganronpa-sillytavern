@@ -107,6 +107,8 @@ import { createScrumDebateController, buildTeams as buildScrumTeams } from "./vf
 import { createMindMineController } from "./vfx/mindMine.js";
 import { createLogicDiveController } from "./vfx/logicDive.js";
 import { parseLogicDive, questionsFromArgs, SAMPLE_QUESTIONS as LOGIC_DIVE_SAMPLE, DEFAULT_PHYSICS as LOGIC_DIVE_PHYSICS } from "./vfx/logicDiveCore.js";
+import { createPsycheTaxiController } from "./vfx/psycheTaxi.js";
+import { SAMPLE_QUESTIONS as PSYCHE_TAXI_SAMPLE, DEFAULT_PHYSICS as PSYCHE_TAXI_PHYSICS, TWIN_SIX, DEFAULT_TIME_S as PSYCHE_TAXI_TIME, DEFAULT_LETTERS as PSYCHE_TAXI_LETTERS } from "./vfx/psycheTaxiCore.js";
 import { createClosingArgumentController, resolveComicArt, showExplainModeScreen } from "./vfx/closingArgument.js";
 import { playClosingPlayback } from "./vfx/closingArgumentPlayback.js";
 import { normalizeComic, defaultFinale, narrationScript, buildClosingNote, renderTemplate as renderClosingTemplate, SAMPLE_COMIC_RAW, compileExplanation, buildCondensePrompt, trimNote, explainModeFrom } from "./trial/closingArgument.js";
@@ -181,6 +183,7 @@ let argumentArmamentController   = null;
 let scrumDebateController      = null;
 let mindMineController         = null;
 let logicDiveController        = null;
+let psycheTaxiController       = null;
 let closingArgumentController  = null;
 let rebuttalShowdownController  = null;
 let interjectionRunner          = null;
@@ -364,6 +367,7 @@ const SOURCE_PROFILE_KEYS = {
     scrumDebateLineSource: "scrumDebateProfileId",
     mindMineLineSource: "mindMineProfileId",
     logicDiveLineSource: "logicDiveProfileId",
+    psycheTaxiLineSource: "psycheTaxiProfileId",
     closingArgumentLineSource: "closingArgumentProfileId",
 };
 
@@ -382,6 +386,7 @@ const PROFILE_PICKER_PAIRS = [
     ["dangan_scrum_line_source", "dangan_scrum_profile", "scrumDebateProfileId"],
     ["dangan_mindmine_line_source", "dangan_mindmine_profile", "mindMineProfileId"],
     ["dangan_logicdive_line_source", "dangan_logicdive_profile", "logicDiveProfileId"],
+    ["dangan_psychetaxi_line_source", "dangan_psychetaxi_profile", "psycheTaxiProfileId"],
     ["dangan_closing_line_source", "dangan_closing_profile", "closingArgumentProfileId"],
 ];
 
@@ -7155,6 +7160,7 @@ const BGM_TRACK_TABS = [
     { key: "trial-rebuttal",         settingKey: "trialRebuttalTracks",       listId: "trial-rebuttal-tracks-list",         selectedId: "trial-rebuttal-selected-list" },
     { key: "trial-mindmine",         settingKey: "trialMindMineTracks",       listId: "trial-mindmine-tracks-list",         selectedId: "trial-mindmine-selected-list" },
     { key: "trial-logicdive",        settingKey: "trialLogicDiveTracks",      listId: "trial-logicdive-tracks-list",        selectedId: "trial-logicdive-selected-list" },
+    { key: "trial-psychetaxi",       settingKey: "trialPsycheTaxiTracks",     listId: "trial-psychetaxi-tracks-list",       selectedId: "trial-psychetaxi-selected-list" },
     { key: "trial-closing",          settingKey: "trialClosingTracks",        listId: "trial-closing-tracks-list",          selectedId: "trial-closing-selected-list" },
     { key: "trial-interjection",     settingKey: "trialInterjectionTracks",   listId: "trial-interjection-tracks-list",     selectedId: "trial-interjection-selected-list" },
     { key: "trial-suspect-choice",   settingKey: "trialSuspectChoiceTracks",  listId: "trial-suspect-choice-tracks-list",   selectedId: "trial-suspect-choice-selected-list" },
@@ -7222,6 +7228,7 @@ const BGM_PLAYLIST_LABELS = {
     trialRebuttalTracks:     'REBUTTAL SHOWDOWN',
     trialMindMineTracks:     'MIND MINE',
     trialLogicDiveTracks:    'LOGIC DIVE',
+    trialPsycheTaxiTracks:   'PSYCHE TAXI',
     trialClosingTracks:      'CLOSING ARGUMENT',
     trialInterjectionTracks: 'INTERJECTION',
     trialSuspectChoiceTracks:'SUSPECT CHOICE',
@@ -7255,6 +7262,7 @@ const BGM_PLAYLIST_PARENTS = {
     trialRebuttalTracks:     'TRIAL',
     trialMindMineTracks:     'TRIAL',
     trialLogicDiveTracks:    'TRIAL',
+    trialPsycheTaxiTracks:   'TRIAL',
     trialClosingTracks:      'TRIAL',
     trialInterjectionTracks: 'TRIAL',
     trialSuspectChoiceTracks:'TRIAL',
@@ -12166,6 +12174,10 @@ function playLogicDiveBgm() {
     return playMinigameBgmPath(pickBgmTrackFromSetting('trialLogicDiveTracks'));
 }
 
+function playPsycheTaxiBgm() {
+    return playMinigameBgmPath(pickBgmTrackFromSetting('trialPsycheTaxiTracks'));
+}
+
 function playClosingBgm() {
     return playMinigameBgmPath(pickBgmTrackFromSetting('trialClosingTracks'));
 }
@@ -12260,6 +12272,92 @@ async function onLogicDiveWin(questions, result) {
         const ctx2 = window.SillyTavern?.getContext?.();
         const sp = ctx2?.setExtensionPrompt || window.setExtensionPrompt;
         if (typeof sp === 'function') sp('dangan_logicdive_result', '', 0, 0, false, 'system');
+        eventSource.removeListener(event_types.CHARACTER_MESSAGE_RENDERED, onAiResponded);
+    };
+    eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, onAiResponded);
+}
+
+// Psyche Taxi's run options with the player's skills applied, shared by the
+// trial and /psychetaxi: Clear Mind (letters per cube), Twin Six (the faster
+// car), Spacewalk (less shock).
+function psycheTaxiRunOptions({ questions, time, life, seed } = {}) {
+    const n = Number(seed);
+    const twinSix = resolveSkillParam("psycheTaxiSpeed", 1) > 1;
+    const car = twinSix ? TWIN_SIX : PSYCHE_TAXI_PHYSICS;
+    return {
+        questions,
+        time: resolveSkillParam("psycheTaxiTimer", Math.max(30, Number(time) || PSYCHE_TAXI_TIME)),
+        life: resolveSkillParam("psycheTaxiLife", Math.max(1, Number(life) || 5)),
+        letters: Math.round(resolveSkillParam("psycheTaxiLetters", PSYCHE_TAXI_LETTERS)),
+        seed: seed != null && seed !== "" && Number.isFinite(n) ? n : null,
+        physics: {
+            accel: car.accel * resolveSkillParam("psycheTaxiAccel", 1),
+            topSpeed: car.topSpeed,
+            shock: PSYCHE_TAXI_PHYSICS.shock * resolveSkillParam("psycheTaxiShock", 1),
+        },
+    };
+}
+
+function psycheTaxiPromptTemplate() {
+    const edited = getMonopadSetting("psycheTaxiPromptTemplate");
+    return typeof edited === "string" && edited.trim() ? edited : getDefaultPromptTemplate("psycheTaxi");
+}
+
+// Sprites of the trial's cast for Psyche Taxi's passengers (not the player).
+async function getCastSpriteUrlsForTrial(n = 4) {
+    const ctx = trialManager?.getTrialContext?.() ?? {};
+    const player = String(getActivePersonaName?.() || "").toLowerCase();
+    const names = (Array.isArray(ctx.suspects) ? ctx.suspects : [])
+        .map((s) => s?.name).filter((x) => x && String(x).toLowerCase() !== player);
+    for (let i = names.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [names[i], names[j]] = [names[j], names[i]]; }
+    const out = [];
+    for (const name of names) {
+        if (out.length >= n) break;
+        const url = await getSpriteUrl(name, "neutral").catch(() => null);
+        if (url) out.push(url);
+    }
+    return out;
+}
+
+// After a Psyche Taxi in a trial: the answers go to the AI for its next
+// reply, and a card shows them until the player sends a message.
+async function onPsycheTaxiWin(questions, result) {
+    if (!result?.won || !Array.isArray(questions) || !questions.length) return;
+    const steps = questions.map((q) => `${q.q} ${q.answers[q.correct]}.`);
+    const ctx = window.SillyTavern?.getContext?.();
+    const setPrompt = ctx?.setExtensionPrompt || window.setExtensionPrompt;
+    if (typeof setPrompt === 'function') {
+        setPrompt('dangan_psychetaxi_result',
+            `[PSYCHE TAXI RESULT]\n${getActivePersonaName?.() || 'The player'} put the questions together and found the answers:\n${steps.map((x) => `- ${x}`).join('\n')}`,
+            0, 1, true, 'system');
+    }
+    const notif = document.createElement('div');
+    notif.id = 'dangan-psychetaxi-win-notif';
+    notif.className = 'dangan-trial-notification rebuttal-active';
+    notif.innerHTML = `
+        <div class="dangan-trial-notif-content">
+            <div class="rebuttal-header">PSYCHE TAXI COMPLETE</div>
+            <div class="rebuttal-info"></div>
+        </div>`;
+    const info = notif.querySelector('.rebuttal-info');
+    for (const q of questions) {
+        const row = document.createElement('div');
+        const em = document.createElement('em');
+        em.textContent = q.answers[q.correct];
+        row.append(`${q.q} `, em);
+        info.appendChild(row);
+    }
+    document.getElementById('dangan-psychetaxi-win-notif')?.remove();
+    document.body.appendChild(notif);
+    const onUserSend = () => {
+        notif.remove();
+        eventSource.removeListener(event_types.MESSAGE_SENT, onUserSend);
+    };
+    eventSource.on(event_types.MESSAGE_SENT, onUserSend);
+    const onAiResponded = () => {
+        const ctx2 = window.SillyTavern?.getContext?.();
+        const sp = ctx2?.setExtensionPrompt || window.setExtensionPrompt;
+        if (typeof sp === 'function') sp('dangan_psychetaxi_result', '', 0, 0, false, 'system');
         eventSource.removeListener(event_types.CHARACTER_MESSAGE_RENDERED, onAiResponded);
     };
     eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, onAiResponded);
@@ -13218,6 +13316,10 @@ function applySettingsTabUI() {
     if (logicDiveLineSourceSelect) {
         logicDiveLineSourceSelect.value = tab.logicDiveLineSource || defaultSettings.logicDiveLineSource;
     }
+    const psycheTaxiLineSourceSelect = document.getElementById("dangan_psychetaxi_line_source");
+    if (psycheTaxiLineSourceSelect) {
+        psycheTaxiLineSourceSelect.value = tab.psycheTaxiLineSource || defaultSettings.psycheTaxiLineSource;
+    }
 
     const closingLineSourceSelect = document.getElementById("dangan_closing_line_source");
     if (closingLineSourceSelect) {
@@ -13359,7 +13461,8 @@ function applySettingsTabUI() {
         (argumentArmamentLineSourceSelect?.value || tab.argumentArmamentLineSource) === "openrouter" ||
         (scrumLineSourceSelect?.value || tab.scrumDebateLineSource) === "openrouter" ||
         (mindMineLineSourceSelect?.value || tab.mindMineLineSource) === "openrouter" ||
-        (logicDiveLineSourceSelect?.value || tab.logicDiveLineSource) === "openrouter";
+        (logicDiveLineSourceSelect?.value || tab.logicDiveLineSource) === "openrouter" ||
+        (psycheTaxiLineSourceSelect?.value || tab.psycheTaxiLineSource) === "openrouter";
     document.querySelectorAll(".settings-openrouter-only").forEach(el => {
         el.classList.toggle("is-hidden", !showOpenRouterControls);
     });
@@ -16156,6 +16259,16 @@ $(".monopad-icon").on("mouseenter", function () {
             mapPanelController?.handleSettingsChanged?.();
         });
 
+        $("#dangan_psychetaxi_line_source").on("change", function () {
+            const nextSource = String(this.value || "").trim();
+            const normalizedSource = ["main", "openrouter", "profile"].includes(nextSource)
+                ? nextSource
+                : defaultSettings.psycheTaxiLineSource;
+            setMonopadSetting("psycheTaxiLineSource", normalizedSource);
+            applySettingsTabUI();
+            mapPanelController?.handleSettingsChanged?.();
+        });
+
         $("#dangan_mindmine_line_source").on("change", function () {
             const nextSource = String(this.value || "").trim();
             const normalizedSource = ["main", "openrouter", "profile"].includes(nextSource)
@@ -17556,6 +17669,59 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                     trialManager?.resumeAfterActivity?.();
                 }
             },
+            onStartPsycheTaxi: async () => {
+                if (!psycheTaxiController) return;
+                // Three questions from the trial so far (the case truth keeps
+                // the right answers right). The sample if that fails.
+                const loadingEl = showMinigameLoadingState('Loading Psyche Taxi', { command: '/psychetaxi' });
+                loadingEl?.setProgress?.(0);
+                let softProgress = 0;
+                const softInterval = window.setInterval(() => {
+                    softProgress = Math.min(0.95, softProgress + (0.95 - softProgress) * 0.08);
+                    loadingEl?.setProgress?.(softProgress);
+                }, 200);
+                fadeOutAndPauseBgm().catch(() => {});
+                let questions = [];
+                try {
+                    const ctx = trialManager?.getTrialContext?.() ?? {};
+                    const topic    = String(ctx.topic || '').trim() || 'a mysterious crime';
+                    const goal     = String(ctx.goal  || '').trim() || 'find the culprit';
+                    const suspects = (Array.isArray(ctx.suspects) ? ctx.suspects : [])
+                        .map(s => s?.name).filter(Boolean).join(', ') || 'unknown';
+                    const extra = [];
+                    if (getMonopadSetting('hangmansGambitUseDebateHistory') === true) {
+                        extra.push(`DEBATE HISTORY\n${getDanganExtensionPromptText('dangan_debate_history') || 'NONE'}`);
+                    }
+                    if (getMonopadSetting('hangmansGambitUseRecentContext') === true) {
+                        extra.push(`RECENT CHAT CONTEXT\n${buildRecentChatContextLines(14) || 'NONE'}`);
+                    }
+                    const prompt = renderClosingTemplate(psycheTaxiPromptTemplate(), {
+                        count: 3,
+                        playerName: getActivePersonaName?.() || 'the player',
+                        topic, goal, suspects,
+                        caseTruth: caseTruthFor('psycheTaxi'),
+                        extraContext: extra.length ? `\n\n${extra.join('\n\n')}` : '',
+                    });
+                    const out = await generateWithConfiguredSource("psycheTaxiLineSource", prompt, { maxTokens: 360, temperature: 0.8 });
+                    questions = parseLogicDive(out, 4);
+                } catch (err) {
+                    console.warn('[danganronpa] Failed to generate Psyche Taxi questions, using the sample:', err);
+                } finally {
+                    window.clearInterval(softInterval);
+                    loadingEl?.setProgress?.(1);
+                    loadingEl?.hide?.();
+                }
+                if (!questions.length) questions = PSYCHE_TAXI_SAMPLE;
+                try {
+                    const result = await psycheTaxiController.run(psycheTaxiRunOptions({ questions }));
+                    if (result?.won) {
+                        awardXp(XP_REWARDS.psycheTaxi ?? 15, "psyche taxi completed");
+                        void onPsycheTaxiWin(questions, result);
+                    }
+                } finally {
+                    trialManager?.resumeAfterActivity?.();
+                }
+            },
             onStartMindMine: async () => {
                 if (!mindMineController) return;
                 // Generate three case-relevant statements via the LLM. One of
@@ -18400,6 +18566,9 @@ STATEMENT: <third statement>`;
     // Logic Dive (DR2): its own playlist (Settings → BGM → Trial → LOGIC DIVE).
     logicDiveController = createLogicDiveController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playLogicDiveBgm, getPlayerSpriteUrl });
     instrumentMinigame(logicDiveController, "logicDive", a => Math.max(30, Number(a.time) || 240) * 1000);
+    // Psyche Taxi (V3): its own playlist (Settings → BGM → Trial → PSYCHE TAXI).
+    psycheTaxiController = createPsycheTaxiController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playPsycheTaxiBgm, getPlayerSpriteUrl, getCastSpriteUrls: getCastSpriteUrlsForTrial });
+    instrumentMinigame(psycheTaxiController, "psycheTaxi", a => Math.max(30, Number(a.time) || PSYCHE_TAXI_TIME) * 1000);
     instrumentMinigame(questionTimeController, "questionTime", a => (Number(a.time) || 0) * 1000);
     instrumentMinigame(questionTruthController, "questionTruth", a => (Number(a.time) || 0) * 1000);
     instrumentMinigame(hangmansGambitController, "hangman", a => Math.max(10, Number(a.time) || 120) * 1000);
@@ -22847,6 +23016,42 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         SlashCommandNamedArgument.fromProps({ name: 'time', description: 'Time limit in seconds (default 240)',          typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
         SlashCommandNamedArgument.fromProps({ name: 'life', description: 'Falls you can take (default 5)',               typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
         SlashCommandNamedArgument.fromProps({ name: 'seed', description: 'Course seed, for the same course every time',  typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+    ],
+}));
+
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+    name: 'psychetaxi',
+    callback: async (args, value) => {
+        // `/psychetaxi test` plays a sample case's three questions.
+        const test = String(value || '').trim().toLowerCase() === 'test';
+        let questions = questionsFromArgs(args, 4);
+        if (!questions.length) {
+            if (!test) {
+                console.warn('[PsycheTaxi] give q1=… a1=*right|wrong (up to q4/a4), or use /psychetaxi test.');
+                return '';
+            }
+            questions = PSYCHE_TAXI_SAMPLE;
+        }
+        const result = await psycheTaxiController?.run(psycheTaxiRunOptions({ questions, time: args.time, life: args.life, seed: args.seed }));
+        if (result?.won) awardXp(XP_REWARDS.psycheTaxi ?? 15, "psyche taxi completed");
+        return '';
+    },
+    helpString: 'Plays Psyche Taxi (V3): drive through the letter cubes to spell out each question, then drive into the passenger holding the right answer. Arrow keys or A/D steer, ↑/W/Space accelerate, ↓/S/Shift brake. Hitting the road edge or another car costs Influence. <code>/psychetaxi test</code> plays a sample; otherwise give <code>q1="…" a1="*Right|Wrong"</code> (up to q4/a4, 2–4 answers each, * marks the right one).',
+    unnamedArgumentList: [
+        SlashCommandArgument.fromProps({ description: '"test" for the sample questions', typeList: [ARGUMENT_TYPE.STRING], isRequired: false, enumList: ['test'] }),
+    ],
+    namedArgumentList: [
+        SlashCommandNamedArgument.fromProps({ name: 'q1', description: 'First question', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'a1', description: 'Its answers, split by |, the right one starting with *', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'q2', description: 'Second question', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'a2', description: 'Its answers, split by |, the right one starting with *', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'q3', description: 'Third question', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'a3', description: 'Its answers, split by |, the right one starting with *', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'q4', description: 'Fourth question', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'a4', description: 'Its answers, split by |, the right one starting with *', typeList: [ARGUMENT_TYPE.STRING], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'time', description: 'Time limit in seconds (default 420)', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'life', description: 'Influence (default 5)', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
+        SlashCommandNamedArgument.fromProps({ name: 'seed', description: 'Road seed, for the same road every time', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: false }),
     ],
 }));
 

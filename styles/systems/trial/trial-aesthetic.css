@@ -299,11 +299,19 @@ body.dangan-trial-active #dangan-trial-pre-debate-notif .dangan-trial-notif-body
     flex-direction: column !important;
     gap: 0;
     padding: 0;
-    overflow: hidden;
-    max-height: 90vh;
+    /* Stops above the dialogue box (fitTrialPanel in trial/trialManager.js
+       measures it) and scrolls, so every button can be reached. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    max-height: var(--dgn-trial-panel-max, calc(100vh - var(--dgn-input-height, 44px) - 60px));
+    scrollbar-width: thin;
+    scrollbar-color: rgba(108, 230, 255, 0.55) transparent;
     opacity: 1;
     transition: max-height 0.3s ease, opacity 0.2s ease;
 }
+body.dangan-trial-active #dangan-trial-pre-debate-notif .dangan-trial-notif-body::-webkit-scrollbar { width: 5px; }
+body.dangan-trial-active #dangan-trial-pre-debate-notif .dangan-trial-notif-body::-webkit-scrollbar-thumb { background: rgba(108, 230, 255, 0.55); }
 body.dangan-trial-active #dangan-trial-pre-debate-notif.collapsed .dangan-trial-notif-body {
     max-height: 0 !important;
     opacity: 0 !important;

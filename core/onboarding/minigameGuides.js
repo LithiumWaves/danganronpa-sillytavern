@@ -100,6 +100,12 @@ export const MINIGAME_GUIDES = {
         theme: "logicDive",
         bodyHtml: `<p>In a <strong>Logic Dive</strong> you ride a board down a neon <strong>Course</strong> inside your own mind. Steer round the tube with <strong>Arrow Left</strong> / <strong>Arrow Right</strong> (or <strong>A</strong> / <strong>D</strong>), <strong>Jump</strong> with <strong>Space</strong>, and hold <strong>Shift</strong> to <strong>Brake</strong>. The tube sometimes opens into a half-pipe or a narrow strip: ride off its edge, or into a <strong>Gap</strong> without jumping, and you fall, losing a piece of your <strong>Life</strong> heart (bottom-right) and a few seconds. <strong>Yellow Chevrons</strong> are boost pads. When a <strong>Question</strong> appears, the course splits into one branch per <strong>Answer</strong>: line yourself up with the right one (it turns orange) and ride into it. The wrong branch breaks off under you and costs more time. Answer every question and reach the end before the <strong>Timer</strong> (top-right) runs out!</p>`,
     },
+    psycheTaxi: {
+        title: "Psyche Taxi",
+        promptName: "a Psyche Taxi",
+        theme: "psycheTaxi",
+        bodyHtml: `<p>In <strong>Psyche Taxi</strong> you drive a taxi down a road inside your own mind. Steer with <strong>Arrow Left</strong> / <strong>Arrow Right</strong> (or <strong>A</strong> / <strong>D</strong>), hold <strong>Arrow Up</strong>, <strong>W</strong> or <strong>Space</strong> to <strong>Accelerate</strong>, and <strong>Arrow Down</strong>, <strong>S</strong> or <strong>Shift</strong> to <strong>Brake</strong>. Drive through the glowing <strong>Letter Cubes</strong>: each one fills in a few letters of the <strong>Question</strong> at the top. Hitting the <strong>Road Edge</strong> or another <strong>Car</strong> slows you down and costs <strong>Influence</strong> (the pink arc on the speedometer). When the question is complete it's <strong>Thinking Time</strong>: passengers stand across the road, each holding an <strong>Answer</strong>. Drive into the one with the right answer to pick her up. A wrong passenger costs Influence and time. Answer every question before the <strong>Timer</strong> runs out!</p>`,
+    },
     mindMine: {
         title: "Mind Mine",
         promptName: "Mind Mine",
@@ -319,6 +325,12 @@ function ensureStyles() {
     --mg-line: rgba(255, 200, 90, 0.5); --mg-glow: rgba(255, 190, 80, 0.2); --mg-hover-glow: rgba(255, 210, 110, 0.4);
     --mg-bg: rgba(6, 10, 26, 0.98); --mg-btn-bg: rgba(40, 30, 6, 0.85); --mg-btn-hover: rgba(80, 60, 12, 0.9);
     --mg-text: rgba(226, 226, 236, 0.9);
+}
+.theme-psycheTaxi {
+    --mg-accent: #ff4fb8; --mg-strong: #ff9ad8;
+    --mg-line: rgba(79, 230, 255, 0.5); --mg-glow: rgba(255, 79, 184, 0.25); --mg-hover-glow: rgba(79, 230, 255, 0.4);
+    --mg-bg: rgba(10, 8, 30, 0.98); --mg-btn-bg: rgba(40, 10, 34, 0.85); --mg-btn-hover: rgba(80, 20, 64, 0.9);
+    --mg-text: rgba(230, 226, 244, 0.9);
 }
 .theme-logicDive {
     --mg-accent: #59ff4a; --mg-strong: #b4ff6a;

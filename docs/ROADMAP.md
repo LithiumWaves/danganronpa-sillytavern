@@ -27,13 +27,13 @@ They are **proposed**: confirm a phase with the user before building it.
 | N | Trial results: score, rank, Monocoins | ✅ Done |
 | O | Nonstop Debate rule gaps (silencer time, V-Points in Mass Panic) | ✅ Done (Back Routes dropped) |
 | P | Logic Dive (DR2) | ✅ Done |
-| Q | Psyche Taxi (V3) | ⬜ To do |
+| Q | Psyche Taxi (V3) | ✅ Done |
 | R | Rhythm duels: Bullet Time Battle (DR1) and Panic Talk Action (DR2) | ❌ Dropped |
 | S | Hangman's Gambit, DR1 and DR2 versions | ✅ Done (DR2 Rebuttal Showdown dropped) |
 | T | Report Card and Hope Fragments (Free Time → skills) | ❌ Dropped |
 | U | Optional: Pets (DR2), Monopad themes (V3) | ❌ Dropped |
 
-Suggested order for what's left: Q, I, K. Each phase is independent. R, T and U were dropped by the user.
+Suggested order for what's left: I, K. Each phase is independent. R, T and U were dropped by the user.
 
 ### Decisions from the user
 - Planned murders can be foiled. If the deadline passes, the motive's penalty happens.
@@ -478,18 +478,51 @@ Moonsault) and DR2 Chapter 2 footage the user supplied.
   `logicDive`; skills `logicDiveTimer|Accel|Speed|Turn|Jump|Life`; tutorial page `logicDive`.
 - **Debug:** `/logicdive test`, `/logicdive q1=… a1=*right|wrong … seed=N`.
 
-## Phase Q: Psyche Taxi (V3)
-- **What the game does:** Shuichi drives a taxi down a neon road collecting letters that
-  spell a question. Then he picks up the passenger (a girl, in the game) who answers it,
-  choosing from options. Crashes cost time.
-- **Build:** `vfx/psycheTaxi.js` on Three.js. A looping road, the car steered left/right,
-  letters on the road filling in the question.
-  - **Passenger stops:** the answer options stand at the roadside, and you drive into the
-    right one.
-  - 2–4 questions per run.
-- **Questions:** the same input as Logic Dive (`parseLogicDive` / `questionsFromArgs` in
-  `vfx/logicDiveCore.js`).
-- **Debug:** `/psychetaxi`, `/psychetaxi test`.
+## Phase Q: Psyche Taxi (V3) — ✅ done
+Matched to the wiki (Class Trials/Danganronpa V3: drive down a road picking up letter cubes that spell
+the question, the road edge and other cars cost Influence, then pick up the passenger holding the right
+answer; 3–4 questions with 2–4 answers; the skills Clear Mind, Twin Six and Spacewalk) and V3 Chapter 5
+footage the user supplied. All art is drawn in code (an original car, generic figures or the cast's own
+sprites as passengers), nothing taken from the game.
+- **Rules** (`vfx/psycheTaxiCore.js` + test, no DOM): a seeded road sampled every 4 units (gentle
+  curves and hills, straight at the start); the car at (s, x), x from -1 to 1, lanes at ±0.5;
+  `stepCar` (gas, brake, drag, steering weaker when slow, the edge bounces you back and makes a hit);
+  `buildSlots` / `revealFromCube` (k random letters per cube; spaces aren't slots); cube rows ahead,
+  a missed cube comes back further on; slower traffic; `answerLayout(n)` (2 side by side, 3 with the
+  middle on top, 4 with 2 and 3 on top); `createRun` / `stepRun` with the phases letters → think
+  (2.6 s, the timer stops) → answers → good → gate (NEXT QUESTION) → the next letters, or finish.
+  A wrong passenger costs 1 Influence and 10 s and she leaves; a missed zone comes round again.
+  An edge hit costs 0.5 Influence, a car 1 (both × the car's shock). 07:00 and 5 Influence.
+  `questionsFromArgs(args, 4)` and `parseLogicDive(text, 4)` are shared with Logic Dive.
+- **3D** (`vfx/psycheTaxiScene.js`, the shared `vfx/threeLoader.js`, all `MeshBasicMaterial`):
+  a chase camera low behind the car that rolls into swerves and widens with speed; road chunks
+  (shoulder, surface, edge lines with an additive glow, centre dashes) built ahead and dropped behind;
+  a sky backdrop on the camera and a striped ground per scene: `city` (cyan grid towers with lit windows,
+  pink glass blocks, street lamps, a moon), `desert` (a magenta-to-blue sky, a white sun, mesas, dead
+  trees, billboards), `sunset` (a pink sky, mint clouds, palms, green and yellow edges), `answer`
+  (night, a big orange sun, magenta slabs, light streaks, orange lamps), `cityTeal` for a 4th question.
+  Translucent iridescent letter cubes with white edges and sparkle bursts; translucent purple traffic;
+  passengers as sprites with a ring at their feet; green NEXT QUESTION gantries; speed streaks.
+- **Overlay** (`vfx/psycheTaxi.js`): the intro (the title brushed on over the trial, "Psyche Taxi
+  START!" spaced out on a cyan line, a fade through black into the road, an outlined cyan 3-2-1); the
+  bottom bar (striped icon, pink TIME, the cyan mm:ss:mmm timer, rails, pink PHASE, n/N); the round
+  speedometer with the pink E→F Influence arc, a heart at F and a green star; the question as pink
+  boxes filling with white letters, gold when complete; the Thinking Time neon sign; pink answer pills
+  at the footage's positions, tethered to their passengers; "Good" / "Bad" in pink script with rays;
+  a red vignette and shake on hits; an edge blur at speed. The end: one band per phase (blue/purple,
+  yellow, magenta), the shared GOT IT (`showHangmanGotItBanner`), then `playShatterWord` "COMPLETE"
+  (a new `neon` tint: pink and white glass, the word in cyan).
+- **Wiring:** a Start Psyche Taxi button in the Trial Panel; `onStartPsycheTaxi` with its own line
+  source (`psycheTaxiLineSource` / `psycheTaxiProfileId`), prompt (`DEFAULT_TRIAL_PROMPT_TEMPLATES.psycheTaxi`,
+  EDIT PSYCHE TAXI PROMPT), the case truth's `psycheTaxi` rule, playlist (`trialPsycheTaxiTracks`), passengers
+  from the trial's cast (`getCastSpriteUrlsForTrial`), and the answers sent to the AI
+  (`dangan_psychetaxi_result`). Trial results kind `psycheTaxi` (a `taxi` icon); skills
+  `psycheTaxiTimer|Letters|Speed|Accel|Shock|Life` with Clear Mind, Twin Six and Spacewalk; tutorial
+  page `psycheTaxi`.
+- **Trial Panel fix (same commit):** the panel's body was clipped at 90vh and ran under the dialogue
+  box, which hid Logic Dive's button and the footer. `fitTrialPanel` (`trial/trialManager.js`) now caps
+  the body where the dialogue box or the typing bar starts under the panel, and the body scrolls.
+- **Debug:** `/psychetaxi test`, `/psychetaxi q1=… a1=*right|wrong … seed=N`.
 
 ## Phase R: Rhythm duels — Bullet Time Battle (DR1) and Panic Talk Action (DR2) — ❌ dropped
 - **What the games do:** a one-on-one argument to a beat.

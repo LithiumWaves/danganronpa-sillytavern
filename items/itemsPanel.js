@@ -412,6 +412,12 @@ export const SKILL_PARAM_REGISTRY = [
     { key: "logicDiveTurn",    label: "Logic Dive — Turning",             group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.25, clampMax: 4,      integer: false },
     { key: "logicDiveJump",    label: "Logic Dive — Jump Power",          group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.5,  clampMax: 2,      integer: false },
     { key: "logicDiveLife",    label: "Logic Dive — Life",                group: "Logic Dive",        valueTypes: ["percent", "absolute"], unit: "hp", base: 5,      dynamicBase: true, clampMin: 1, clampMax: 9, integer: true },
+    { key: "psycheTaxiTimer",  label: "Psyche Taxi — Timer",              group: "Psyche Taxi",       valueTypes: ["percent", "absolute"], unit: "s",  base: 420,    dynamicBase: true, clampMin: 30,   clampMax: 1200,   integer: true },
+    { key: "psycheTaxiLetters",label: "Psyche Taxi — Letters per Cube",   group: "Psyche Taxi",       valueTypes: ["percent", "absolute"], unit: "",   base: 2,      clampMin: 1,    clampMax: 6,      integer: true },
+    { key: "psycheTaxiSpeed",  label: "Psyche Taxi — Better Car",         group: "Psyche Taxi",       valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 1,    clampMax: 2,      integer: false },
+    { key: "psycheTaxiAccel",  label: "Psyche Taxi — Acceleration",       group: "Psyche Taxi",       valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.25, clampMax: 4,      integer: false },
+    { key: "psycheTaxiShock",  label: "Psyche Taxi — Crash Shock",        group: "Psyche Taxi",       valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.1,  clampMax: 2,      integer: false, lowerIsBetter: true },
+    { key: "psycheTaxiLife",   label: "Psyche Taxi — Influence",          group: "Psyche Taxi",       valueTypes: ["percent", "absolute"], unit: "hp", base: 5,      dynamicBase: true, clampMin: 1, clampMax: 9, integer: true },
     { key: "scrumTimer",       label: "Scrum Debate — Timer",        group: "Scrum Debate",      valueTypes: ["percent", "absolute"], unit: "ms", base: 180000, dynamicBase: true, clampMin: 30000, clampMax: 600000, integer: true },
     { key: "scrumHealth",      label: "Scrum Debate — Your Health",  group: "Scrum Debate",      valueTypes: ["percent", "absolute"], unit: "hp", base: 3,      clampMin: 1,      clampMax: 99,     integer: true },
     { key: "qthTimer",         label: "Question Truth — Timer",        group: "Question Truth",    valueTypes: ["percent", "absolute"], unit: "s",  base: 0,      dynamicBase: true, clampMin: 0,    clampMax: 1200,   integer: true },
@@ -678,6 +684,14 @@ const DEFAULT_SKILLS = [
       description: "Increases your turning power in Logic Dive." },
     { id: "custom_skill_def_moonsault", name: "Moonsault", rarity: "R", skillPointCost: 5, cost: 20, effects: [_fx("logicDiveJump", "percent", 30)],
       description: "Increases your jumping power in Logic Dive." },
+
+    // --- V3's Psyche Taxi skills.
+    { id: "custom_skill_def_clear_mind", name: "Clear Mind", rarity: "N", skillPointCost: 4, cost: 16, effects: [_fx("psycheTaxiLetters", "absolute", 1)],
+      description: "Each letter cube in Psyche Taxi fills in one more letter." },
+    { id: "custom_skill_def_twin_six", name: "Twin Six", rarity: "R", skillPointCost: 6, cost: 24, effects: [_fx("psycheTaxiSpeed", "percent", 15)],
+      description: "Drive a better car in Psyche Taxi, with a higher top speed and quicker acceleration." },
+    { id: "custom_skill_def_spacewalk", name: "Spacewalk", rarity: "R", skillPointCost: 6, cost: 24, effects: [_fx("psycheTaxiShock", "percent", -50)],
+      description: "Hitting the road edge or another car in Psyche Taxi costs half as much." },
 ];
 
 // Default cast skills are seeded into customSkills but are treated as BASE skills:

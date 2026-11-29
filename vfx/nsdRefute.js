@@ -213,6 +213,16 @@ function palette(isMpd, tint = null) {
             brkGlow: "rgba(40,255,140,.8)",
         };
     }
+    // Psyche Taxi: pink and white glass, the word in cyan.
+    if (tint === "neon") {
+        return {
+            ...palette(false),
+            crack: "#ff7ae0",
+            crackCore: "#fff0fb",
+            glass: ["#1a0420", "#c86ac8", "#fff0fa"],
+            shardTint: "rgba(30,0,30,.3)",
+        };
+    }
     return isMpd ? {
         dim: "rgba(48,0,6,.74)",
         shard: ["#ffd21a", "#ffb000", "#1a0503"],

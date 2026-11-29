@@ -7,6 +7,7 @@ import { DEFAULT_WORLD_TRUTH_TEMPLATE } from "./world/worldTruth.js";
 import { DEFAULT_COMIC_PROMPT, DEFAULT_CONDENSE_PROMPT } from "../trial/closingArgument.js";
 import { DEFAULT_HANGMAN_PROMPT } from "../vfx/hangmansGambitCore.js";
 import { DEFAULT_LOGIC_DIVE_PROMPT } from "../vfx/logicDiveCore.js";
+import { DEFAULT_PSYCHE_TAXI_PROMPT } from "../vfx/psycheTaxiCore.js";
 export const extensionName = "danganronpa-extension";
 
 function normalizeWebExtensionPath(pathname = "") {
@@ -178,6 +179,7 @@ export const defaultSettings = {
     scrumDebateLineSource: "main",
     mindMineLineSource: "main",
     logicDiveLineSource: "main",
+    psycheTaxiLineSource: "main",
     closingArgumentLineSource: "main",
     generationProfileId: "",
     whiteNoiseProfileId: "",
@@ -190,6 +192,7 @@ export const defaultSettings = {
     scrumDebateProfileId: "",
     mindMineProfileId: "",
     logicDiveProfileId: "",
+    psycheTaxiProfileId: "",
     closingArgumentProfileId: "",
     whiteNoisePromptTemplate: "",
     nsdPromptTemplate: "",
@@ -258,6 +261,7 @@ export const defaultSettings = {
     trialRebuttalTracks: [],
     trialMindMineTracks: [],
     trialLogicDiveTracks: [],
+    trialPsycheTaxiTracks: [],
     trialClosingTracks: [],
     trialInterjectionTracks: [],
     trialSuspectChoiceTracks: [],
@@ -377,6 +381,7 @@ export const DEFAULT_TRIAL_PROMPT_TEMPLATES = {
     closingCondense: DEFAULT_CONDENSE_PROMPT,
     hangman: DEFAULT_HANGMAN_PROMPT,
     logicDive: DEFAULT_LOGIC_DIVE_PROMPT,
+    psycheTaxi: DEFAULT_PSYCHE_TAXI_PROMPT,
     nsd: `You are {{speakerName}}.
 
 Write the next spoken line for a Danganronpa-style Non-stop Debate.
