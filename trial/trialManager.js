@@ -1665,10 +1665,12 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                     </div>
                     <div class="dgn-fx-3d-actions" title="The camera move that opens every Nonstop Debate (Random picks a different one each time). Preview plays it now, without starting a debate; the camera returns to the speaker afterwards.">
                         <select id="dgn-fx-3d-intro" class="dgn-fx-theme-select dgn-fx-3d-select">
-                            <option value="">Random</option>
-                            ${INTRO_NAMES.map(n => `<option value="${n}">${INTRO_LABELS[n] || n}</option>`).join('')}
+                            ${introOptionsHtml()}
                         </select>
                         <button type="button" id="dgn-fx-3d-intro-play" class="dgn-fx-seating-btn">Preview</button>
+                    </div>
+                    <div class="dgn-fx-3d-actions" title="Make your own camera moves (intros, debate shots, talk-phase framings) with keyframes, previewed on the courtroom.">
+                        <button type="button" id="dgn-fx-3d-camedit" class="dgn-fx-seating-btn">Camera moves…</button>
                     </div>
                 </div>
             </div>
@@ -4989,7 +4991,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                     // A different opening move each debate, each ending in a
                     // smooth turn across the cast (trial/cameraShots.js).
                     const first = gcp3dActorName(String(preparedDebateSections?.[0]?.speakerName || debateSectionsActive?.[0]?.speakerName || ''));
-                    if (typeof gcp3d.playIntro === 'function') gcp3d.playIntro(getChosenIntro() || pickIntro(), { startTarget: first || 0 });
+                    if (typeof gcp3d.playIntro === 'function') playDebateIntro(getChosenIntro() || pickAnyIntro(), first || 0);
                     else gcp3d.orbit();
                     gcp3dSwoopPending = true;
                 }
@@ -9383,15 +9385,72 @@ RULES:
 
     // The intro every Nonstop Debate opens with: a name from INTRO_NAMES, or
     // '' for a random one each time (the default).
+    // Intros: the built-in sequences plus user camera moves tagged "intro"
+    // (listed as user:<id>).
+    function userIntroMoves() {
+        return userCameraMoves().filter(m => Array.isArray(m?.uses) && m.uses.includes('intro') && Array.isArray(m.keys));
+    }
+    function isKnownIntro(v) {
+        return INTRO_NAMES.includes(v) || (v.startsWith('user:') && userIntroMoves().some(m => m.id === v));
+    }
     function getChosenIntro() {
         const v = String(extensionSettings?.[extensionName]?.nsdIntro || '');
-        return INTRO_NAMES.includes(v) ? v : '';
+        return isKnownIntro(v) ? v : '';
     }
     function setChosenIntro(name) {
         const root = extensionSettings?.[extensionName];
         if (!root) return;
-        root.nsdIntro = INTRO_NAMES.includes(name) ? name : '';
+        root.nsdIntro = isKnownIntro(String(name || '')) ? name : '';
         saveSettingsDebounced?.();
+    }
+    // Random pick across both (never the same twice running for built-ins).
+    function pickAnyIntro() {
+        const users = userIntroMoves();
+        const builtinsOn = extensionSettings?.[extensionName]?.builtinCameraMoves !== false;
+        if (users.length && (!builtinsOn || Math.random() < users.length / (users.length + INTRO_NAMES.length))) {
+            return users[Math.floor(Math.random() * users.length)].id;
+        }
+        return pickIntro();
+    }
+    // Plays a debate intro by name; returns the name played.
+    function playDebateIntro(name, startTarget) {
+        if (!gcp3d) return null;
+        if (String(name).startsWith('user:')) {
+            const spec = userIntroMoves().find(m => m.id === name);
+            if (spec && gcp3d.playMove(spec, { target: startTarget ?? 0 })) return name;
+            name = pickIntro();
+        }
+        return gcp3d.playIntro(name, { startTarget });
+    }
+    function introOptionsHtml() {
+        const users = userIntroMoves();
+        return `<option value="">Random</option>`
+            + INTRO_NAMES.map(n => `<option value="${n}">${INTRO_LABELS[n] || n}</option>`).join('')
+            + (users.length ? `<optgroup label="Yours">${users.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name || m.id)}</option>`).join('')}</optgroup>` : '');
+    }
+    function introLabel(name) {
+        return INTRO_LABELS[name] || userIntroMoves().find(m => m.id === name)?.name || name;
+    }
+
+    // The camera move editor's preview: the live courtroom and who's in it.
+    function getCameraEditorPreview() {
+        if (!gcp3d) return null;
+        const debateOn = currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE;
+        if (debateOn) return null;
+        const targets = gcpSlots.map(s => s.name).filter(Boolean);
+        const cur = gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? targets[0] ?? 0;
+        return {
+            court: gcp3d,
+            targets: [...targets, THRONE_ACTOR],
+            defaultTarget: cur,
+            throneTarget: THRONE_ACTOR,
+            onClose: () => {
+                if (!gcp3d) return;
+                lastTalkShot.name = null;
+                if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
+                else gcpScrollTo(Math.round(gcpCurrentFloat), { force: true });
+            },
+        };
     }
 
     // Custom range sliders draw the filled part of the track from --fill.
@@ -9490,7 +9549,16 @@ RULES:
         if (introSel) {
             introSel.value = getChosenIntro();
             introSel.addEventListener('change', () => setChosenIntro(introSel.value));
+            // User intros may have changed in the camera editor since.
+            introSel.addEventListener('focus', () => {
+                const v = introSel.value;
+                introSel.innerHTML = introOptionsHtml();
+                introSel.value = isKnownIntro(v) ? v : '';
+            });
         }
+        root.querySelector('#dgn-fx-3d-camedit')?.addEventListener('click', () => {
+            document.dispatchEvent(new CustomEvent('dangan:open-camera-editor'));
+        });
         let introTimer = 0;
         const INTRO_PREVIEW_MS = 7000; // about as long as the debate's intro video
         function endIntroPreview() {
@@ -9513,10 +9581,10 @@ RULES:
                 window.toastr?.info?.('Finish the debate first.', 'Danganronpa');
                 return;
             }
-            const name = introSel?.value || pickIntro();
+            const name = introSel?.value || pickAnyIntro();
             const startName = gcpSlots[Math.round(gcpCurrentFloat)]?.name;
-            const played = gcp3d.playIntro(name, { startTarget: startName ?? 0 });
-            if (introSel && !introSel.value) window.toastr?.info?.(INTRO_LABELS[played] || played, 'Intro preview', { timeOut: 1800 });
+            const played = playDebateIntro(name, startName ?? 0);
+            if (introSel && !introSel.value) window.toastr?.info?.(introLabel(played), 'Intro preview', { timeOut: 1800 });
             introBtn.textContent = 'Stop';
             introTimer = setTimeout(endIntroPreview, INTRO_PREVIEW_MS);
         });
@@ -10916,6 +10984,7 @@ RULES:
 
     return {
         getDebateStats,
+        getCameraEditorPreview,
         onTalkLine,
         start: () => {
             trialActive = true;

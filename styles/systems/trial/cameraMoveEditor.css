@@ -1,0 +1,90 @@
+/* Camera move editor (vfx/cameraMoveEditor.js): a side panel over the live
+   3D courtroom, so the preview stays visible. */
+#dgn-cam-editor {
+    --dce-bg: rgba(14, 12, 22, 0.94);
+    --dce-line: rgba(255, 255, 255, 0.14);
+    --dce-accent: #ff3d7a;
+    --dce-text: #f2eef8;
+    --dce-dim: #a59fb4;
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(430px, 100vw);
+    z-index: 2147483646;
+    display: flex;
+    flex-direction: column;
+    background: var(--dce-bg);
+    border-left: 2px solid var(--dce-accent);
+    color: var(--dce-text);
+    font: 13px/1.35 'Noto Sans', system-ui, sans-serif;
+    box-shadow: -8px 0 28px rgba(0, 0, 0, 0.5);
+}
+#dgn-cam-editor * { box-sizing: border-box; }
+#dgn-cam-editor .dce-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 12px; border-bottom: 1px solid var(--dce-line);
+}
+#dgn-cam-editor .dce-title { font-weight: 900; letter-spacing: 0.12em; color: var(--dce-accent); }
+#dgn-cam-editor .dce-body { flex: 1; overflow-y: auto; padding: 4px 12px 16px; }
+#dgn-cam-editor .dce-row { display: flex; gap: 6px; align-items: center; padding: 4px 12px; }
+#dgn-cam-editor .dce-body .dce-row { padding: 4px 0; }
+#dgn-cam-editor .dce-tools { flex-wrap: wrap; }
+#dgn-cam-editor .dce-section {
+    margin: 14px 0 6px; font-size: 11px; font-weight: 800; letter-spacing: 0.14em; color: var(--dce-dim);
+    border-bottom: 1px solid var(--dce-line); padding-bottom: 3px;
+}
+#dgn-cam-editor .dce-btn {
+    background: rgba(255, 255, 255, 0.08); color: var(--dce-text); border: 1px solid var(--dce-line);
+    border-radius: 4px; padding: 4px 9px; cursor: pointer; font: inherit; font-size: 12px;
+}
+#dgn-cam-editor .dce-btn:hover:not(:disabled) { border-color: var(--dce-accent); }
+#dgn-cam-editor .dce-btn:disabled { opacity: 0.4; cursor: default; }
+#dgn-cam-editor .dce-danger:hover:not(:disabled) { background: rgba(255, 61, 122, 0.25); }
+#dgn-cam-editor .dce-close { padding: 2px 8px; }
+#dgn-cam-editor .dce-select, #dgn-cam-editor .dce-input, #dgn-cam-editor .dce-num {
+    background: rgba(0, 0, 0, 0.35); color: var(--dce-text); border: 1px solid var(--dce-line);
+    border-radius: 4px; padding: 4px 6px; font: inherit; min-width: 0;
+}
+#dgn-cam-editor .dce-move { flex: 1; }
+#dgn-cam-editor .dce-row .dce-select { flex: 1; }
+#dgn-cam-editor .dce-field { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
+#dgn-cam-editor .dce-field > span { font-size: 11px; color: var(--dce-dim); }
+#dgn-cam-editor .dce-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; align-items: end; }
+#dgn-cam-editor .dce-check { display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 3px 0; }
+#dgn-cam-editor .dce-field.dce-check { flex-direction: row; }
+#dgn-cam-editor .dce-uses { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+#dgn-cam-editor .dce-note { font-size: 12px; color: var(--dce-dim); padding: 2px 12px; }
+#dgn-cam-editor .dce-body .dce-note { padding: 2px 0; }
+#dgn-cam-editor .dce-builtin-note { color: #ffd27a; }
+#dgn-cam-editor .dce-scrub { flex: 1; accent-color: var(--dce-accent); }
+#dgn-cam-editor .dce-time { width: 64px; text-align: right; color: var(--dce-dim); font-variant-numeric: tabular-nums; }
+#dgn-cam-editor .dce-timeline {
+    position: relative; height: 34px; margin: 4px 0; border-radius: 4px; cursor: pointer;
+    background: repeating-linear-gradient(90deg, rgba(255,255,255,0.05) 0 1px, transparent 1px 10%), rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--dce-line); touch-action: none;
+}
+#dgn-cam-editor .dce-track { position: absolute; inset: 0 8px; }
+#dgn-cam-editor .dce-key {
+    position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px;
+    background: #fff; transform: rotate(45deg); border: 2px solid #3a3550; cursor: grab;
+}
+#dgn-cam-editor .dce-key.dce-sel { background: var(--dce-accent); border-color: #fff; }
+#dgn-cam-editor .dce-key.dce-cut { border-radius: 0; box-shadow: 0 0 0 2px #ffd27a; }
+#dgn-cam-editor .dce-playhead {
+    position: absolute; top: 0; bottom: 0; width: 2px; margin-left: 7px; background: #ffd27a; pointer-events: none;
+}
+#dgn-cam-editor .dce-kf-head, #dgn-cam-editor .dce-kf {
+    display: grid; grid-template-columns: 128px 1fr 62px 54px; gap: 6px; align-items: center; margin: 3px 0;
+}
+#dgn-cam-editor .dce-kf-head { font-size: 11px; color: var(--dce-dim); }
+#dgn-cam-editor .dce-kf-head span:first-child { grid-column: 1 / 3; }
+#dgn-cam-editor .dce-kf input[type="range"] { accent-color: var(--dce-accent); min-width: 0; }
+#dgn-cam-editor .dce-kf.dce-inherit { opacity: 0.55; }
+#dgn-cam-editor .dce-num { width: 100%; padding: 2px 4px; }
+#dgn-cam-editor .dce-warn { color: #ffb347; font-size: 12px; margin-top: 6px; }
+#dgn-cam-editor.dce-readonly .dce-keypanel, #dgn-cam-editor.dce-readonly .dce-uses { opacity: 0.75; }
+@media (max-width: 520px) {
+    #dgn-cam-editor { width: 100vw; top: 40vh; border-left: 0; border-top: 2px solid var(--dce-accent); }
+    #dgn-cam-editor .dce-kf, #dgn-cam-editor .dce-kf-head { grid-template-columns: 110px 1fr 54px 48px; }
+}

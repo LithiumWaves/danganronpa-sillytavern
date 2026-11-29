@@ -905,6 +905,14 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
                     shot.t = Math.max(0, t);
                     render();
                 },
+                // Run the move from time t (the editor's Play from the playhead).
+                play(t = 0) {
+                    if (main.shot !== shot) return;
+                    shot.loop = loop;
+                    shot.duration = Math.max(seq.duration, blend);
+                    shot.t = Math.max(0, t);
+                    wake();
+                },
             };
         },
         currentMove() { return main.shot && currentMove ? { ...currentMove } : null; },

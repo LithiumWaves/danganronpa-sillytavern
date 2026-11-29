@@ -85,6 +85,7 @@ import {
 import { initMugshotGenerator } from "./vfx/mugshotGenerator.js";
 import { initDeathPortraitGenerator } from "./vfx/deathPortraitGenerator.js";
 import { createBdaCinematicEditor } from "./vfx/bdaCinematicEditor.js";
+import { createCameraMoveEditor } from "./vfx/cameraMoveEditor.js";
 import { createExecutionCinematicEditor } from "./vfx/executionCinematicEditor.js";
 import { createVoteResultsController } from "./vfx/voteResults.js";
 import { createVotingScreenController } from "./vfx/votingScreen.js";
@@ -151,6 +152,7 @@ let classTrialMenuController = null;
 let trialManager = null;
 let vfxCleanup = null;
 let bdaCinematicEditor = null;
+let cameraMoveEditor = null;
 let executionCinematicEditor = null;
 let voteResultsController   = null;
 let votingScreenController  = null;
@@ -17451,6 +17453,19 @@ STATEMENT: <third statement>`;
     $(document).on("click", "#dangan_configure_deaths", () => {
         bdaCinematicEditor?.open();
     });
+
+    // Camera moves: keyframed 3D courtroom moves (intros, debate shots,
+    // talk-phase framings), previewed on the live courtroom.
+    cameraMoveEditor = createCameraMoveEditor({
+        getMoves: () => getMonopadSetting("cameraMoves") || [],
+        saveMoves: (data) => setMonopadSetting("cameraMoves", data),
+        getSettings: () => extension_settings[extensionName] || {},
+        setSetting: (key, value) => setMonopadSetting(key, value),
+        getPreview: () => trialManager?.getCameraEditorPreview?.() ?? null,
+    });
+    const openCameraMoveEditor = () => cameraMoveEditor?.open();
+    $(document).on("click", "#dangan_configure_camera_moves", openCameraMoveEditor);
+    document.addEventListener("dangan:open-camera-editor", openCameraMoveEditor);
 
     executionCinematicEditor = createExecutionCinematicEditor({
         getCinematics: () => getMonopadSetting("executionCinematics") || [],
