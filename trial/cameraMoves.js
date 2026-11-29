@@ -239,27 +239,8 @@ export const BUILTIN_MOVES = [
             { t: 6000, dist: 0.9, ease: "sine" },
         ] },
 
-    // ── Nonstop Debate (one shot per statement) ──
-    { id: "arcDutch", name: "Arc with Dutch tilt", uses: ["debateStatement"], weight: 3,
-        keys: [
-            { t: 0, yaw: [-12, -8], dist: 1.0, height: 0, lookHeight: 0.07, roll: [8, 12] },
-            { t: 4200, yaw: [6, 10], dist: 0.94, roll: [9, 13], ease: "sine" },
-        ] },
-    { id: "pushTilt", name: "Push in, tilting", uses: ["debateStatement"], weight: 2,
-        keys: [
-            { t: 0, yaw: [3, 8], dist: 1.1, lookHeight: 0.06, roll: [-6, -2] },
-            { t: 3600, yaw: [-2, 2], dist: 0.9, roll: [-13, -9], ease: "sine" },
-        ] },
-    { id: "highTilt", name: "Slightly above, tilted", uses: ["debateStatement"], weight: 1.5,
-        keys: [
-            { t: 0, yaw: [-6, 6], dist: 1.05, height: 0.22, lookHeight: 0.04, roll: [6, 10] },
-            { t: 4000, height: 0.12, roll: [4, 8], ease: "sine" },
-        ] },
-    { id: "pullBack", name: "Pull back", uses: ["debateStatement"], weight: 1.5,
-        keys: [
-            { t: 0, yaw: [-4, 4], dist: 0.95, roll: [-6, 6] },
-            { t: 4200, dist: 1.25, ease: "sine" },
-        ] },
+    // Debates keep the classic camera: there are no built-in debate shots.
+    // Moves users tag "Debate statement" / "Debate phrase" replace it.
 ].map((m) => Object.freeze(normalizeMove({ ...m, builtin: true })));
 
 const COMPILED = new Map();

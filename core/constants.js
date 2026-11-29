@@ -159,7 +159,7 @@ export const defaultSettings = {
     silenceReplyLines: "generic",
     silenceSelfLines: "generic",
     playerThinkingSprite: "thinking",
-    debateCameraMoves: true,        // Nonstop Debate: statement shots from the move library
+    debateCameraMoves: true,        // debates: play the user's moves tagged "Debate statement/phrase" (no built-ins; classic camera otherwise)
     talkCameraMoves: true,          // talk phase: V3-style framings (trial/cameraMoves.js)
     talkCameraRefresh: "long",      // new framing: "speaker" changes only, "long" also once in a long speech, "line" every line
     builtinCameraMoves: true,       // include the built-in shots alongside user camera moves

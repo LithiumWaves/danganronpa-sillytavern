@@ -182,7 +182,7 @@ export function createCameraMoveEditor({ getMoves, saveMoves, getSettings = () =
                     <option value="long">On speaker changes, and once in a long speech</option>
                     <option value="line">On every line</option>
                 </select></label>
-                <label class="dce-check"><input type="checkbox" data-set="debateCameraMoves"><span>Nonstop Debate: statement shots</span></label>
+                <label class="dce-check"><input type="checkbox" data-set="debateCameraMoves"><span>Debates: use my debate moves (otherwise the classic debate camera)</span></label>
                 <label class="dce-check"><input type="checkbox" data-set="builtinCameraMoves"><span>Include the built-in moves (off: only yours)</span></label>
             </div>`;
         document.body.appendChild(root);

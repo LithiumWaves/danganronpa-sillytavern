@@ -6763,22 +6763,18 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         do { idx = Math.floor(Math.random() * CHUNK_CAM_PRESETS.length); } while (idx === chunkCam.lastPreset);
         chunkCam.lastPreset = idx;
         let target = CHUNK_CAM_PRESETS[idx];
-        if (gcp3d && debateMovesOn()) {
+        // Debates use the classic camera (swoop + drift presets below). Only
+        // camera moves the user made and tagged for debates replace it.
+        const use = debatePartIndex > 0 ? 'debatePhrase' : 'debateStatement';
+        const userDebateMove = debateMovesOn() && userCameraMoves().some(m => Array.isArray(m?.uses) && m.uses.includes(use));
+        if (gcp3d && userDebateMove) {
             const sec = debateSectionsActive?.[debateSectionIndex % (debateSectionsActive?.length || 1)];
             const actor = gcp3dActorName(sec?.speakerName || '');
-            // One shot per statement: later phrases keep it (unless the user
-            // made moves of their own for phrases).
-            if (debatePartIndex > 0) {
-                if (userCameraMoves().some(m => m?.uses?.includes?.('debatePhrase'))) playDebateMove('debatePhrase', actor);
-                return;
-            }
-            playDebateMove('debateStatement', actor);
-            return;
+            if (playDebateMove(use, actor)) return;
         }
-        if (!gcp3d && debateMovesOn()) {
-            if (debatePartIndex > 0) return;     // the statement's drift carries on
-            // 2D: the end framing of a debate shot, as a slow stage drift.
-            const spec = pickCameraMove('debateStatement', debateMove.id);
+        if (!gcp3d && userDebateMove) {
+            // 2D: the end framing of the user's debate shot, as a slow stage drift.
+            const spec = pickCameraMove(use, debateMove.id);
             if (spec && spec.anchor !== 'ring') {
                 debateMove.id = spec.id;
                 const { keys } = resolveMoveKeys(spec);

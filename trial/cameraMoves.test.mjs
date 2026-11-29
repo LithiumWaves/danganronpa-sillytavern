@@ -89,6 +89,9 @@ const ctx = (targetAng = 0.8, dir = 1) => ({
     }
 }
 
+// Debates keep their classic camera: no built-in carries a debate use.
+assert(BUILTIN_MOVES.every((m) => !m.uses.some((u) => u.startsWith("debate"))), "no built-in debate shots");
+
 // Geometric focus check: through the whole move the speaker is centred
 // horizontally (view direction within 6 deg of the speaker), the aim sits on
 // their figure (chest to head), and the camera is never below eye level.
