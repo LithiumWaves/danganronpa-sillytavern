@@ -5,7 +5,9 @@
 // model lives on the pin itself (pin.model = "idb:<id>"), so the pin editor
 // and this list always agree.
 
-import { importRoomFile } from './modelImporter.js';
+import { importRoomFile, reprocessModel, PROCESS_VERSION } from './modelImporter.js';
+import { room3dStore } from './room3dConfig.js';
+import { sharedUnitsPerMeter } from './modelMeta.js';
 import { listModels, deleteModel, updateModel, modelRef, idFromRef } from './modelStore.js';
 import { suggestPin } from './autoMatch.js';
 
@@ -13,7 +15,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const mb = (n) => `${(Number(n || 0) / 1048576).toFixed(n > 10485760 ? 0 : 1)} MB`;
 
 // deps: { getPins() -> pin[] (all maps), setPinModel(pinId, ref), describeArea(pin) -> string,
-//         onChanged(), toast(type, msg) }
+//         getSettingsRoot(), saveSettings(), onChanged(), toast(type, msg) }
 export function mountRoom3dSettings(container, deps) {
     if (!container) return null;
     container.innerHTML = `
@@ -22,11 +24,41 @@ export function mountRoom3dSettings(container, deps) {
             <input type="file" class="dangan-r3d-file" accept=".zip,.glb" multiple hidden />
         </div>
         <div class="dangan-r3d-progress" hidden></div>
+        <label class="dangan-r3d-slider">
+            <span>World scale <b class="dangan-r3d-scale-val"></b></span>
+            <input type="range" class="dangan-r3d-scale" min="0" max="4" step="0.05" />
+            <span class="settings-note">Model units per metre. 0 = worked out from your models (rips of one game share a scale). Raise it if people look too big.</span>
+        </label>
+        <label class="dangan-r3d-slider">
+            <span>Character size <b class="dangan-r3d-char-val"></b></span>
+            <input type="range" class="dangan-r3d-char" min="0.5" max="1.6" step="0.05" />
+        </label>
         <div class="dangan-r3d-list"></div>
         <div class="settings-note">Each .zip holds one room's .obj, .mtl and textures (a .glb works too). Models are stored in this browser only; they don't follow you to another browser or device.</div>`;
     const $list = container.querySelector('.dangan-r3d-list');
     const $progress = container.querySelector('.dangan-r3d-progress');
     const $file = container.querySelector('.dangan-r3d-file');
+    const $scale = container.querySelector('.dangan-r3d-scale');
+    const $char = container.querySelector('.dangan-r3d-char');
+    let autoScale = null;
+
+    function cfg() {
+        return deps.getSettingsRoot ? room3dStore(deps.getSettingsRoot()) : { worldScale: 0, charScale: 1 };
+    }
+    function syncSliders() {
+        const c = cfg();
+        $scale.value = String(c.worldScale || 0);
+        container.querySelector('.dangan-r3d-scale-val').textContent = c.worldScale
+            ? c.worldScale.toFixed(2)
+            : `auto${autoScale ? ` (${autoScale.toFixed(2)})` : ''}`;
+        $char.value = String(c.charScale || 1);
+        container.querySelector('.dangan-r3d-char-val').textContent = `${Math.round((c.charScale || 1) * 100)}%`;
+    }
+    $scale.addEventListener('input', () => { cfg().worldScale = Number($scale.value) || 0; syncSliders(); });
+    $char.addEventListener('input', () => { cfg().charScale = Number($char.value) || 1; syncSliders(); });
+    for (const el of [$scale, $char]) {
+        el.addEventListener('change', () => { deps.saveSettings?.(); deps.onChanged?.(); });
+    }
 
     function roomPins() {
         return (deps.getPins() || []).filter(p => p && p.type === 'room' && !p._generated);
@@ -55,11 +87,16 @@ export function mountRoom3dSettings(container, deps) {
             $list.innerHTML = `<div class="settings-note">3D rooms need IndexedDB, which this browser blocked (${esc(err.message)}).</div>`;
             return;
         }
+        autoScale = sharedUnitsPerMeter(models.map(m => m.meta?.unitsPerMeter));
+        syncSliders();
         if (!models.length) { $list.innerHTML = `<div class="settings-note">No room models imported yet.</div>`; return; }
+        const stale = models.filter(m => (m.meta?.processVersion || 1) < PROCESS_VERSION);
         const pinByModel = new Map();
         for (const p of roomPins()) { const id = idFromRef(p.model); if (id) pinByModel.set(id, p.id); }
         const total = models.reduce((s, m) => s + (m.size || 0), 0);
-        $list.innerHTML = `<div class="settings-note">${models.length} model${models.length === 1 ? '' : 's'}, ${mb(total)}.</div>` + models.map(m => `
+        $list.innerHTML = `<div class="settings-note">${models.length} model${models.length === 1 ? '' : 's'}, ${mb(total)}.</div>`
+            + (stale.length ? `<div class="dangan-r3d-stale">${stale.length} model${stale.length === 1 ? ' was' : 's were'} imported with an older version. <button type="button" class="settings-small-button dangan-r3d-reprocess">Re-process</button> <span class="settings-note">For the baked lighting, delete and import the .zip again.</span></div>` : '')
+            + models.map(m => `
             <div class="dangan-r3d-row" data-id="${esc(m.id)}">
                 <div class="dangan-r3d-name" title="${esc(m.fileName || '')}">${esc(m.name)} <span class="dangan-r3d-size">${mb(m.size)}</span>
                     ${(m.meta?.warnings || []).map(w => `<div class="dangan-r3d-warn">${esc(w)}</div>`).join('')}</div>
@@ -121,6 +158,22 @@ export function mountRoom3dSettings(container, deps) {
         }
     });
     $list.addEventListener('click', async (e) => {
+        if (e.target.closest('.dangan-r3d-reprocess')) {
+            const models = (await listModels()).filter(m => (m.meta?.processVersion || 1) < PROCESS_VERSION);
+            $progress.hidden = false;
+            for (const [i, m] of models.entries()) {
+                try {
+                    await reprocessModel(m.id, { onStage: (st) => { $progress.textContent = `${i + 1}/${models.length} ${m.name}: ${st}…`; } });
+                } catch (err) {
+                    deps.toast?.('error', `${m.name}: ${err.message || err}`);
+                }
+            }
+            $progress.textContent = 'Done.';
+            setTimeout(() => { $progress.hidden = true; }, 3000);
+            deps.onChanged?.();
+            await render();
+            return;
+        }
         const btn = e.target.closest('.dangan-r3d-delete');
         if (!btn) return;
         const row = btn.closest('.dangan-r3d-row');

@@ -4,11 +4,18 @@
 // (#dangan-room3d, z-index just under #dangan-overworld) holds a WebGL canvas;
 // the overworld root is rebuilt on every render, this layer is not.
 //
-//   room     the camera stands at one spot (saved per room, or a default near
-//            the middle) and the player drags to look around
-//   hallway  the player walks with WASD/arrows (Shift runs) and drags to look;
-//            doors the user placed are labels in the scene, clickable when
-//            close, that enter their room through the normal arrival fade
+// It plays like Trigger Happy Havoc's exploration (docs/room3d-reference.md):
+//
+//   room     a fixed camera that pans a short way (drag, or push the cursor
+//            to a screen edge; chevrons show where it can still go), a
+//            reticle cursor that names who you point at, NOTICE rings on
+//            every person and examined spot (Q, and on arrival), and EXIT ->
+//            "Leave the area?". Arriving, the room assembles: floor, then
+//            furniture rising, then walls dropping in, then the people.
+//   hallway  first person: WASD/arrows walk, Shift runs, drag to look, Tab
+//            shows or hides the floor map. Facing a door up close marks it;
+//            E / Enter / click goes in (the camera pushes toward it first).
+//            Leaving a room puts you outside its door, facing it.
 //
 // Characters are flat sprites standing on the floor and turned to face the
 // camera. The overworld's own .dangan-ow-sprite elements stay in the DOM as
@@ -27,7 +34,7 @@ import { room3dStore, roomCfg } from './room3dConfig.js';
 
 const LAYER_ID = 'dangan-room3d';
 const UI_ID = 'dangan-room3d-ui';
-const FOV = 60;
+const FOV = 50;
 const EYE_M = 1.5;
 const WALK_MPS = 1.7;
 const RUN_MPS = 3.6;
@@ -35,6 +42,13 @@ const LOOK_SPEED = 0.0045;
 const PITCH_LIMIT = 35 * Math.PI / 180;
 const DOOR_REACH_M = 3.5;
 const MEMBER_GAP_M = 0.7;
+// Rooms pan a short way around their fixed view, like the game.
+const ROOM_PAN_YAW = 0.5;
+const ROOM_PAN_PITCH = 0.22;
+const EDGE_ZONE = 0.06;          // share of the screen at each edge that pans
+const EDGE_PAN_SPEED = 0.9;      // rad/s at the very edge
+const DOOR_FACING = Math.cos(55 * Math.PI / 180);
+const NOTICE_MS = 2000;
 // Sprite images include some space above the head.
 const SPRITE_HEADROOM = 1.06;
 
@@ -48,6 +62,8 @@ const isTyping = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELE
 //   onEnterDoor(pin)            enter a room from a hallway door
 //   onExitToHallway(fromPin)    leave a room for its floor's hallway (or null if none)
 //   canExitToHallway(pin)       -> bool
+//   onLeaveRoom(pin)            leave a room that has no 3D hallway (opens the map)
+//   displayName(name)           a character's shown name (masked until introduced)
 //   toast(type, msg)
 export function createRoom3d(deps) {
     let THREE = null;
@@ -75,6 +91,15 @@ export function createRoom3d(deps) {
     let dragging = null;                // edit-mode group drag
     let editing = false;                // the 3D toolbar's edit state
     let placingDoor = null;             // target pin id while placing a door
+    let baseYaw = 0;                    // a room's fixed view, which panning
+    let basePitch = 0;                  //   stays near
+    let edge = { x: 0, y: 0 };          // edge-pan direction (-1..1 each)
+    let pointer = null;                 // last pointer position over the room
+    let build = null;                   // room entrance animation state
+    let noticeUntil = 0;                // NOTICE rings showing until (ms)
+    let mapOpen = true;                 // hallway floor map (Tab)
+    let entering = null;                // door push-in before entering
+    let activeDoor = null;              // the door you're facing up close
 
     // actors: key -> { key, gid, url, heightCm, customScale, mesh, aspect }
     const actors = new Map();
@@ -142,6 +167,10 @@ export function createRoom3d(deps) {
         ui?.remove();
         layer = ui = renderer = scene = camera = castGroup = planeGeo = null;
         current = null;
+        build = null;
+        entering = null;
+        activeDoor = null;
+        setBodyMode(null);
         probe = null;
         keys.clear();
     }
@@ -231,9 +260,13 @@ export function createRoom3d(deps) {
             const grid = await walkGridFor(info.id, ref, model, u, box, info.floorY);
             if (token !== showToken) return false;
 
+            const arriving = current?.pin?.id !== pin.id;
             if (current?.model && current.model !== model) scene.remove(current.model);
             scene.add(model);
             current = { pin, ref, model, u, hallway: info.hallway, grid, box, cfg };
+            setBodyMode(info.hallway ? 'hallway' : 'room');
+            resetParts(model);
+            if (arriving && !info.hallway) startBuild(model, info.floorY ?? box.min.y);
             probe = createProbe(THREE, model);
             camera.near = Math.max(0.01, 0.05 * u);
             camera.far = Math.max(200, size.length() * 4);
@@ -280,10 +313,10 @@ export function createRoom3d(deps) {
             if (pendingSpawnFrom) {
                 const door = cfg.doors.find(d => d.targetPinId === pendingSpawnFrom);
                 if (door) {
-                    // A step out from the door, facing away from it.
+                    // Just outside the door, facing it, as the game leaves you.
                     const nx = door.normal[0] || 0, nz = door.normal[1] || 0;
-                    pos = [door.pos[0] + nx * 1.0 * u, door.pos[1], door.pos[2] + nz * 1.0 * u];
-                    face = Math.atan2(-nx, -nz);
+                    pos = [door.pos[0] + nx * 1.4 * u, door.pos[1], door.pos[2] + nz * 1.4 * u];
+                    face = Math.atan2(nx, nz);
                 }
             }
             pendingSpawnFrom = null;
@@ -313,6 +346,8 @@ export function createRoom3d(deps) {
             yaw = vp ? vp.yaw : 0;
             pitch = -0.12;
         }
+        baseYaw = yaw;
+        basePitch = pitch;
         applyCamera();
     }
 
@@ -361,7 +396,7 @@ export function createRoom3d(deps) {
                     act.mesh.material.needsUpdate = true;
                     const img = tex.image;
                     if (img?.width && img?.height) act.aspect = img.width / img.height;
-                    act.mesh.visible = true;
+                    act.mesh.visible = !build;
                     layoutActors();
                     wake();
                 }).catch(() => {});
@@ -407,7 +442,7 @@ export function createRoom3d(deps) {
                 const h = actorHeight(m);
                 m.mesh.position.set(x, y, z);
                 m.mesh.scale.set(h * (m.aspect || 0.5), h, 1);
-                if (m.mesh.material.map) m.mesh.visible = true;
+                if (m.mesh.material.map) m.mesh.visible = !build;
             });
         }
     }
@@ -458,17 +493,22 @@ export function createRoom3d(deps) {
     }
 
     // ── Render loop ──────────────────────────────────────────────────────
-    function render() {
+    function render(now = performance.now()) {
         if (disposed || !current) return;
+        stepBuild(now);
         applyCamera();
         faceCamera();
         renderer.render(scene, camera);
         updateProxies();
+        updateRoomUi(now);
         for (const cb of viewListeners) { try { cb(); } catch { /* ignore */ } }
     }
 
     function animating() {
-        return !!looking || !!dragging || (current?.hallway && keys.size > 0);
+        return !!looking || !!dragging || !!build || !!entering
+            || (current?.hallway && keys.size > 0)
+            || (!current?.hallway && (edge.x || edge.y))
+            || performance.now() < noticeUntil;
     }
 
     function tick(now) {
@@ -476,8 +516,14 @@ export function createRoom3d(deps) {
         if (disposed) return;
         const dt = Math.min(100, lastNow ? now - lastNow : 16) / 1000;
         lastNow = now;
-        if (current?.hallway && keys.size) stepWalk(dt);
-        render();
+        if (entering) stepEnter(now);
+        else if (current?.hallway && keys.size) stepWalk(dt);
+        if (current && !current.hallway && (edge.x || edge.y) && !looking && !build) {
+            yaw -= edge.x * EDGE_PAN_SPEED * dt;
+            pitch -= edge.y * EDGE_PAN_SPEED * 0.6 * dt;
+            clampRoomView();
+        }
+        render(now);
         if (animating()) rafId = requestAnimationFrame(tick);
         else lastNow = 0;
     }
@@ -500,10 +546,38 @@ export function createRoom3d(deps) {
 
     function onPointerMove(e) {
         if (dragging) { dragMove(e); return; }
+        if (current && !current.hallway) trackRoomPointer(e);
         if (!looking) return;
         yaw -= (e.clientX - looking.x) * LOOK_SPEED;
         pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch - (e.clientY - looking.y) * LOOK_SPEED));
+        clampRoomView();
         looking = { x: e.clientX, y: e.clientY };
+        wake();
+    }
+
+    // Rooms only pan a little around their fixed view.
+    function clampRoomView() {
+        if (!current || current.hallway || editing) return;
+        let d = yaw - baseYaw;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        yaw = baseYaw + Math.max(-ROOM_PAN_YAW, Math.min(ROOM_PAN_YAW, d));
+        pitch = Math.max(basePitch - ROOM_PAN_PITCH, Math.min(basePitch + ROOM_PAN_PITCH, pitch));
+    }
+
+    // Is the pointer over the room itself (the 3D view or a person in it),
+    // not over chat, menus or our own buttons?
+    function overRoom(target) {
+        return !!target && (target === layer || layer?.contains(target)
+            || !!target.closest?.('#dangan-overworld.is-3d .dangan-ow-sprite'));
+    }
+
+    function trackRoomPointer(e) {
+        const inRoom = overRoom(e.target);
+        pointer = inRoom ? { x: e.clientX, y: e.clientY, target: e.target } : null;
+        const w = window.innerWidth, h = window.innerHeight;
+        const ex = !inRoom ? 0 : e.clientX < w * EDGE_ZONE ? -1 : e.clientX > w * (1 - EDGE_ZONE) ? 1 : 0;
+        const ey = !inRoom ? 0 : e.clientY < h * EDGE_ZONE ? -1 : e.clientY > h * (1 - EDGE_ZONE) ? 1 : 0;
+        if (ex !== edge.x || ey !== edge.y) { edge = { x: ex, y: ey }; }
         wake();
     }
 
@@ -519,14 +593,23 @@ export function createRoom3d(deps) {
 
     const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift']);
     function onKeyDown(e) {
-        if (!current?.hallway || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!current || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+        // Don't steal keys from an open dialog, the Monopad or examine mode.
+        if (document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, #dangan-examine')) return;
         const k = e.key.toLowerCase();
-        if (!MOVE_KEYS.has(k)) return;
-        // Don't steal keys from an open dialog or the Monopad.
-        if (document.querySelector('.popup:not([hidden]), dialog[open]')) return;
-        keys.add(k);
-        if (k !== 'shift') e.preventDefault();
-        wake();
+        if (k === 'escape' && document.querySelector('.dangan-r3d-leave')) { e.preventDefault(); closeLeave(); return; }
+        if (entering || build) return;
+        if (current.hallway) {
+            if (k === 'tab') { e.preventDefault(); mapOpen = !mapOpen; setBodyMode('hallway'); return; }
+            if ((k === 'e' || k === 'enter' || k === ' ') && activeDoor) { e.preventDefault(); enterDoor(activeDoor); return; }
+            if (!MOVE_KEYS.has(k)) return;
+            keys.add(k);
+            if (k !== 'shift') e.preventDefault();
+            wake();
+            return;
+        }
+        if (k === 'q') { e.preventDefault(); notice(); return; }
+        if (k === 'escape') { e.preventDefault(); askLeave(); }
     }
     function onKeyUp(e) {
         keys.delete(e.key.toLowerCase());
@@ -616,12 +699,6 @@ export function createRoom3d(deps) {
         const bar = document.createElement('div');
         bar.className = 'dangan-r3d-toolbar';
         const { pin, hallway, cfg } = current;
-        if (!hallway && deps.canExitToHallway?.(pin)) {
-            bar.appendChild(btn('Exit to hallway', 'Go back out to this floor\'s hallway', () => {
-                pendingSpawnFrom = pin.id;
-                deps.onExitToHallway?.(pin);
-            }));
-        }
         bar.appendChild(btn(editing ? 'Done' : '3D', editing ? 'Stop editing the 3D view' : 'Edit this room\'s 3D view', () => {
             editing = !editing; placingDoor = null; renderUi(); wake();
         }, editing ? 'is-on' : ''));
@@ -659,14 +736,42 @@ export function createRoom3d(deps) {
         }
         ui.appendChild(bar);
 
+        if (!hallway) {
+            // EXIT (bottom right), NOTICE (bottom left), edge chevrons and
+            // the reticle cursor, as in the game's room view.
+            const exit = btn('EXIT', 'Leave this room (Esc)', () => askLeave(), 'dangan-r3d-exit');
+            ui.appendChild(exit);
+            const badge = btn('NOTICE', 'Show everything you can look at or talk to (Q)', () => notice(), 'dangan-r3d-notice-btn');
+            ui.appendChild(badge);
+            for (const dir of ['left', 'right', 'up', 'down']) {
+                const c = document.createElement('div');
+                c.className = `dangan-r3d-chev is-${dir}`;
+                ui.appendChild(c);
+            }
+            const rings = document.createElement('div');
+            rings.className = 'dangan-r3d-rings';
+            ui.appendChild(rings);
+            const ret = document.createElement('div');
+            ret.className = 'dangan-r3d-reticle';
+            ret.innerHTML = '<div class="dangan-r3d-reticle-box"></div><div class="dangan-r3d-tag"><span class="dangan-r3d-tag-icon"></span><span class="dangan-r3d-tag-name"></span></div>';
+            ui.appendChild(ret);
+        }
+
         if (hallway) {
             for (const door of cfg.doors) {
                 const target = deps.getPinById?.(door.targetPinId);
                 const el = document.createElement('button');
                 el.type = 'button';
                 el.className = 'dangan-r3d-door' + (editing ? ' is-editing' : '');
+                el.innerHTML = '';
                 el.dataset.doorId = door.id;
-                el.textContent = editing ? `✕ ${door.label || target?.label || '?'}` : (door.label || target?.label || 'Door');
+                if (!editing) {
+                    const spark = document.createElement('span');
+                    spark.className = 'dangan-r3d-door-spark';
+                    spark.textContent = '?';
+                    el.appendChild(spark);
+                }
+                el.appendChild(document.createTextNode(editing ? `✕ ${door.label || target?.label || '?'}` : (door.label || target?.label || 'Door')));
                 el.title = editing ? 'Remove this door' : `Enter ${target?.label || 'room'}`;
                 el.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -677,13 +782,13 @@ export function createRoom3d(deps) {
                         wake();
                         return;
                     }
-                    if (!el.classList.contains('is-far') && target) deps.onEnterDoor?.(target);
+                    if (activeDoor?.id === door.id) enterDoor(door);
                 });
                 ui.appendChild(el);
             }
             const hint = document.createElement('div');
             hint.className = 'dangan-r3d-hint';
-            hint.textContent = placingDoor ? 'Click a wall to place the door.' : 'WASD / arrows to walk · Shift to run · drag to look';
+            hint.textContent = placingDoor ? 'Click a wall to place the door.' : 'WASD walk · Shift run · drag to look · Tab map · E enter';
             ui.appendChild(hint);
         }
         updateDoorLabels();
@@ -718,24 +823,255 @@ export function createRoom3d(deps) {
         wake();
     }
 
+    // The door you can go through: close, and roughly in front of you.
+    function findActiveDoor() {
+        if (!current?.hallway || !player.pos || editing || entering) return null;
+        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+        let best = null, bd = Infinity;
+        for (const door of current.cfg.doors) {
+            const dx = door.pos[0] - player.pos.x, dz = door.pos[2] - player.pos.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > DOOR_REACH_M * current.u) continue;
+            if (dist > 0.3 * current.u && (dx * fx + dz * fz) / dist < DOOR_FACING) continue;
+            if (dist < bd) { bd = dist; best = door; }
+        }
+        return best;
+    }
+
     function updateDoorLabels() {
         if (!ui || !current?.hallway) return;
+        activeDoor = findActiveDoor();
         const w = window.innerWidth, h = window.innerHeight;
         for (const door of current.cfg.doors) {
             const el = ui.querySelector(`.dangan-r3d-door[data-door-id="${CSS.escape(door.id)}"]`);
             if (!el) continue;
-            const p = new THREE.Vector3(door.pos[0], door.pos[1] + 2.0 * current.u, door.pos[2]);
+            const show = editing || activeDoor?.id === door.id;
+            const p = new THREE.Vector3(door.pos[0], door.pos[1] + 1.2 * current.u, door.pos[2]);
             const view = p.clone().applyMatrix4(camera.matrixWorldInverse);
-            if (view.z > -camera.near) { el.style.display = 'none'; continue; }
+            if (!show || view.z > -camera.near) { el.style.display = 'none'; continue; }
             p.project(camera);
             const sx = (p.x + 1) / 2 * w, sy = (1 - p.y) / 2 * h;
             if (sx < -50 || sx > w + 50 || sy < -50 || sy > h + 50) { el.style.display = 'none'; continue; }
             el.style.display = '';
-            el.style.left = `${sx}px`;
-            el.style.top = `${sy}px`;
-            const dist = Math.hypot(player.pos.x - door.pos[0], player.pos.z - door.pos[2]);
-            el.classList.toggle('is-far', !editing && dist > DOOR_REACH_M * current.u);
+            el.style.left = `${Math.max(80, Math.min(w - 80, sx))}px`;
+            el.style.top = `${Math.max(60, Math.min(h - 40, sy))}px`;
+            el.classList.toggle('is-active', !editing);
         }
+    }
+
+    // ── Going through a door ─────────────────────────────────────────────
+    // The camera turns to the door and pushes toward it, then the normal
+    // arrival fade takes over (the door opening is the fade's job).
+    function enterDoor(door) {
+        const target = deps.getPinById?.(door.targetPinId);
+        if (!target || entering) return;
+        const toYaw = Math.atan2(-(door.pos[0] - player.pos.x), -(door.pos[2] - player.pos.z));
+        entering = {
+            t0: performance.now(), dur: reducedMotion() ? 0 : 650,
+            from: player.pos.clone(), fromYaw: yaw, toYaw,
+            to: new THREE.Vector3(door.pos[0], player.pos.y, door.pos[2]).lerp(player.pos, 0.35),
+            target,
+        };
+        keys.clear();
+        wake();
+    }
+
+    function stepEnter(now) {
+        const e = entering;
+        const t = e.dur ? Math.min(1, (now - e.t0) / e.dur) : 1;
+        const k = 1 - Math.pow(1 - t, 3);
+        player.pos.lerpVectors(e.from, e.to, k);
+        let d = e.toYaw - e.fromYaw;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        yaw = e.fromYaw + d * Math.min(1, k * 1.6);
+        pitch *= 1 - k;
+        if (t >= 1) {
+            entering = null;
+            rememberHallwayAt(e.from, e.toYaw);
+            deps.onEnterDoor?.(e.target);
+        }
+    }
+
+    function rememberHallwayAt(pos, y) {
+        if (current?.hallway) hallwayMemory.set(current.pin.id, { pos: pos.toArray(), yaw: y });
+    }
+
+    // ── Room entrance: the room assembles ────────────────────────────────
+    // Floor first, then furniture rises out of it, then walls and ceiling
+    // drop into place, then the people appear (THH's pop-up-book entrance).
+    // Merged meshes carry userData.part from the importer; anything else
+    // counts as furniture.
+    const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+
+    function resetParts(model) {
+        model.traverse((o) => {
+            if (!o.isMesh) return;
+            o.userData.restY ??= o.position.y;
+            o.userData.restScaleY ??= o.scale.y;
+            o.position.y = o.userData.restY;
+            o.scale.y = o.userData.restScaleY;
+            o.visible = true;
+        });
+    }
+
+    function startBuild(model, floorY) {
+        if (reducedMotion()) { build = null; return; }
+        const parts = { floor: [], furniture: [], walls: [] };
+        model.traverse((o) => { if (o.isMesh) (parts[o.userData.part] || parts.furniture).push(o); });
+        const order = (list) => list
+            .map(m => ({ m, d: m.geometry.boundingSphere ? m.geometry.boundingSphere.center.distanceTo(camera.position) : 0 }))
+            .sort((a, b) => a.d - b.d).map(x => x.m);
+        build = {
+            t0: performance.now(),
+            floorY,
+            floor: parts.floor,
+            furniture: order(parts.furniture),
+            walls: order(parts.walls),
+            drop: 3.0 * current.u,
+        };
+        stepBuild(build.t0);
+    }
+
+    // Timings from the footage: floor 0-0.4 s, furniture 0.3-1.6 s, walls
+    // 0.9-2.3 s, people at 2.5 s, NOTICE right after.
+    function stepBuild(now) {
+        const b = build;
+        if (!b) return;
+        const t = (now - b.t0) / 1000;
+        const ease = (x) => { const c = 1.7; x = Math.min(1, Math.max(0, x)); return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+        const fade = Math.min(1, t / 0.4);
+        layer.style.opacity = String(fade);
+        b.floor.forEach(m => { m.visible = t >= 0; });
+        b.furniture.forEach((m, i) => {
+            const start = 0.3 + (i / Math.max(1, b.furniture.length)) * 0.9;
+            const k = ease((t - start) / 0.4);
+            m.visible = t >= start;
+            // Grow upward from the floor.
+            const s = Math.max(0.001, k);
+            m.scale.y = m.userData.restScaleY * s;
+            m.position.y = m.userData.restY + (b.floorY - m.userData.restY) * (1 - s);
+        });
+        b.walls.forEach((m, i) => {
+            const start = 0.9 + (i / Math.max(1, b.walls.length)) * 1.0;
+            const k = ease((t - start) / 0.45);
+            m.visible = t >= start;
+            m.position.y = m.userData.restY + b.drop * (1 - k);
+        });
+        if (t >= 2.5) {
+            layer.style.opacity = '';
+            resetParts(current.model);
+            build = null;
+            for (const a of actors.values()) if (a.mesh.material.map) a.mesh.visible = true;
+            notice();
+        }
+    }
+
+    // ── NOTICE: rings on everything you can look at ──────────────────────
+    function notice() {
+        if (!current || current.hallway) return;
+        noticeUntil = performance.now() + NOTICE_MS;
+        wake();
+    }
+
+    function updateRoomUi(now) {
+        if (!ui || !current || current.hallway) return;
+        const w = window.innerWidth, h = window.innerHeight;
+        // Chevrons where the view can still pan.
+        let d = yaw - baseYaw;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        const slack = { left: d < ROOM_PAN_YAW - 0.01, right: d > -ROOM_PAN_YAW + 0.01, up: pitch < basePitch + ROOM_PAN_PITCH - 0.01, down: pitch > basePitch - ROOM_PAN_PITCH + 0.01 };
+        for (const [dir, on] of Object.entries(slack)) {
+            ui.querySelector(`.dangan-r3d-chev.is-${dir}`)?.classList.toggle('is-on', on && !build && !editing);
+        }
+        // Rings.
+        const rings = ui.querySelector('.dangan-r3d-rings');
+        if (rings) {
+            const on = now < noticeUntil;
+            rings.classList.toggle('is-on', on);
+            ui.querySelector('.dangan-r3d-notice-btn')?.classList.toggle('is-on', on);
+            if (on && !rings.dataset.built) {
+                rings.dataset.built = '1';
+                rings.innerHTML = '';
+                const add = (x, y, kind) => {
+                    const r = document.createElement('div');
+                    r.className = `dangan-r3d-ring is-${kind}`;
+                    r.style.left = `${x}px`;
+                    r.style.top = `${y}px`;
+                    rings.appendChild(r);
+                };
+                for (const el of document.querySelectorAll('#dangan-overworld.is-3d .dangan-ow-sprite')) {
+                    if (el.style.visibility === 'hidden') continue;
+                    const r = el.getBoundingClientRect();
+                    if (r.width) add(r.left + r.width / 2, r.top + r.height * 0.3, 'person');
+                }
+                for (const p of Object.values(current.cfg.examine)) {
+                    const s = toScreenPct(p);
+                    if (s) add(s.x / 100 * w, s.y / 100 * h, 'thing');
+                }
+            } else if (!on && rings.dataset.built) {
+                delete rings.dataset.built;
+                rings.innerHTML = '';
+            }
+        }
+        // Reticle: follows the pointer over the room; over a person it draws
+        // a leader to their name, like the game's cursor.
+        const ret = ui.querySelector('.dangan-r3d-reticle');
+        if (ret) {
+            const show = !!pointer && !build && !document.getElementById('dangan-examine');
+            ret.classList.toggle('is-on', show);
+            if (show) {
+                ret.style.left = `${pointer.x}px`;
+                ret.style.top = `${pointer.y}px`;
+                const sprite = pointer.target?.closest?.('.dangan-ow-sprite');
+                const name = sprite ? (deps.displayName?.(sprite.dataset.name) || sprite.querySelector('img')?.alt || sprite.dataset.name) : '';
+                ret.classList.toggle('is-hot', !!name);
+                const tagName = ret.querySelector('.dangan-r3d-tag-name');
+                if (tagName && tagName.textContent !== name) tagName.textContent = name;
+                // Leader goes toward the screen centre so the tag stays on screen.
+                const dx = pointer.x < w / 2 ? 1 : -1;
+                ret.style.setProperty('--tag-dx', String(dx));
+            }
+        }
+    }
+
+    // ── Leaving a room ───────────────────────────────────────────────────
+    function askLeave() {
+        if (!ui || !current || current.hallway || build) return;
+        if (ui.querySelector('.dangan-r3d-leave')) return;
+        const box = document.createElement('div');
+        box.className = 'dangan-r3d-leave';
+        box.innerHTML = '<div class="dangan-r3d-leave-q">Leave the area?</div><div class="dangan-r3d-leave-opts"><button type="button" data-a="yes">Yes</button><button type="button" data-a="no">No</button></div>';
+        box.addEventListener('click', (e) => {
+            const a = e.target.closest('[data-a]')?.dataset.a;
+            if (!a) return;
+            e.stopPropagation();
+            closeLeave();
+            if (a === 'yes') leaveRoom();
+        });
+        ui.appendChild(box);
+        box.querySelector('[data-a="yes"]')?.focus();
+    }
+
+    function closeLeave() {
+        ui?.querySelector('.dangan-r3d-leave')?.remove();
+    }
+
+    function leaveRoom() {
+        const pin = current?.pin;
+        if (!pin) return;
+        if (deps.canExitToHallway?.(pin)) {
+            pendingSpawnFrom = pin.id;
+            deps.onExitToHallway?.(pin);
+        } else {
+            deps.onLeaveRoom?.(pin);
+        }
+    }
+
+    function setBodyMode(mode) {
+        const b = document.body.classList;
+        b.toggle('dangan-r3d-room', mode === 'room');
+        b.toggle('dangan-r3d-hallway', mode === 'hallway');
+        b.toggle('dangan-r3d-map', mode === 'hallway' && mapOpen);
     }
 
     // ── Examine mode in 3D ───────────────────────────────────────────────
@@ -782,6 +1118,7 @@ export function createRoom3d(deps) {
             look(dx, dy) {
                 yaw -= dx * LOOK_SPEED;
                 pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch - dy * LOOK_SPEED));
+                clampRoomView();
                 wake();
             },
             onChange(cb) {
@@ -810,6 +1147,7 @@ export function createRoom3d(deps) {
         }),
         _setLook: (y, p) => { yaw = y; pitch = p; wake(); },
         _camera: () => camera,
+        _state: () => ({ build: !!build, entering: !!entering, activeDoor: activeDoor?.id || null, notice: performance.now() < noticeUntil, mapOpen, baseYaw, basePitch, edge }),
         _player: () => player,
     };
 }

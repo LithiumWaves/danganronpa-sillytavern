@@ -29,6 +29,9 @@ assert(estimateUnitsPerMeter({ y: 0 }) === 1, 'flat falls back to 1');
 
 assert(guessIsHallway('Hallway 1F', { x: 10, z: 10 }) === true, 'named hallway');
 assert(guessIsHallway('Classroom 1-A', { x: 50, z: 5 }) === false, 'named room stays a room');
+assert(guessIsHallway('Dining Hall', { x: 54, z: 68 }) === false, 'a Hall is a room');
+assert(guessIsHallway('Dormitory 1st Floor Hallway', { x: 65, z: 90 }) === true, 'dorm hallway');
+assert(guessIsHallway('Hopes Peak Floor 1 Hallway', { x: 85, z: 47 }) === true, 'school hallway');
 assert(guessIsHallway('area_03', { x: 60, z: 5 }) === true, 'long thin footprint');
 assert(guessIsHallway('area_04', { x: 10, z: 9 }) === false, 'square footprint');
 

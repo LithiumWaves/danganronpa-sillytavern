@@ -694,6 +694,9 @@ function getRoom3dLayer() {
             const hub = mapPanelController.getFloorHubFor?.(pin);
             if (hub && !isMovementBlocked()) performPinArrivalWithFade(hub);
         },
+        // No 3D hallway to step out into: open the map to pick where to go.
+        onLeaveRoom: () => { setActiveMonopadTab("map"); },
+        displayName: (name) => (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(name) : name),
         toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 6000 }),
     });
     return room3dLayer;
@@ -15590,6 +15593,8 @@ jQuery(async () => {
                     getPins: () => mapPanelController?.getEveryPin?.() || [],
                     setPinModel: (pinId, ref) => mapPanelController?.setPinModel?.(pinId, ref),
                     describeArea: (pin) => areaLabels.get(`${pin.areaKey}/${pin.floorKey}`) || pin.areaKey || "Other",
+                    getSettingsRoot: () => (extension_settings[extensionName] ??= {}),
+                    saveSettings: saveSettingsDebounced,
                     onChanged: () => { try { overworldSceneController?.render?.(); } catch { /* not built yet */ } },
                     toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 8000 }),
                 });

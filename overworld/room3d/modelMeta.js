@@ -92,12 +92,13 @@ export function sharedUnitsPerMeter(estimates) {
     return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
 
-// A floor's hallway: named like one, or a long, thin footprint.
-const HALLWAY_NAME = /hall|corridor|passage|floor|lobby|stairs?/i;
-const ROOM_NAME = /room|class|bath|toilet|office|kitchen|cafe|dorm/i;
+// A floor's hallway: named like one ("Floor 1 Hallway", "Corridor"), or a
+// long, thin footprint. "Hall" alone is a room (Dining Hall, Assembly Hall).
+const HALLWAY_NAME = /hallway|corridor|passage|lobby/i;
+const ROOM_NAME = /room|class|bath|toilet|office|kitchen|cafe|dorm|hall\b|gym|library/i;
 export function guessIsHallway(name, size) {
     const n = String(name || '');
-    if (HALLWAY_NAME.test(n) && !/hall\s*(room|way room)/i.test(n)) return true;
+    if (HALLWAY_NAME.test(n)) return true;
     if (ROOM_NAME.test(n)) return false;
     const x = Math.abs(Number(size?.x) || 0);
     const z = Math.abs(Number(size?.z) || 0);
