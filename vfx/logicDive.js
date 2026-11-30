@@ -23,7 +23,7 @@ import { HG_EFFECTS_CSS } from "./hangmansGambit.js";
 import { playShatterWord, ensureBrushFont } from "./nsdRefute.js";
 import { createLogicDiveScene } from "./logicDiveScene.js";
 import {
-    buildCourse, createRider, stepRider, respawn, respawnPoint, sectorOf, fmtDiveTime,
+    buildCourse, createRider, stepRider, respawn, respawnPoint, sectorOf, fmtDiveTime, hazardAt, sectionAt, edgeLimit,
     BRANCH_LENGTH, DEFAULT_PHYSICS, FALL_PENALTY_MS, WRONG_PENALTY_MS, DEFAULT_LIFE, DEFAULT_TIME_S,
     SAMPLE_QUESTIONS, wrapAngle,
 } from "./logicDiveCore.js";
@@ -312,6 +312,15 @@ export function createLogicDiveController({
                 penaltyTimer = setTimeout(() => timerEl.classList.remove("ld-pen"), 700);
             }
             function startFall(isWrong) {
+                if (!isWrong) {
+                    // Why the fall happened, for anyone chasing a fall that looked wrong.
+                    const sec = sectionAt(course, rider.s), gap = hazardAt(course, rider.s, rider.theta, "gap");
+                    console.debug("[Dangan][LogicDive] fell", {
+                        s: Math.round(rider.s * 10) / 10, thetaDeg: Math.round(wrapAngle(rider.theta) * 180 / Math.PI),
+                        section: sec.kind, gap: gap ? [Math.round(gap.s0 * 10) / 10, Math.round(gap.s1 * 10) / 10] : null,
+                        pastEdge: Math.abs(wrapAngle(rider.theta)) > edgeLimit(sec.kind),
+                    });
+                }
                 rider.falling = 1;
                 fallT = 0;
                 falls++;

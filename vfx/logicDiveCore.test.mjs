@@ -12,6 +12,9 @@ near(Math.abs(wrapAngle(Math.PI * 3)), Math.PI, 1e-9);
 near(wrapAngle(Math.PI * 2.5), Math.PI / 2, 1e-9);
 assert.equal(slotOf(0), 0);
 assert.equal(slotOf(SLOT_ANGLE * 2.2), 2);
+assert.equal(slotOf(Math.PI * 0.97), 6);                  // straight up is slot 6 from either side
+assert.equal(slotOf(-Math.PI * 0.97), 6);
+assert.equal(slotOf(-SLOT_ANGLE * 5), -5);
 assert.equal(slotsFor("tube").length, 12);
 assert.equal(slotsFor("halfpipe").length, 7);
 assert.equal(slotsFor("ribbon").length, 3);

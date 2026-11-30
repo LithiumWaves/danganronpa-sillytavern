@@ -57,8 +57,12 @@ export function wrapAngle(a) {
     return x - Math.PI;
 }
 
+// The panel slot (−5…6) under an angle. Straight up is slot 6, from both sides:
+// rounding alone would call the far side of it slot −6, which no section has, so
+// a gap drawn across the top of the tube was only counted on one side.
 export function slotOf(theta) {
-    return Math.round(wrapAngle(theta) / SLOT_ANGLE);
+    const m = Math.round(wrapAngle(theta) / SLOT_ANGLE);
+    return m < -5 ? m + 12 : m;
 }
 
 // Panel slot m (−5…6) is centred on m × 30°. Which slots a section keeps.
