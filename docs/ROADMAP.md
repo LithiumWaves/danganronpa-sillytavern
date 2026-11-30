@@ -470,6 +470,11 @@ Moonsault) and DR2 Chapter 2 footage the user supplied.
   (`scene.snapshot()`) and "Complete!" is painted on in the brush lettering of "Break". The
   WRONG ROUTE / CLEAR pop-ups use the question plate's serif. ←/→ or A/D,
   Space, Shift; touch buttons. A fall costs 5 s and a piece of LIFE; a wrong branch 10 s.
+- **Falls match what's on screen:** the rider is held up by any panel under any part of its board (about
+  1.7 × 0.62, `isSupported`, `BOARD_HALF_LEN`, `BOARD_HALF_ANGLE`) and falls only once the whole board is
+  over a gap or off an edge, so the damage never lands while it still looks like it's standing on a panel.
+  The scene's rings are cut at every gap and section edge (`ringEdges`), so a drawn gap starts and ends exactly
+  where the rules say, and the vertices on a half-pipe's or ribbon's open edge no longer wobble.
 - **Wiring:** a Start Logic Dive button in the trial controls; `onStartLogicDive` writes the
   questions with its own line source (`logicDiveLineSource` / `logicDiveProfileId`,
   `DEFAULT_TRIAL_PROMPT_TEMPLATES.logicDive`, EDIT LOGIC DIVE PROMPT, the case truth's

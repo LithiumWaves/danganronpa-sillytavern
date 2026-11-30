@@ -14,7 +14,7 @@
 import { loadThree } from "./threeLoader.js";
 import {
     TUBE_RADIUS, SLOT_ANGLE, STEP, BRANCH_LENGTH, sampleCourse, sectionAt, branchPath, slotsFor,
-    hazardAt, wallDir, mulberry32, wrapAngle,
+    hazardAt, wallDir, mulberry32, wrapAngle, ringEdges,
 } from "./logicDiveCore.js";
 
 const RING = 6;            // panel length along the track
@@ -279,15 +279,26 @@ export async function createLogicDiveScene({ container, course, questions = [], 
     // per chunk. `opt.kindAt(s)`, `opt.colorAt(s)`, `opt.gapAt(s, m)`.
     function buildTube(path, s0, s1, opt, mats = { fill: fillMat, edge: edgeMat, glow: glowMat }, parent = track) {
         const rand = mulberry32(opt.seed || 1);
-        const rings = Math.max(1, Math.round((s1 - s0) / RING));
+        // Ring i spans cut[i]..cut[i+1]. Gap and section edges are ring edges, so a
+        // drawn gap starts and ends exactly where the rules say it does.
+        const cut = ringEdges(s0, s1, opt.cuts || [], RING);
+        const rings = cut.length - 1;
+        const ringMid = (i) => (cut[i] + cut[i + 1]) / 2;
+        const exactAt = (s) => (opt.cuts || []).some((c) => Math.abs(c - s) < 1e-6);
+        const wrapSlot = (m) => ((m + 5 + 12) % 12) - 5;
         const verts = [];   // [ring][j] → { p, n }
         for (let i = 0; i <= rings; i++) {
             const row = [];
-            const edge = i === 0 || i === rings;
+            const edge = i === 0 || i === rings || exactAt(cut[i]);
+            // Panels past a section's open edge don't exist, so the vertices on that
+            // edge stay put (a wobble there would draw the edge somewhere the rules don't).
+            const open = slotsFor(opt.kindAt(i < rings ? cut[i] + 0.01 : cut[i] - 0.01));
             for (let j = 0; j < 12; j++) {
-                const ds = edge ? 0 : (rand() - 0.5) * RING * 0.7;
-                const dphi = (rand() - 0.5) * SLOT_ANGLE * 0.45;
-                const s = s0 + i * ((s1 - s0) / rings) + ds;
+                const rds = rand(), rdphi = rand();
+                const ds = edge ? 0 : (rds - 0.5) * RING * 0.7;
+                const onOpenEdge = open.includes(wrapSlot(j - 6)) !== open.includes(wrapSlot(j - 5));
+                const dphi = onOpenEdge ? 0 : (rdphi - 0.5) * SLOT_ANGLE * 0.45;
+                const s = cut[i] + ds;
                 const f = sampleCourse({ path }, s);
                 const phi = -Math.PI + SLOT_ANGLE / 2 + j * SLOT_ANGLE + dphi;
                 const w = wallDir(f, phi);
@@ -297,7 +308,7 @@ export async function createLogicDiveScene({ container, course, questions = [], 
         }
         const present = (i, m) => {
             if (i < 0 || i >= rings) return false;
-            const s = s0 + (i + 0.5) * ((s1 - s0) / rings);
+            const s = ringMid(i);
             const mm = ((m + 5 + 12) % 12) - 5;
             if (!slotsFor(opt.kindAt(s)).includes(mm)) return false;
             return !opt.gapAt?.(s, mm);
@@ -324,7 +335,7 @@ export async function createLogicDiveScene({ container, course, questions = [], 
                 mk(gp, gc, GLOW_W);
             };
             for (let i = c0; i < c1; i++) {
-                const s = s0 + (i + 0.5) * ((s1 - s0) / rings);
+                const s = ringMid(i);
                 const col = opt.colorAt(s);
                 const dim = col.map((x) => x * 0.7);
                 for (let j = 0; j < 12; j++) {
@@ -341,7 +352,7 @@ export async function createLogicDiveScene({ container, course, questions = [], 
                 // The far end of the last ring.
                 if (i === rings - 1) for (let j = 0; j < 12; j++) if (present(i, j - 5)) strip(verts[i + 1][j], verts[i + 1][(j + 1) % 12], 0, col);
             }
-            const chunkS0 = s0 + c0 * ((s1 - s0) / rings);
+            const chunkS0 = cut[c0];
             const mesh = (P, C, mat, order) => {
                 if (!P.length) return;
                 const g = keep(new THREE.BufferGeometry());
@@ -369,12 +380,13 @@ export async function createLogicDiveScene({ container, course, questions = [], 
 
     // The main course, minus each fork's first BRANCH_LENGTH (built below as a branch).
     {
+        const cuts = [...course.hazards.filter((h) => h.type === "gap").flatMap((h) => [h.s0, h.s1]), ...course.sections.map((x) => x.s0)];
         let s = 0, seed = 1;
         for (const f of course.forks) {
-            buildTube(course.path, s, f.s, { kindAt: kindOf, colorAt: colorOf, gapAt: gapOf, seed: seed++ });
+            buildTube(course.path, s, f.s, { kindAt: kindOf, colorAt: colorOf, gapAt: gapOf, cuts, seed: seed++ });
             s = f.s + BRANCH_LENGTH;
         }
-        buildTube(course.path, s, course.length, { kindAt: kindOf, colorAt: colorOf, gapAt: gapOf, seed: seed++ });
+        buildTube(course.path, s, course.length, { kindAt: kindOf, colorAt: colorOf, gapAt: gapOf, cuts, seed: seed++ });
     }
 
     // Branches: per fork, one per answer. The correct one is the course.

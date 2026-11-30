@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
     buildCourse, sampleCourse, branchPath, forkCenters, sectorOf, slotsFor, edgeLimit, slotOf,
-    hasPanel, hazardAt, createRider, stepRider, respawnPoint, respawn, parseLogicDive,
+    hasPanel, hazardAt, isSupported, ringEdges, BOARD_HALF_LEN, BOARD_HALF_ANGLE, createRider, stepRider, respawnPoint, respawn, parseLogicDive,
     questionsFromArgs, SAMPLE_QUESTIONS, fmtDiveTime, wrapAngle, STEP, SLOT_ANGLE, frameFor,
 } from "./logicDiveCore.js";
 
@@ -89,6 +89,42 @@ assert.equal(hasPanel(ribbon, 10, 0), true);
 assert.equal(hasPanel(ribbon, 10, 1.2), false);          // off the edge
 assert.equal(hasPanel(ribbon, 55, 0), false);            // in the gap
 assert.ok(hazardAt(ribbon, 55, 0.1, "gap"));
+
+// The rider falls only once the whole board is over the void.
+assert.equal(isSupported(ribbon, 50.2, 0), true);                              // the nose is over the gap, the tail on the panel
+assert.equal(isSupported(ribbon, 50 + BOARD_HALF_LEN + 0.05, 0), false);      // the tail has left the panel too
+assert.equal(isSupported(ribbon, 60 - BOARD_HALF_LEN - 0.05, 0), false);
+assert.equal(isSupported(ribbon, 60 - BOARD_HALF_LEN + 0.05, 0), true);       // the nose has reached the far side
+const lim = edgeLimit("ribbon");
+assert.equal(hasPanel(ribbon, 10, lim + 0.01), false);                         // the centre is off the edge...
+assert.equal(isSupported(ribbon, 10, lim + 0.01), true);                       // ...but half the board is still on the panel
+assert.equal(isSupported(ribbon, 10, lim + BOARD_HALF_ANGLE * 0.9), true);
+assert.equal(isSupported(ribbon, 10, lim + BOARD_HALF_ANGLE + 0.01), false);
+assert.equal(isSupported(ribbon, 10, -(lim + BOARD_HALF_ANGLE + 0.01)), false);
+// Anything the old test called supported still is (it only got more forgiving).
+for (let th = -3; th <= 3; th += 0.05) for (const x of [5, 30, 55, 80]) if (hasPanel(ribbon, x, th)) assert.ok(isSupported(ribbon, x, th));
+
+// Ring layout for the scene: gap and section edges are always ring edges.
+{
+    const e = ringEdges(0, 100, [37.3, 52.9, 200, -5], 6);
+    assert.equal(e[0], 0); near(e.at(-1), 100);
+    for (const c of [37.3, 52.9]) assert.ok(e.some((x) => Math.abs(x - c) < 1e-9), `cut ${c}`);
+    for (let i = 1; i < e.length; i++) assert.ok(e[i] > e[i - 1] && e[i] - e[i - 1] < 9);
+    assert.deepEqual(ringEdges(0, 4, [], 6), [0, 4]);
+    for (const seed of [1, 2, 3, 9, 21]) {
+        const c = buildCourse({ questions: SAMPLE_QUESTIONS, seed });
+        const cuts = [...c.hazards.filter((h) => h.type === "gap").flatMap((h) => [h.s0, h.s1]), ...c.sections.map((x) => x.s0)];
+        const edges = ringEdges(0, c.length, cuts, 6);
+        for (const x of cuts) if (x > 0 && x < c.length) assert.ok(edges.some((y) => Math.abs(y - x) < 1e-9), `seed ${seed} cut ${x}`);
+        // So a ring is wholly inside or outside every gap: what's drawn is what the rules test.
+        for (const h of c.hazards.filter((q) => q.type === "gap")) {
+            for (let i = 0; i < edges.length - 1; i++) {
+                const a = edges[i], b = edges[i + 1];
+                assert.ok(!(a < h.s0 - 1e-6 && b > h.s0 + 1e-6) && !(a < h.s1 - 1e-6 && b > h.s1 + 1e-6), `seed ${seed} ring ${a}-${b} straddles ${h.s0}-${h.s1}`);
+            }
+        }
+    }
+}
 
 // Riding: accelerate, fall into a gap, jump over it.
 const r = createRider();

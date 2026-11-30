@@ -303,6 +303,37 @@ export function hasPanel(course, s, theta) {
     return !hazardAt(course, s, theta, "gap");
 }
 
+// The board the scene draws is about 1.7 long and 0.62 wide. The rider is held up
+// by any panel under any part of it, and falls only once the whole board is over
+// the void (or off the edge), so the fall, the damage and what's on screen agree.
+export const BOARD_HALF_LEN = 0.85;
+export const BOARD_HALF_ANGLE = 0.31 / TUBE_RADIUS;   // radians round the tube
+export function isSupported(course, s, theta) {
+    for (const ds of [0, -BOARD_HALF_LEN, BOARD_HALF_LEN]) {
+        for (const dt of [0, -BOARD_HALF_ANGLE, BOARD_HALF_ANGLE]) {
+            if (hasPanel(course, s + ds, theta + dt)) return true;
+        }
+    }
+    return false;
+}
+
+// Where the scene cuts [s0, s1] into rings of about `ring` units. `cuts` are
+// places a ring must start or end (the edges of gaps and sections), so what is
+// drawn as a gap or a section is exactly what the rules treat as one. Ring i
+// spans out[i]..out[i+1].
+export function ringEdges(s0, s1, cuts = [], ring = 6) {
+    const pts = [s0];
+    for (const c of [...cuts].sort((a, b) => a - b)) if (c > pts.at(-1) + 1e-6 && c < s1 - 1e-6) pts.push(c);
+    pts.push(s1);
+    const out = [s0];
+    for (let k = 0; k < pts.length - 1; k++) {
+        const a = pts[k], b = pts[k + 1];
+        const n = Math.max(1, Math.round((b - a) / ring));
+        for (let i = 1; i <= n; i++) out.push(a + ((b - a) * i) / n);
+    }
+    return out;
+}
+
 export function createRider(physics = DEFAULT_PHYSICS) {
     return { s: 0, theta: 0, h: 0, vh: 0, v: 0, boostT: 0, falling: 0, respawnS: 0, physics: { ...DEFAULT_PHYSICS, ...physics } };
 }
@@ -332,7 +363,7 @@ export function stepRider(r, course, input, dt) {
     }
     r.s += r.v * dt;
     if (r.h <= 0) {
-        if (!hasPanel(course, r.s, r.theta)) { r.falling = 1; return "fall"; }
+        if (!isSupported(course, r.s, r.theta)) { r.falling = 1; return "fall"; }
         if (hazardAt(course, r.s, r.theta, "boost") && r.boostT <= 0) { r.boostT = 0.9; event = "boost"; }
     }
     return event;
