@@ -697,6 +697,9 @@ function getRoom3dLayer() {
         // No 3D hallway to step out into: open the map to pick where to go.
         onLeaveRoom: () => { setActiveMonopadTab("map"); },
         displayName: (name) => (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(name) : name),
+        // The Tab floor map draws the same data as the HUD minimap.
+        getFloorMap: () => mapPanelController?.getMinimapState?.(getCurrentLocationId()) || null,
+        getLocationId: () => getCurrentLocationId(),
         toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 6000 }),
     });
     return room3dLayer;

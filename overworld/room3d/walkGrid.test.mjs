@@ -1,6 +1,6 @@
 // node overworld/room3d/walkGrid.test.mjs
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { buildWalkGrid, findFloorAt, moveWithCollision, createProbe, placeGroups, nearestCell, bestViewpoint } from './walkGrid.js';
+import { buildWalkGrid, findFloorAt, moveWithCollision, createProbe, placeGroups, nearestCell, bestViewpoint, mainFloorMask, roomViewpoint, gridCacheKey, GRID_VERSION } from './walkGrid.js';
 
 function assert(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); }
 
@@ -25,12 +25,14 @@ box(2, 0.7, 5, 4, 0.75, 6.5);
 box(2, 0, 5, 2.05, 0.7, 6.5); box(3.95, 0, 5, 4, 0.7, 6.5);
 // A 0.2 m step platform in the right room
 box(9, 0, 1, 11.5, 0.2, 3);
+// A 0.4 m stage you can step onto, in the left room
+box(0.5, 0, 0.5, 2.5, 0.4, 2);
 // A sealed closet (2 m high walls, no door) in the right room corner
 box(10, 0, 6, 10.05, 3, 8); box(10, 0, 6, 12, 3, 6.05);
 root.updateMatrixWorld(true);
 
 const bbox = new THREE.Box3().setFromObject(root);
-const start = findFloorAt(THREE, root, 1, 1, bbox);
+const start = findFloorAt(THREE, root, 4, 3, bbox);
 assert(start && Math.abs(start.y) < 1e-6, 'floor found under the ceiling: ' + start?.y);
 
 const grid = await buildWalkGrid(THREE, root, { start, box: bbox, u: 1, cellM: 0.5, yieldEvery: 0 });
@@ -45,7 +47,7 @@ assert(!at(11, 7), 'sealed closet is unreachable');
 assert(grid.cells.every(c => Math.abs(c[0] - 6) > 0.2 || (c[2] > 3.3 && c[2] < 4.7)), 'no cells inside the interior wall except at the doorway');
 const underDesk = at(3, 5.75);
 assert(!underDesk || !grid.standable[idx(underDesk)], 'cannot stand under the desk');
-assert(grid.standable[idx(at(1, 1))], 'open floor is standable');
+assert(grid.standable[idx(at(4, 3))], 'open floor is standable');
 
 // Collision: walk straight at the interior wall away from the doorway.
 const probe = createProbe(THREE, root);
@@ -85,5 +87,27 @@ const vp = bestViewpoint(THREE, probe, grid, 1);
 assert(vp && vp.pos[0] > 0.4 && vp.pos[0] < 11.6 && vp.pos[2] > 0.4 && vp.pos[2] < 7.6, 'viewpoint inside: ' + vp?.pos);
 const look = probe.cast(vp.pos[0], vp.pos[1] + 1.5, vp.pos[2], -Math.sin(vp.yaw), 0, -Math.cos(vp.yaw), 100);
 assert(look && look.distance > 5, 'faces a long clear view: ' + look?.distance);
+
+// Main floor: the stage top (0.4 m) and cells against walls are left out.
+const mask = mainFloorMask(grid, 0, 1);
+const onStage = at(1.5, 1.2);
+assert(onStage && Math.abs(onStage[1] - 0.4) < 1e-6, 'stage is walkable: ' + onStage);
+assert(!mask[idx(onStage)], 'stage is not main floor');
+const byWall = at(0.25, 6);
+assert(!byWall || !mask[idx(byWall)], 'cell against a wall is not interior');
+assert(mask[idx(at(4, 3))], 'open floor is main floor');
+// Placement only uses main floor.
+const placed = placeGroups(grid, [{ gid: 'x', size: 1 }, { gid: 'y', size: 1 }, { gid: 'z', size: 1 }], { seed: 's', mask });
+for (const p of placed.values()) assert(mask[idx(nearestCell(grid, p[0], p[2]))], 'placed on main floor: ' + p);
+
+// Room view: near an edge, 2.2 m up, facing the middle, top of view below level.
+const rv = roomViewpoint(grid, mask, 1, { fovDeg: 45 });
+assert(rv && Math.abs(rv.pos[1] - 2.2) < 0.25, 'camera 2.2 m up: ' + rv?.pos);
+assert(rv.pitch < -45 / 2 * Math.PI / 180, 'top of view below level: ' + rv.pitch);
+const topRay = probe.cast(rv.pos[0], rv.pos[1], rv.pos[2], -Math.sin(rv.yaw) * Math.cos(rv.pitch + 22.5 * Math.PI / 180), Math.sin(rv.pitch + 22.5 * Math.PI / 180), -Math.cos(rv.yaw) * Math.cos(rv.pitch + 22.5 * Math.PI / 180), 100);
+assert(!topRay || topRay.point.y < 2.9, 'top of view never hits the 3 m ceiling: ' + topRay?.point?.y);
+// Cache key changes with version, floor and scale.
+assert(gridCacheKey('m1', 0, 1.33) !== gridCacheKey('m1', 0, 1.5), 'key has scale');
+assert(gridCacheKey('m1', 0, 1.33).includes('v' + GRID_VERSION), 'key has version');
 
 console.log('walkGrid: all tests passed');

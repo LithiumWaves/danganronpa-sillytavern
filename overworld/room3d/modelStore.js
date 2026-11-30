@@ -79,16 +79,26 @@ export async function updateModel(id, patch) {
 
 export async function deleteModel(id) {
     await tx(STORE, 'readwrite', (s) => s.delete(id));
-    await tx(META_STORE, 'readwrite', (s) => s.delete(id)).catch(() => {});
+    await deleteWalkGrids(id);
     forgetUrl(id);
 }
 
-// Cached walkable-floor grids, keyed by model id.
-export function getWalkGrid(id) {
-    return tx(META_STORE, 'readonly', (s) => s.get(id)).catch(() => null);
+// Cached walkable-floor grids, keyed by walkGrid.gridCacheKey
+// ("<modelId>|v<version>|<floor>|<scale>"), so a grid built by an older
+// version or for another scale is never reused.
+export function getWalkGrid(key) {
+    return tx(META_STORE, 'readonly', (s) => s.get(key)).catch(() => null);
 }
-export function putWalkGrid(id, grid) {
-    return tx(META_STORE, 'readwrite', (s) => s.put(grid, id)).catch(() => {});
+export function putWalkGrid(key, grid) {
+    return tx(META_STORE, 'readwrite', (s) => s.put(grid, key)).catch(() => {});
+}
+// Every cached grid for a model (any version or scale), and the bare-id
+// key the first version used.
+export function deleteWalkGrids(id) {
+    return tx(META_STORE, 'readwrite', (s) => {
+        s.delete(id);
+        return s.delete(IDBKeyRange.bound(`${id}|`, `${id}|\uffff`));
+    }).catch(() => {});
 }
 
 // id -> blob URL, created on first use and revoked when the model changes.

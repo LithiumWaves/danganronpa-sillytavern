@@ -36,28 +36,10 @@
 #dangan-room3d.is-looking { cursor: grabbing; }
 #dangan-room3d canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 
-/* In 3D the sprites are drawn by WebGL; the DOM sprites stay as invisible,
-   clickable proxies laid over them. */
-#dangan-overworld.is-3d .dangan-ow-strip { display: contents; }
-#dangan-overworld.is-3d .dangan-ow-group {
-    position: fixed;
-    margin: 0;
-    left: 0;
-    top: 0;
-    transform: none;
-    pointer-events: none;
-}
+/* In 3D the sprites are drawn by WebGL; the overworld's sprite elements
+   stay as invisible click targets, positioned inline every frame by
+   room3dScene.js (placeProxy). Only their looks are handled here. */
 #dangan-overworld.is-3d .dangan-ow-group.is-offscreen { visibility: hidden; }
-#dangan-overworld.is-3d .dangan-ow-sprite {
-    position: absolute;
-    left: var(--r3d-x, 0);
-    top: var(--r3d-y, 0);
-    width: var(--r3d-w, 0);
-    height: var(--r3d-h, 0);
-    margin: 0;
-    transform: none;
-    pointer-events: auto;
-}
 #dangan-overworld.is-3d .dangan-ow-sprite-img,
 #dangan-overworld.is-3d .dangan-ow-shadow,
 #dangan-overworld.is-3d .dangan-ow-sprite-ghost { opacity: 0 !important; }
@@ -99,8 +81,8 @@
 #dangan-room3d-ui { position: fixed; inset: 0; z-index: 26; pointer-events: none; }
 .dangan-r3d-toolbar {
     position: fixed;
-    left: 12px;
-    top: calc(var(--topBarBlockSize, 40px) + 12px);
+    left: 14px;
+    bottom: 14px;
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
@@ -119,79 +101,6 @@
     --r3d-person: #ff5fb4;
     --r3d-thing: #4fb3ff;
 }
-/* The reticle replaces the pointer over the room and the people in it. */
-body.dangan-r3d-room #dangan-room3d.is-ready,
-body.dangan-r3d-room #dangan-overworld.is-3d .dangan-ow-sprite { cursor: none; }
-
-.dangan-r3d-reticle {
-    position: fixed;
-    left: 0;
-    top: 0;
-    width: 0;
-    height: 0;
-    display: none;
-    pointer-events: none;
-}
-.dangan-r3d-reticle.is-on { display: block; }
-.dangan-r3d-reticle-box {
-    position: absolute;
-    left: -11px;
-    top: -11px;
-    width: 22px;
-    height: 22px;
-    border: 2px solid var(--r3d-gold);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.4);
-    transition: transform 120ms ease;
-}
-.dangan-r3d-reticle-box::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 4px;
-    height: 4px;
-    margin: -2px 0 0 -2px;
-    background: var(--r3d-gold);
-}
-.dangan-r3d-reticle.is-hot .dangan-r3d-reticle-box { transform: rotate(45deg) scale(1.15); }
-.dangan-r3d-leader { display: none; }
-.dangan-r3d-tag {
-    position: absolute;
-    top: 14px;
-    left: calc(var(--tag-dx, 1) * 26px);
-    transform: translateX(calc((var(--tag-dx, 1) - 1) * 50%));
-    display: none;
-    align-items: center;
-    gap: 6px;
-    white-space: nowrap;
-}
-.dangan-r3d-reticle.is-hot .dangan-r3d-tag { display: flex; }
-.dangan-r3d-tag::before {
-    content: "";
-    position: absolute;
-    top: -8px;
-    left: calc(var(--tag-dx, 1) * -18px + (1 - var(--tag-dx, 1)) * 50%);
-    width: 30px;
-    height: 2px;
-    background: var(--r3d-gold);
-    transform: rotate(calc(var(--tag-dx, 1) * 25deg));
-    transform-origin: 0 50%;
-}
-.dangan-r3d-tag-icon {
-    width: 18px;
-    height: 18px;
-    border: 2px solid var(--r3d-gold);
-    background: var(--r3d-ink);
-    border-radius: 2px;
-}
-.dangan-r3d-tag-name {
-    color: var(--r3d-gold);
-    font-weight: 700;
-    font-size: 15px;
-    letter-spacing: 0.02em;
-    text-shadow: 0 1px 0 #000, 0 0 4px #000;
-}
-
 /* Chevrons at the edges where the view can still pan */
 .dangan-r3d-chev {
     position: fixed;
@@ -285,24 +194,6 @@ body.dangan-r3d-room #dangan-overworld.is-3d .dangan-ow-sprite { cursor: none; }
 }
 @keyframes dangan-r3d-spark { from { transform: scale(0.85); } to { transform: scale(1.2); } }
 
-/* Hallway floor map (Tab): the minimap, large and see-through, like the
-   game's overlay while walking. */
-body.dangan-r3d-map #dangan-minimap {
-    position: fixed !important;
-    left: 50% !important;
-    top: 50% !important;
-    right: auto !important;
-    bottom: auto !important;
-    width: min(60vw, 720px) !important;
-    max-width: none !important;
-    height: auto !important;
-    transform: translate(-58%, -50%) !important;
-    opacity: 0.72;
-    pointer-events: none;
-    z-index: 26 !important;
-}
-body.dangan-r3d-hallway:not(.dangan-r3d-map) #dangan-minimap { display: none; }
-
 @media (prefers-reduced-motion: reduce) {
     .dangan-r3d-ring, .dangan-r3d-door-spark { animation: none; }
 }
@@ -311,3 +202,64 @@ body.dangan-r3d-hallway:not(.dangan-r3d-map) #dangan-minimap { display: none; }
 .dangan-r3d-slider { display: flex; flex-direction: column; gap: 4px; }
 .dangan-r3d-slider input[type="range"] { width: 100%; }
 .dangan-r3d-stale { font-size: 0.9em; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* Rooms: the toolbar sits above NOTICE (bottom left). */
+body.dangan-r3d-room .dangan-r3d-toolbar { bottom: 56px; }
+
+/* Hallways: the mouse turns the view, so no pointer over it; a small dot
+   marks what E / click acts on. */
+body.dangan-r3d-hallway #dangan-room3d.is-ready { cursor: none; }
+.dangan-r3d-dot {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    margin: -3px 0 0 -3px;
+    border-radius: 50%;
+    background: var(--r3d-gold);
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+}
+.dangan-r3d-hint { transition: opacity 0.6s ease; }
+.dangan-r3d-hint.is-gone { opacity: 0; }
+
+/* Hallway floor map (Tab): a large see-through plan, centre-left, like
+   the game's overlay while walking. The HUD minimap is untouched. */
+#dangan-r3d-floormap {
+    position: fixed;
+    left: 6vw;
+    top: 50%;
+    transform: translateY(-50%);
+    width: min(52vw, 760px);
+    z-index: 26;
+    pointer-events: none;
+    opacity: 0.62;
+    filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.6));
+}
+#dangan-r3d-floormap[hidden] { display: none; }
+.dangan-r3d-floormap-frame { position: relative; width: 100%; }
+.dangan-r3d-floormap-frame > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.dangan-r3d-floormap-pin {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    margin: -11px 0 0 -11px;
+}
+.dangan-r3d-floormap-pin img { width: 100%; height: 100%; object-fit: contain; }
+.dangan-r3d-floormap-pin.is-here {
+    border-radius: 50%;
+    box-shadow: 0 0 0 3px var(--r3d-gold), 0 0 12px var(--r3d-gold);
+    animation: dangan-r3d-spark 0.9s ease-in-out infinite alternate;
+}
+.dangan-r3d-floormap-label {
+    color: var(--r3d-gold);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-shadow: 0 1px 0 #000;
+    margin-bottom: 4px;
+}
+@media (max-width: 700px) {
+    #dangan-r3d-floormap { left: 16px; width: calc(100vw - 32px); }
+}

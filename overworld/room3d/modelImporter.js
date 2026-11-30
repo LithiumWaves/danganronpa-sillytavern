@@ -20,7 +20,7 @@
 import { loadThreeImport, loadThree } from '../../vfx/threeLoader.js';
 import { openZip, baseName } from './zipReader.js';
 import { detectUpAxis, estimateScale, estimateUnitsPerMeter, guessIsHallway, modelNameFromFile } from './modelMeta.js';
-import { putModel, getModel, newModelId } from './modelStore.js';
+import { putModel, getModel, newModelId, deleteWalkGrids } from './modelStore.js';
 
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', gif: 'image/gif', webp: 'image/webp', tga: 'image/x-tga', dds: 'image/vnd-ms.dds' };
 const extOf = (n) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] || '').toLowerCase();
@@ -371,5 +371,6 @@ export async function reprocessModel(id, { onStage } = {}) {
     const glb = await exportGlb(THREE, GLTFExporter, done.group);
     const next = { ...rec, glb, size: glb.size, meta: { ...rec.meta, ...done.meta } };
     await putModel(next);
+    await deleteWalkGrids(id);
     return next;
 }

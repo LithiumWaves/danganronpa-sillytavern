@@ -30,7 +30,8 @@ const MAX_CELLS = 4000;
 function meshesOf(root) {
     const out = [];
     root.updateMatrixWorld(true);
-    root.traverse((o) => { if (o.isMesh && o.visible !== false) out.push(o); });
+    // Hidden meshes count too: the room entrance hides parts for a moment.
+    root.traverse((o) => { if (o.isMesh) out.push(o); });
     return out;
 }
 
@@ -226,20 +227,27 @@ export function seeded(seed) {
 //   groups  [{ gid, size, fixed?: [x, z] }]
 //   view    { pos: [x, y, z], yaw, fovDeg } or null (hallway: anywhere)
 // Returns Map gid -> [x, y, z] (the group's centre on the floor).
-export function placeGroups(grid, groups, { seed = '', view = null, u = 1 } = {}) {
+//   mask    optional booleans per cell (mainFloorMask): where people may stand
+export function placeGroups(grid, groups, { seed = '', view = null, u = 1, mask = null } = {}) {
     const out = new Map();
     const used = [];
-    const minGap = 1.3 * u;
-    const cands = grid.cells.map((c, i) => ({ c, ok: grid.standable[i] })).filter(x => x.ok).map(x => x.c);
+    // Rooms (a view given) spread people more, so they don't stack up
+    // behind each other from the camera's point of view.
+    const minGap = (view ? 1.9 : 1.3) * u;
+    const ok = mask || grid.standable;
+    let cands = grid.cells.filter((c, i) => ok[i]);
+    if (!cands.length) cands = grid.cells.filter((c, i) => grid.standable[i]);
     const inView = (c) => {
         if (!view) return true;
         const dx = c[0] - view.pos[0], dz = c[2] - view.pos[2];
         const dist = Math.hypot(dx, dz);
-        if (dist < 2.2 * u || dist > 10 * u) return false;
-        // yaw 0 looks down -Z (Three.js camera convention)
+        if (dist < 3 * u || dist > 9 * u) return false;
+        // yaw 0 looks down -Z (Three.js camera convention). Keep people in
+        // the middle of the view, not squeezed against its sides.
         const ang = Math.atan2(-dx, -dz);
         let diff = Math.abs(((ang - view.yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI);
-        return diff < ((view.fovDeg || 60) * Math.PI / 180) * 0.7;
+        const hHalf = Math.atan(Math.tan((view.fovDeg || 60) * Math.PI / 360) * (view.aspect || 16 / 9));
+        return diff < hHalf * 0.6;
     };
     const visible = cands.filter(inView);
     const pool = visible.length ? visible : cands;
@@ -305,4 +313,74 @@ export function bestViewpoint(THREE, probeOrRoot, grid, u, { eyeM = 1.5, samples
         if (!best || score > best.score) best = { score, pos: c.slice(), yaw: bestYaw };
     }
     return best && { pos: best.pos, yaw: best.yaw };
+}
+
+// Bump when the grid or how it's built changes: cached grids from an older
+// version (or a different scale or floor) are then rebuilt.
+export const GRID_VERSION = 3;
+export function gridCacheKey(modelId, floorY, u) {
+    const f = Number.isFinite(floorY) ? floorY.toFixed(2) : 'x';
+    return `${modelId}|v${GRID_VERSION}|${f}|${Number(u).toFixed(3)}`;
+}
+
+// Cells where people stand and cameras go: standable, on the room's main
+// floor (not a stage, bench or table top), and not against a wall (all
+// four neighbours walkable). Returns booleans per cell.
+export function mainFloorMask(grid, floorY, u, { levelM = 0.35 } = {}) {
+    const cells = grid.cells;
+    if (!cells.length) return [];
+    const o = cells[0];
+    const k = (x, z) => `${Math.round((x - o[0]) / grid.cell)},${Math.round((z - o[2]) / grid.cell)}`;
+    const have = new Set(cells.map(c => k(c[0], c[2])));
+    const level = Number.isFinite(floorY) ? floorY : Math.min(...cells.map(c => c[1]));
+    return cells.map((c, i) => {
+        if (!grid.standable[i]) return false;
+        if (Math.abs(c[1] - level) > levelM * u) return false;
+        const d = grid.cell;
+        return have.has(k(c[0] + d, c[2])) && have.has(k(c[0] - d, c[2]))
+            && have.has(k(c[0], c[2] + d)) && have.has(k(c[0], c[2] - d));
+    });
+}
+
+// The room view the game uses: standing back near the edge of the floor,
+// a bit above head height, looking across at the room, tilted down so the
+// top of the view is level (no ceiling). Picks the edge spot that sees the
+// most floor. Returns { pos: [x, y, z] (camera), yaw, pitch } or null.
+export function roomViewpoint(grid, mask, u, { heightM = 2.2, fovDeg = 45, aspect = 16 / 9, insetM = 0.8 } = {}) {
+    const floor = grid.cells.filter((c, i) => mask[i]);
+    if (floor.length < 4) return null;
+    const o = grid.cells[0];
+    const k = (x, z) => `${Math.round((x - o[0]) / grid.cell)},${Math.round((z - o[2]) / grid.cell)}`;
+    const inFloor = new Set(floor.map(c => k(c[0], c[2])));
+    let cx = 0, cz = 0, cy = 0;
+    for (const c of floor) { cx += c[0]; cz += c[2]; cy += c[1]; }
+    cx /= floor.length; cz /= floor.length; cy /= floor.length;
+    // Edge cells: on the main floor with a neighbour that isn't.
+    const d = grid.cell;
+    const edges = floor.filter(c => !(inFloor.has(k(c[0] + d, c[2])) && inFloor.has(k(c[0] - d, c[2]))
+        && inFloor.has(k(c[0], c[2] + d)) && inFloor.has(k(c[0], c[2] - d))));
+    const vfov = fovDeg * Math.PI / 180;
+    const hHalf = Math.atan(Math.tan(vfov / 2) * aspect);
+    const pitch = -vfov / 2 - 0.02;
+    const step = Math.max(1, Math.floor(edges.length / 120));
+    let best = null;
+    for (let i = 0; i < edges.length; i += step) {
+        const e = edges[i];
+        const len = Math.hypot(cx - e[0], cz - e[2]) || 1;
+        const px = e[0] + (cx - e[0]) / len * insetM * u, pz = e[2] + (cz - e[2]) / len * insetM * u;
+        const yaw = Math.atan2(-(cx - px), -(cz - pz));
+        let seen = 0;
+        for (const c of floor) {
+            const dx = c[0] - px, dz = c[2] - pz;
+            const dist = Math.hypot(dx, dz);
+            if (dist < 1.0 * u) continue;
+            let diff = Math.atan2(-dx, -dz) - yaw;
+            diff = Math.abs(Math.atan2(Math.sin(diff), Math.cos(diff)));
+            // In front, inside the horizontal view, and below the top edge.
+            const down = Math.atan2(heightM * u, dist);
+            if (diff < hHalf && down >= -pitch - vfov / 2 && down <= -pitch + vfov / 2) seen++;
+        }
+        if (!best || seen > best.seen) best = { seen, pos: [px, e[1] + heightM * u, pz], yaw };
+    }
+    return best && { pos: best.pos, yaw: best.yaw, pitch };
 }
