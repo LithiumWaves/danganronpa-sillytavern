@@ -1389,93 +1389,10 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         }
     }
 
-    // Which scripts the slow frames went to (Chrome's Long Animation Frames
-    // API, no DevTools needed): time per script function, plus the frames'
-    // own style/layout and rendering time.
-    let loafObserver = null;
-    const loafScripts = new Map();
-    let loafTotals = { frames: 0, total: 0, scripts: 0, styleLayout: 0, render: 0 };
-    function startFrameCostObserver() {
-        if (loafObserver || typeof PerformanceObserver !== 'function') return;
-        if (!PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')) return;
-        try {
-            loafObserver = new PerformanceObserver((list) => {
-                for (const f of list.getEntries()) {
-                    loafTotals.frames++;
-                    loafTotals.total += f.duration;
-                    const end = f.startTime + f.duration;
-                    if (f.styleAndLayoutStart) loafTotals.styleLayout += end - f.styleAndLayoutStart;
-                    if (f.renderStart && f.styleAndLayoutStart) loafTotals.render += f.styleAndLayoutStart - f.renderStart;
-                    for (const sc of f.scripts || []) {
-                        loafTotals.scripts += sc.duration;
-                        const file = String(sc.sourceURL || '').split('/').slice(-2).join('/') || '(unknown)';
-                        const key = `${sc.invokerType || ''} ${sc.invoker || ''} → ${sc.sourceFunctionName || '?'} @ ${file}:${sc.sourceCharPosition ?? ''}`;
-                        const cur = loafScripts.get(key) || { ms: 0, n: 0, layout: 0 };
-                        cur.ms += sc.duration; cur.n++; cur.layout += sc.forcedStyleAndLayoutDuration || 0;
-                        loafScripts.set(key, cur);
-                    }
-                }
-            });
-            loafObserver.observe({ type: 'long-animation-frame', buffered: false });
-        } catch { loafObserver = null; }
-    }
-    function resetFrameCost() {
-        loafScripts.clear();
-        loafTotals = { frames: 0, total: 0, scripts: 0, styleLayout: 0, render: 0 };
-    }
-    function describeFrameCost() {
-        if (!loafObserver) return 'frame breakdown: not supported by this browser';
-        const t = loafTotals;
-        const top = [...loafScripts].sort((a, b) => b[1].ms - a[1].ms).slice(0, 8)
-            .map(([k, v]) => `  ${v.ms.toFixed(0)}ms (${v.n}x, forced layout ${v.layout.toFixed(0)}ms)\t${k}`).join('\n');
-        return `long frames: ${t.frames}, ${t.total.toFixed(0)}ms total — scripts ${t.scripts.toFixed(0)}ms, rendering/rAF ${t.render.toFixed(0)}ms, style+layout+paint ${t.styleLayout.toFixed(0)}ms\n`
-            + `top scripts:\n${top || '  (none)'}`;
-    }
-
-    // Where the page's elements are: the biggest containers (two levels
-    // under <body>) and the most common element kinds, as plain text.
-    function describeDomLoad() {
-        const label = (el) => `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`;
-        const all = document.getElementsByTagName('*');
-        const kinds = new Map();
-        for (const el of all) {
-            const k = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/)[0] : el.tagName.toLowerCase();
-            kinds.set(k, (kinds.get(k) || 0) + 1);
-        }
-        const boxes = [];
-        for (const top of document.body.children) {
-            const n = top.getElementsByTagName('*').length;
-            boxes.push([label(top), n]);
-            if (n > 2000) for (const c of top.children) { const m = c.getElementsByTagName('*').length; if (m > 500) boxes.push([`  ${label(top)} > ${label(c)}`, m]); }
-        }
-        const fmt = (rows) => rows.sort((x, y) => y[1] - x[1]).slice(0, 10).map(([k, n]) => `  ${n}\t${k}`).join('\n');
-        const st = getDebateStats();
-        return `elements: ${all.length}, css animations: ${document.getAnimations?.().length}\n`
-            + `biggest containers:\n${fmt(boxes)}\n`
-            + `most common:\n${fmt([...kinds])}\n`
-            + `debate: ${JSON.stringify({ wn: st.whiteNoise, wnPool: st.whiteNoisePool, statements: st.statementsInDom, text3d: st.text3d, court: st.court })}`;
-    }
-
-    // One line per finished debate loop: if any of these climb loop after
-    // loop, that is what's piling up (F12 → Console, filter "[Dangan][Loop]").
-    let debateLoopNo = 0;
-    function logDebateLoopSnapshot() {
-        debateLoopNo++;
-        try {
-            const st = getDebateStats();
-            const c = st.court || {};
-            console.log(`[Dangan][Loop] #${debateLoopNo} elements=${document.getElementsByTagName('*').length} anims=${document.getAnimations?.().length}`
-                + ` statements=${st.statementsInDom} wn=${st.whiteNoise}/${st.whiteNoisePool} hooks=${c.frameHooks} holds=${(c.holds || []).length}`
-                + ` texCache=${c.textureCache} gpuTex=${c.gpuTextures} geo=${c.gpuGeometries} draws=${c.drawCalls} actors=${c.actors}`
-                + ` heapMB=${performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) : 'n/a'}`);
-        } catch { /* diagnostics only */ }
-    }
-
     // Slow-frame report: every 5s of debate, if frames averaged over ~40ms,
     // log what was alive (F12 → Console, look for [Dangan][Perf]).
     let perfWindowStart = 0, perfFrames = 0, perfWorst = 0, perfLastTs = 0;
     function trackDebateFrame(ts) {
-        startFrameCostObserver();
         if (perfLastTs && ts - perfLastTs < 1000) {
             perfFrames++;
             perfWorst = Math.max(perfWorst, ts - perfLastTs);
@@ -1487,8 +1404,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         if (span < 5000) return;
         const avg = perfFrames ? span / perfFrames : span;
         if (avg > 40) {
-            console.warn(`[Dangan][Perf] slow debate (loop ${debateLoopNo}): avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms\n${describeFrameCost()}\n${describeDomLoad()}`);
-            resetFrameCost();
+            console.warn(`[Dangan][Perf] slow debate: avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms — run /dgdebatestats`, getDebateStats());
         }
         perfWindowStart = ts; perfFrames = 0; perfWorst = 0;
     }
@@ -6645,7 +6561,6 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                 debateSectionIndex = (debateSectionIndex + 1) % currentDebateSections;
                 loopEnded = debateSectionIndex === 0;
             }
-            if (loopEnded) logDebateLoopSnapshot();
             if (loopEnded && isNsdLoopAsideOn()) {
                 playNsdLoopAside()
                     .then(() => {
