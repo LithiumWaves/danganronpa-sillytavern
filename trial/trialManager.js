@@ -1380,6 +1380,30 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         }
     }
 
+    // Where the page's elements are: the biggest containers (two levels
+    // under <body>) and the most common element kinds, as plain text.
+    function describeDomLoad() {
+        const label = (el) => `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`;
+        const all = document.getElementsByTagName('*');
+        const kinds = new Map();
+        for (const el of all) {
+            const k = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/)[0] : el.tagName.toLowerCase();
+            kinds.set(k, (kinds.get(k) || 0) + 1);
+        }
+        const boxes = [];
+        for (const top of document.body.children) {
+            const n = top.getElementsByTagName('*').length;
+            boxes.push([label(top), n]);
+            if (n > 2000) for (const c of top.children) { const m = c.getElementsByTagName('*').length; if (m > 500) boxes.push([`  ${label(top)} > ${label(c)}`, m]); }
+        }
+        const fmt = (rows) => rows.sort((x, y) => y[1] - x[1]).slice(0, 10).map(([k, n]) => `  ${n}\t${k}`).join('\n');
+        const st = getDebateStats();
+        return `elements: ${all.length}, css animations: ${document.getAnimations?.().length}\n`
+            + `biggest containers:\n${fmt(boxes)}\n`
+            + `most common:\n${fmt([...kinds])}\n`
+            + `debate: ${JSON.stringify({ wn: st.whiteNoise, wnPool: st.whiteNoisePool, statements: st.statementsInDom, text3d: st.text3d, court: st.court })}`;
+    }
+
     // Slow-frame report: every 5s of debate, if frames averaged over ~40ms,
     // log what was alive (F12 → Console, look for [Dangan][Perf]).
     let perfWindowStart = 0, perfFrames = 0, perfWorst = 0, perfLastTs = 0;
@@ -1395,13 +1419,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         if (span < 5000) return;
         const avg = perfFrames ? span / perfFrames : span;
         if (avg > 40) {
-            const a = document.activeElement;
-            console.warn(`[Dangan][Perf] slow debate: avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms`, {
-                focus: a ? `${a.tagName}${a.id ? '#' + a.id : ''}` : null,
-                domNodes: document.getElementsByTagName('*').length,
-                cssAnimations: document.getAnimations?.().length,
-                stats: getDebateStats(),
-            });
+            console.warn(`[Dangan][Perf] slow debate: avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms\n${describeDomLoad()}`);
         }
         perfWindowStart = ts; perfFrames = 0; perfWorst = 0;
     }
