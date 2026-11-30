@@ -1,0 +1,136 @@
+// overworld/room3d/room3dSettings.js
+//
+// The "3D rooms" block in Monopad › Gameplay: import room zips/glbs, see what
+// is stored in this browser, and assign each model to a map pin. A pin's
+// model lives on the pin itself (pin.model = "idb:<id>"), so the pin editor
+// and this list always agree.
+
+import { importRoomFile } from './modelImporter.js';
+import { listModels, deleteModel, updateModel, modelRef, idFromRef } from './modelStore.js';
+import { suggestPin } from './autoMatch.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const mb = (n) => `${(Number(n || 0) / 1048576).toFixed(n > 10485760 ? 0 : 1)} MB`;
+
+// deps: { getPins() -> pin[] (all maps), setPinModel(pinId, ref), describeArea(pin) -> string,
+//         onChanged(), toast(type, msg) }
+export function mountRoom3dSettings(container, deps) {
+    if (!container) return null;
+    container.innerHTML = `
+        <div class="dangan-r3d-actions">
+            <button type="button" class="settings-small-button dangan-r3d-import">Import room models…</button>
+            <input type="file" class="dangan-r3d-file" accept=".zip,.glb" multiple hidden />
+        </div>
+        <div class="dangan-r3d-progress" hidden></div>
+        <div class="dangan-r3d-list"></div>
+        <div class="settings-note">Each .zip holds one room's .obj, .mtl and textures (a .glb works too). Models are stored in this browser only; they don't follow you to another browser or device.</div>`;
+    const $list = container.querySelector('.dangan-r3d-list');
+    const $progress = container.querySelector('.dangan-r3d-progress');
+    const $file = container.querySelector('.dangan-r3d-file');
+
+    function roomPins() {
+        return (deps.getPins() || []).filter(p => p && p.type === 'room' && !p._generated);
+    }
+
+    function pinOptions(selectedId) {
+        const groups = new Map();
+        for (const p of roomPins()) {
+            const g = deps.describeArea?.(p) || p.areaKey || 'Other';
+            if (!groups.has(g)) groups.set(g, []);
+            groups.get(g).push(p);
+        }
+        let html = `<option value="">— not used —</option>`;
+        for (const [g, pins] of groups) {
+            html += `<optgroup label="${esc(g)}">` + pins
+                .sort((a, b) => String(a.label).localeCompare(String(b.label), undefined, { numeric: true }))
+                .map(p => `<option value="${esc(p.id)}"${p.id === selectedId ? ' selected' : ''}>${esc(p.label)}${p.model && idFromRef(p.model) == null ? ' (has URL model)' : ''}</option>`)
+                .join('') + `</optgroup>`;
+        }
+        return html;
+    }
+
+    async function render() {
+        let models = [];
+        try { models = await listModels(); } catch (err) {
+            $list.innerHTML = `<div class="settings-note">3D rooms need IndexedDB, which this browser blocked (${esc(err.message)}).</div>`;
+            return;
+        }
+        if (!models.length) { $list.innerHTML = `<div class="settings-note">No room models imported yet.</div>`; return; }
+        const pinByModel = new Map();
+        for (const p of roomPins()) { const id = idFromRef(p.model); if (id) pinByModel.set(id, p.id); }
+        const total = models.reduce((s, m) => s + (m.size || 0), 0);
+        $list.innerHTML = `<div class="settings-note">${models.length} model${models.length === 1 ? '' : 's'}, ${mb(total)}.</div>` + models.map(m => `
+            <div class="dangan-r3d-row" data-id="${esc(m.id)}">
+                <div class="dangan-r3d-name" title="${esc(m.fileName || '')}">${esc(m.name)} <span class="dangan-r3d-size">${mb(m.size)}</span>
+                    ${(m.meta?.warnings || []).map(w => `<div class="dangan-r3d-warn">${esc(w)}</div>`).join('')}</div>
+                <select class="settings-select dangan-r3d-kind" title="A hallway is walkable with WASD; a room is viewed from one spot">
+                    <option value="room"${m.meta?.hallway ? '' : ' selected'}>Room</option>
+                    <option value="hallway"${m.meta?.hallway ? ' selected' : ''}>Hallway</option>
+                </select>
+                <select class="settings-select dangan-r3d-pin" title="Map location that uses this model">${pinOptions(pinByModel.get(m.id) || '')}</select>
+                <button type="button" class="settings-small-button dangan-r3d-delete" title="Delete this model">✕</button>
+            </div>`).join('');
+    }
+
+    function assign(modelId, pinId) {
+        const ref = modelRef(modelId);
+        // A model is on at most one pin; a pin has at most one model.
+        for (const p of roomPins()) if (p.model === ref && p.id !== pinId) deps.setPinModel(p.id, '');
+        if (pinId) deps.setPinModel(pinId, ref);
+        deps.onChanged?.();
+    }
+
+    container.querySelector('.dangan-r3d-import').addEventListener('click', () => $file.click());
+    $file.addEventListener('change', async () => {
+        const files = [...($file.files || [])];
+        $file.value = '';
+        if (!files.length) return;
+        $progress.hidden = false;
+        let ok = 0;
+        for (const [i, f] of files.entries()) {
+            const head = `${i + 1}/${files.length} ${f.name}`;
+            try {
+                const rec = await importRoomFile(f, { onStage: (s) => { $progress.textContent = `${head}: ${s}…`; } });
+                ok++;
+                // Assign to the best-matching pin if that pin has no model yet.
+                const taken = new Set(roomPins().filter(p => p.model).map(p => p.id));
+                const pin = suggestPin(rec.name, roomPins().filter(p => !p.model), taken);
+                if (pin) assign(rec.id, pin.id);
+                if (rec.warnings?.length) deps.toast?.('warning', `${f.name}: ${rec.warnings.join('; ')}`);
+            } catch (err) {
+                console.warn('[3D rooms] import failed', f.name, err);
+                deps.toast?.('error', `${f.name}: ${err.message || err}`);
+            }
+        }
+        $progress.textContent = `Imported ${ok} of ${files.length}.`;
+        setTimeout(() => { $progress.hidden = true; }, 4000);
+        await render();
+    });
+
+    $list.addEventListener('change', async (e) => {
+        const row = e.target.closest('.dangan-r3d-row');
+        if (!row) return;
+        const id = row.dataset.id;
+        if (e.target.classList.contains('dangan-r3d-pin')) {
+            assign(id, e.target.value);
+            await render();
+        } else if (e.target.classList.contains('dangan-r3d-kind')) {
+            const rec = await updateModel(id, {}).catch(() => null);
+            if (rec) await updateModel(id, { meta: { ...rec.meta, hallway: e.target.value === 'hallway' } });
+            deps.onChanged?.();
+        }
+    });
+    $list.addEventListener('click', async (e) => {
+        const btn = e.target.closest('.dangan-r3d-delete');
+        if (!btn) return;
+        const row = btn.closest('.dangan-r3d-row');
+        const name = row.querySelector('.dangan-r3d-name')?.firstChild?.textContent?.trim();
+        if (!window.confirm(`Delete the 3D model "${name}" from this browser?`)) return;
+        assign(row.dataset.id, '');
+        await deleteModel(row.dataset.id);
+        await render();
+    });
+
+    render();
+    return { render };
+}

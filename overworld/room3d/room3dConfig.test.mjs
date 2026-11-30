@@ -1,0 +1,29 @@
+// node overworld/room3d/room3dConfig.test.mjs
+import { normalizeRoom3dSettings, normalizeRoomCfg, room3dStore, roomCfg } from './room3dConfig.js';
+
+function assert(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); }
+
+const empty = normalizeRoom3dSettings(undefined);
+assert(empty.charScale === 1 && Object.keys(empty.rooms).length === 0, 'defaults');
+
+const c = normalizeRoomCfg({
+    camera: { pos: [1, '2', 3], yaw: 0.5, pitch: 9 },
+    spawn: { pos: [1, 2] },
+    scale: 'x',
+    doors: [{ pos: [1, 0, 2], targetPinId: 'p1', label: 'Classroom' }, { pos: 'bad' }],
+    examine: { Desk: [1, 1, 1], Bad: [1] },
+});
+assert(c.camera.pos[1] === 2 && c.camera.pitch === 1.2, 'camera parsed, pitch clamped');
+assert(c.spawn === null, 'short spawn vector dropped');
+assert(c.scale === 1, 'bad scale falls back');
+assert(c.doors.length === 1 && c.doors[0].id === 'door0' && c.doors[0].normal.length === 2, 'bad door dropped, id filled');
+assert(c.examine.desk && !c.examine.bad, 'examine keys lowercased, bad dropped');
+
+const root = { room3d: { charScale: 99, rooms: { a: { scale: 2 } } } };
+const store = room3dStore(root);
+assert(store.charScale === 3, 'charScale clamped');
+assert(roomCfg(store, 'a').scale === 2, 'existing room kept');
+roomCfg(store, 'b').doors.push({ id: 'd', pos: [0, 0, 0], normal: [1, 0], targetPinId: 'x', label: '' });
+assert(root.room3d.rooms.b.doors.length === 1, 'store mutates in place');
+
+console.log('room3dConfig: all tests passed');

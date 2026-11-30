@@ -8,6 +8,7 @@
 @import url("https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&family=Noto+Sans:wght@400;500;700&family=Barlow+Condensed:wght@600;700&display=swap");
 @import url("https://fonts.googleapis.com/css2?family=Cormorant+SC:wght@500;600;700&family=Marcellus&family=Kaushan+Script&display=swap");
 @import url("./styles/legacy.css");
+@import url("./styles/systems/overworld/room3d.css");
 @import url("./styles/systems/settings/subtabs.css");
 @import url("./styles/systems/settings/layout.css");
 @import url("./styles/systems/trust/ceremony.css");

@@ -1,0 +1,89 @@
+// overworld/room3d/room3dConfig.js
+//
+// Saved 3D-room data, at extension_settings[ext].room3d:
+//   {
+//     charScale: 1,             // global multiplier on character height
+//     rooms: {
+//       [pinId]: {
+//         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
+//         spawn:   { pos: [x,y,z], yaw } | null,          // hallways: start point
+//         scale:   1,           // multiplier on the model's units-per-metre
+//         rotationY: 0,         // degrees
+//         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label }],
+//         examine: { [labelLower]: [x,y,z] },             // examine spots in 3D
+//       }
+//     }
+//   }
+// Positions are in model units (before scale/rotation). Pure, no DOM, so the
+// normaliser is unit-tested.
+
+const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function vec3(v) {
+    if (!Array.isArray(v) || v.length < 3) return null;
+    const out = v.slice(0, 3).map(Number);
+    return out.every(Number.isFinite) ? out : null;
+}
+
+function vec2(v) {
+    if (!Array.isArray(v) || v.length < 2) return null;
+    const out = v.slice(0, 2).map(Number);
+    return out.every(Number.isFinite) ? out : null;
+}
+
+export function normalizeRoomCfg(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const camPos = vec3(r.camera?.pos);
+    const spawnPos = vec3(r.spawn?.pos);
+    const doors = Array.isArray(r.doors) ? r.doors.map((d, i) => {
+        const pos = vec3(d?.pos);
+        if (!pos) return null;
+        return {
+            id: String(d.id || `door${i}`),
+            pos,
+            normal: vec2(d.normal) || [0, 0],
+            targetPinId: String(d.targetPinId || ''),
+            label: String(d.label || '').slice(0, 60),
+        };
+    }).filter(Boolean) : [];
+    const examine = {};
+    if (r.examine && typeof r.examine === 'object') {
+        for (const [k, v] of Object.entries(r.examine)) {
+            const p = vec3(v);
+            if (p) examine[String(k).toLowerCase()] = p;
+        }
+    }
+    return {
+        camera: camPos ? { pos: camPos, yaw: num(r.camera.yaw, 0), pitch: clamp(num(r.camera.pitch, 0), -1.2, 1.2) } : null,
+        spawn: spawnPos ? { pos: spawnPos, yaw: num(r.spawn.yaw, 0) } : null,
+        scale: clamp(num(r.scale, 1), 0.05, 20),
+        rotationY: num(r.rotationY, 0) % 360,
+        doors,
+        examine,
+    };
+}
+
+export function normalizeRoom3dSettings(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const rooms = {};
+    if (r.rooms && typeof r.rooms === 'object') {
+        for (const [id, cfg] of Object.entries(r.rooms)) rooms[id] = normalizeRoomCfg(cfg);
+    }
+    return {
+        charScale: clamp(num(r.charScale, 1), 0.3, 3),
+        rooms,
+    };
+}
+
+// Read (and lazily create) the settings object in place, so callers can
+// mutate a room's config and then save.
+export function room3dStore(root) {
+    root.room3d = normalizeRoom3dSettings(root.room3d);
+    return root.room3d;
+}
+
+export function roomCfg(store, pinId) {
+    store.rooms[pinId] ||= normalizeRoomCfg(null);
+    return store.rooms[pinId];
+}

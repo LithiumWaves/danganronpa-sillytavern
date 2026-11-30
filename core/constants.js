@@ -148,6 +148,8 @@ export const defaultSettings = {
     hudColorChapter: "#f59a1b",
     hudColorMap: "#f59a1b",
     singleChatOverworldEnabled: false,
+    // 3D overworld rooms (overworld/room3d/); models are assigned per pin.
+    room3dEnabled: false,
     singleChatGroupId: "",
     roomContextPromptEnabled: false,
     roomContextPromptTemplate: "",

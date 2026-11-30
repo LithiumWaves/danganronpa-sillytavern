@@ -140,6 +140,7 @@ import { user_avatar } from "../../../personas.js";
 import { ConnectionManagerRequestService } from "../../shared.js";
 import { findBackgroundElement } from "./core/media/findBackground.js";
 import { clearPickedSprite, getPickedSprite, onPickedSpritesChanged, setPickedSprite } from "./core/ui/pickedSprites.js";
+import { mountRoom3dSettings } from "./overworld/room3d/room3dSettings.js";
 
 window.refreshActiveCharacterUI = function () {
     if (!activeSocialCharacterId || !socialPanelController) return;
@@ -193,6 +194,7 @@ let introduceCharacterController = null;
 let chapterEndRosterController   = null;
 let audioVisualizer              = null;
 let overworldSceneController     = null;
+let room3dSettingsView = null;
 let reapplyOutfitToSprites       = () => {};
 let refreshHalfSpriteDisplay     = () => {};
 // Puts a sprite URL on a chat/GCP sprite the way the expression mirror does
@@ -15541,6 +15543,21 @@ jQuery(async () => {
                     return uploadDataUrlImage(dataUrl, options);
                 },
             });
+            try {
+                const areaLabels = new Map();
+                for (const a of mapPanelController.getAllAreas?.() || []) {
+                    for (const f of a.floors || []) areaLabels.set(`${a.key}/${f.key}`, `${a.label} · ${f.label}`);
+                }
+                room3dSettingsView = mountRoom3dSettings(document.getElementById("dangan-room3d-settings"), {
+                    getPins: () => mapPanelController?.getEveryPin?.() || [],
+                    setPinModel: (pinId, ref) => mapPanelController?.setPinModel?.(pinId, ref),
+                    describeArea: (pin) => areaLabels.get(`${pin.areaKey}/${pin.floorKey}`) || pin.areaKey || "Other",
+                    onChanged: () => { try { overworldSceneController?.render?.(); } catch { /* not built yet */ } },
+                    toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 8000 }),
+                });
+            } catch (err) {
+                console.warn("[Danganronpa] 3D room settings failed to mount", err);
+            }
             mapPanelController?.renderMapPanel?.();
 
             try {
@@ -15996,6 +16013,9 @@ $(".monopad-icon").on("mouseenter", function () {
             }
             if (key === "singleChatOverworldEnabled") {
                 overworldSceneController?.onSingleChatOverworldChanged?.(next);
+            }
+            if (key === "room3dEnabled") {
+                try { overworldSceneController?.render?.(); } catch { /* not built yet */ }
             }
             if (key === "roomContextPromptEnabled") {
                 try { syncRoomContextPrompt(); } catch { /* ignore */ }

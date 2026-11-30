@@ -2024,6 +2024,11 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                             </div>
                         </div>
                         <div class="map-pin-edit-field">
+                            <div class="map-pin-edit-label">3D MODEL</div>
+                            <input type="text" class="map-pin-edit-input map-pin-edit-model" value="${escapeHtml(pin.model || '')}" maxlength="300" placeholder="none (2D background)" autocomplete="off" spellcheck="false" />
+                            <div class="map-pin-edit-hint">Used when 3D rooms are on. Assign imported models in <b>Monopad › Gameplay › 3D rooms</b>, or type a .glb URL or a path inside the extension folder.</div>
+                        </div>
+                        <div class="map-pin-edit-field">
                             <div class="map-pin-edit-label">FORCED OUTFIT</div>
                             <input type="text" class="map-pin-edit-input map-pin-edit-outfit" value="${escapeHtml(pin.outfitPrefix || '')}" maxlength="40" placeholder="e.g. pool-" autocomplete="off" />
                             <div class="map-pin-edit-hint">Forces character sprites to this outfit while the scene is here. Type the sprite prefix <b>including the trailing hyphen</b> — e.g. <b>pool-</b> pulls pool-neutral, pool-love, pool-grief. Characters without these sprites keep their normal ones.</div>
@@ -2148,6 +2153,8 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                 pin.bg = String($modal.find(".map-pin-edit-bg-btn").attr('data-bg') || '');
                 pin.bgm = String($modal.find(".map-pin-edit-bgm-btn").attr('data-bgm') || '');
                 pin.outfitPrefix = String($modal.find(".map-pin-edit-outfit").val() || '').trim();
+                pin.model = String($modal.find(".map-pin-edit-model").val() || '').trim();
+                if (!pin.model) delete pin.model;
                 pin.connectedTo = $modal.find(".map-pin-edit-conn:checked").map(function () { return this.value; }).get();
                 if ($modal.find(".map-pin-edit-autoconnect").is(":checked")) delete pin.autoConnect;
                 else pin.autoConnect = false;
@@ -2923,6 +2930,23 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         return true;
     }
 
+    // Assign a 3D room model ("idb:<id>", a URL or an extension path) to a
+    // pin by id; '' clears it. Returns false when the pin doesn't exist.
+    function setPinModel(pinId, modelRef) {
+        const pin = state.customPins.find(p => p.id === pinId);
+        if (!pin) return false;
+        const ref = String(modelRef || '').trim();
+        if (ref) pin.model = ref; else delete pin.model;
+        saveCustomPins();
+        return true;
+    }
+
+    // Every pin across all maps (not just the active scope), for the 3D
+    // room settings, which assign models to pins on any map.
+    function getEveryPin() {
+        return state.customPins.slice();
+    }
+
     // Switch SillyTavern's chat background by clicking the matching <.bg_example>.
     // Accepts a loose name (case-insensitive); the closest file wins.
     function switchChatBackground(bg) {
@@ -2972,6 +2996,8 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         switchChatBackground,
         listBackgrounds,
         setPinBackground,
+        setPinModel,
+        getEveryPin,
         resolveBgUrl,
         playPinBgm,
         navigateToArea,
