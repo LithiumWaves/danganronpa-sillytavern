@@ -23,6 +23,7 @@
 import { INTRO_SEQUENCES, CAMERA_MOVES } from './cameraShots.js';
 import { compiledMove } from './cameraMoves.js';
 import { loadThree } from '../vfx/threeLoader.js';
+import { resolveModelUrlAsync, loadModel, loadTexture as loadSharedTexture, makeSpritePlane, textureCacheSize } from '../vfx/three/modelUtils.js';
 
 const ROOM_RADIUS = 10;
 const PODIUMS = 16;
@@ -87,68 +88,6 @@ export function normalizeCourtroom3dSettings(raw) {
 }
 
 
-// Parsed + normalised model, cached by resolved URL so rebuilding the
-// carousel (speaker changes, re-entering a trial) doesn't re-download it.
-const modelCache = new Map();
-
-function resolveModelUrl(url, extensionFolderPath) {
-    const u = String(url || '').trim();
-    if (!u) return '';
-    if (/^(https?:|blob:|data:|\/)/i.test(u)) return u;
-    const base = String(extensionFolderPath || '').replace(/\/+$/, '');
-    return base ? `${base}/${u.replace(/^\.?\/+/, '')}` : u;
-}
-
-async function loadModel(url) {
-    if (modelCache.has(url)) return modelCache.get(url);
-    const promise = (async () => {
-        const { THREE, GLTFLoader } = await loadThree();
-        const gltf = await new GLTFLoader().loadAsync(url);
-        const root = gltf.scene || gltf.scenes?.[0];
-        if (!root) throw new Error('model has no scene');
-
-        const box = new THREE.Box3().setFromObject(root);
-        if (box.isEmpty()) throw new Error('model is empty');
-        const size = box.getSize(new THREE.Vector3());
-        const centre = box.getCenter(new THREE.Vector3());
-        const radius = Math.max(size.x, size.z) / 2 || 1;
-        const holder = new THREE.Group();
-        root.position.set(-centre.x, -box.min.y, -centre.z);
-        holder.add(root);
-        holder.scale.setScalar(ROOM_RADIUS / radius);
-        // The room's height in scene units, so camera moves stay inside it.
-        holder.userData.roomHeight = size.y * (ROOM_RADIUS / radius);
-
-        // Game-rip rooms have their lighting baked into the textures; lit PBR
-        // materials come out dark or shiny, so render everything unlit.
-        root.traverse((obj) => {
-            if (!obj.isMesh) return;
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            const next = mats.map((m) => {
-                if (!m) return m;
-                const basic = new THREE.MeshBasicMaterial({
-                    map: m.map || null,
-                    color: m.color ? m.color.clone() : 0xffffff,
-                    vertexColors: !!m.vertexColors,
-                    transparent: !!m.transparent,
-                    opacity: m.opacity ?? 1,
-                    alphaTest: m.alphaTest || 0,
-                    side: m.side ?? THREE.FrontSide,
-                });
-                m.dispose?.();
-                return basic;
-            });
-            obj.material = Array.isArray(obj.material) ? next : next[0];
-        });
-        return holder;
-    })();
-    modelCache.set(url, promise);
-    promise.catch(() => modelCache.delete(url));
-    return promise;
-}
-
-// Sprite textures, shared across trials and keyed by URL.
-const textureCache = new Map();
 
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
@@ -165,11 +104,11 @@ const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 //                             in viewport pixels, for lining up DOM proxies
 export async function createCourtroom3d({ container, settings, extensionFolderPath, timeScale, isPaused, onFrame }) {
     const cfg = normalizeCourtroom3dSettings(settings);
-    const url = resolveModelUrl(cfg.modelUrl, extensionFolderPath);
+    const url = await resolveModelUrlAsync(cfg.modelUrl, extensionFolderPath);
     if (!url) throw new Error('no model URL set');
 
     const { THREE } = await loadThree();
-    const model = await loadModel(url);
+    const model = await loadModel(url, { normalize: { radius: ROOM_RADIUS } });
 
     const canvas = document.createElement('canvas');
     canvas.className = 'dangan-courtroom3d-canvas';
@@ -184,8 +123,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
     scene.add(castGroup);
 
     const camera = new THREE.PerspectiveCamera(cfg.fov, 16 / 9, 0.05, ROOM_RADIUS * 20);
-    const texLoader = new THREE.TextureLoader();
-    const planeGeo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0); // origin at bottom centre
+    const planeGeo = makeSpritePlane(THREE); // origin at bottom centre
 
     let clockScale = typeof timeScale === 'function' ? timeScale : null;
     let disposed = false;
@@ -296,17 +234,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
     }
 
     function loadTexture(src) {
-        if (textureCache.has(src)) return textureCache.get(src);
-        const p = new Promise((resolve, reject) => {
-            texLoader.load(src, (tex) => {
-                tex.colorSpace = THREE.SRGBColorSpace;
-                tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-                resolve(tex);
-            }, undefined, reject);
-        });
-        textureCache.set(src, p);
-        p.catch(() => textureCache.delete(src));
-        return p;
+        return loadSharedTexture(THREE, renderer, src);
     }
 
     // ── Camera rig ────────────────────────────────────────────────────────
@@ -1191,7 +1119,7 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
         stats() {
             const info = renderer.info;
             return {
-                frameHooks: frameHooks.size, holds: [...holds], textureCache: textureCache.size,
+                frameHooks: frameHooks.size, holds: [...holds], textureCache: textureCacheSize(),
                 gpuTextures: info.memory.textures, gpuGeometries: info.memory.geometries,
                 drawCalls: info.render.calls, actors: actors.size,
             };
