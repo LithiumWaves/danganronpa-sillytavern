@@ -7779,9 +7779,40 @@ function renderSelectedTracksForTab(settingKey, selectedId) {
     });
 }
 
+// The track lists (one per playlist tab, each holding the whole BGM library)
+// are ~30k elements together, which every style recalc in a debate had to
+// carry. A list that isn't on screen is left empty and built the moment its
+// tab is shown (an IntersectionObserver fires when display:none lifts).
+const bgmListDirty = new Set();
+let bgmListObserver = null;
+
+function observeBgmList(listEl) {
+    if (typeof IntersectionObserver !== "function") return false;
+    if (!bgmListObserver) {
+        bgmListObserver = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting || !bgmListDirty.has(entry.target.id)) continue;
+                const tab = BGM_TRACK_TABS.find(t => t.listId === entry.target.id);
+                if (tab) renderTracksForTab(tab.settingKey, tab.listId, tab.selectedId);
+            }
+        });
+    }
+    bgmListObserver.observe(listEl);
+    return true;
+}
+
 async function renderTracksForTab(settingKey, listId, selectedId) {
     const $list = $(`#${listId}`);
     if (!$list.length) return;
+
+    // Not shown right now: keep it empty, build it when it appears.
+    if (!$list[0].getClientRects().length && observeBgmList($list[0])) {
+        bgmListDirty.add(listId);
+        $list.empty();
+        renderSelectedTracksForTab(settingKey, selectedId);
+        return;
+    }
+    bgmListDirty.delete(listId);
 
     $list.empty().append('<div class="investigation-tracks-loading">LOADING TRACKS...</div>');
 
@@ -7797,19 +7828,17 @@ async function renderTracksForTab(settingKey, listId, selectedId) {
     const selected = new Set(getMonopadSetting(settingKey) || []);
     const allSelected = bgmPaths.every(p => selected.has(p));
 
-    const $selectAll = $(`
+    let html = `
         <label class="investigation-track-row investigation-track-select-all">
             <input type="checkbox" class="bgm-track-select-all-checkbox" data-setting="${settingKey}" data-list="${listId}" data-selected="${selectedId}" ${allSelected ? "checked" : ""}>
             <span class="investigation-track-name">(Select All)</span>
-        </label>
-    `);
-    $list.append($selectAll);
+        </label>`;
 
     bgmPaths.forEach(path => {
         const name = path.split("/").pop().replace(/\.[^/.]+$/, "");
         if (!name) return;
         const checked = selected.has(path);
-        const $row = $(`
+        html += `
             <label class="investigation-track-row">
                 <input type="checkbox" class="bgm-track-checkbox" data-path="${path}" data-setting="${settingKey}" data-list="${listId}" data-selected="${selectedId}" ${checked ? "checked" : ""}>
                 <span class="investigation-track-name">${name}</span>
@@ -7817,10 +7846,9 @@ async function renderTracksForTab(settingKey, listId, selectedId) {
                     <svg class="bgm-play-icon" viewBox="0 0 10 10" fill="currentColor"><polygon points="2,1 9,5 2,9"/></svg>
                     <svg class="bgm-pause-icon" viewBox="0 0 10 10" fill="currentColor"><rect x="2" y="1" width="2.5" height="8"/><rect x="5.5" y="1" width="2.5" height="8"/></svg>
                 </button>
-            </label>
-        `);
-        $list.append($row);
+            </label>`;
     });
+    $list.html(html);
 
     renderSelectedTracksForTab(settingKey, selectedId);
 }
