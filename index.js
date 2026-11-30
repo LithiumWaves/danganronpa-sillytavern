@@ -12334,22 +12334,6 @@ function psycheTaxiPromptTemplate() {
     return typeof edited === "string" && edited.trim() ? edited : getDefaultPromptTemplate("psycheTaxi");
 }
 
-// Sprites of the trial's cast for Psyche Taxi's passengers (not the player).
-async function getCastSpriteUrlsForTrial(n = 4) {
-    const ctx = trialManager?.getTrialContext?.() ?? {};
-    const player = String(getActivePersonaName?.() || "").toLowerCase();
-    const names = (Array.isArray(ctx.suspects) ? ctx.suspects : [])
-        .map((s) => s?.name).filter((x) => x && String(x).toLowerCase() !== player);
-    for (let i = names.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [names[i], names[j]] = [names[j], names[i]]; }
-    const out = [];
-    for (const name of names) {
-        if (out.length >= n) break;
-        const url = await getSpriteUrl(name, "neutral").catch(() => null);
-        if (url) out.push(url);
-    }
-    return out;
-}
-
 // After a Psyche Taxi in a trial: the answers go to the AI for its next
 // reply, and a card shows them until the player sends a message.
 async function onPsycheTaxiWin(questions, result) {
@@ -18599,7 +18583,7 @@ STATEMENT: <third statement>`;
     logicDiveController = createLogicDiveController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playLogicDiveBgm, getPlayerSpriteUrl });
     instrumentMinigame(logicDiveController, "logicDive", a => Math.max(30, Number(a.time) || 240) * 1000);
     // Psyche Taxi (V3): its own playlist (Settings → BGM → Trial → PSYCHE TAXI).
-    psycheTaxiController = createPsycheTaxiController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playPsycheTaxiBgm, getPlayerSpriteUrl, getCastSpriteUrls: getCastSpriteUrlsForTrial });
+    psycheTaxiController = createPsycheTaxiController({ extensionFolderPath, awardMonocoins, deductMonocoins, restoreTheme: applyDynamicTheme, pauseDynamicAudio: fadeOutAndPauseBgm, resumeDynamicAudio: resumeBgmAfterHG, playBgm: playPsycheTaxiBgm, getPlayerSpriteUrl });
     instrumentMinigame(psycheTaxiController, "psycheTaxi", a => Math.max(30, Number(a.time) || PSYCHE_TAXI_TIME) * 1000);
     instrumentMinigame(questionTimeController, "questionTime", a => (Number(a.time) || 0) * 1000);
     instrumentMinigame(questionTruthController, "questionTruth", a => (Number(a.time) || 0) * 1000);

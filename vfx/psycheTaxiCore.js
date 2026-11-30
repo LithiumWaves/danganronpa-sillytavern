@@ -24,7 +24,12 @@ export const CAR_HALF_L = 2.2;
 export const KMH = 3.5;              // km/h shown per unit/s
 export const CUBE_EVERY = 64;        // units between rows of letter cubes
 export const TRAFFIC_EVERY = [150, 260];
-export const THINK_S = 2.6;          // the Thinking Time sign; the timer stops
+// The Thinking Time sign (from the footage): it appears a beat after the question
+// turns gold, sits unlit for a second, lights up, and cuts away 5.65 s after it
+// appeared. The timer stops for all of it.
+export const THINK_SIGN_DELAY_S = 0.75;
+export const THINK_SIGN_S = 5.65;
+export const THINK_S = THINK_SIGN_DELAY_S + THINK_SIGN_S;
 export const GOOD_S = 1.7;           // "Good" before the NEXT QUESTION signs
 export const ZONE_AHEAD = 150;       // the passengers stand this far ahead
 export const GATE_AHEAD = 140;       // the NEXT QUESTION gantry
@@ -175,14 +180,19 @@ export function cubesNeeded(slots, k = DEFAULT_LETTERS) {
     return Math.ceil(slotsLeft(slots) / Math.max(1, k));
 }
 
-// Splits a question into two lines near the middle, at a space.
-export function splitLines(text) {
-    const t = String(text || "");
-    if (t.length <= 22) return [t];
-    const mid = t.length / 2;
-    let best = -1;
-    for (let i = 0; i < t.length; i++) if (t[i] === " " && (best < 0 || Math.abs(i - mid) < Math.abs(best - mid))) best = i;
-    return best < 0 ? [t] : [t.slice(0, best), t.slice(best + 1)];
+// Wraps a question greedily at 30 characters a line, as the game does ("How many
+// arrows did Himiko" / "give Kaito?", "Were all the arrows inside the" / "hangar
+// from the start?", "Who brought the two arrows?" on one line).
+export const QUESTION_WRAP = 30;
+export function splitLines(text, width = QUESTION_WRAP) {
+    const words = String(text || "").split(" ");
+    const lines = [];
+    let cur = "";
+    for (const w of words) {
+        if (cur && (cur + " " + w).length > width) { lines.push(cur); cur = w; } else cur = cur ? cur + " " + w : w;
+    }
+    if (cur || !lines.length) lines.push(cur);
+    return lines;
 }
 
 // ── The answer zone ────────────────────────────────────────────────────

@@ -640,7 +640,7 @@ function shatterScreen(layer, web, texture, pal, reduce) {
     const drawCracks = (radius, width) => {
         ctx.save();
         ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.arc(cx, cy, Math.max(0, radius), 0, Math.PI * 2); // a slow frame can overshoot below zero
         ctx.clip();
         ctx.strokeStyle = "#000";
         ctx.lineWidth = width;

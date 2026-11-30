@@ -302,30 +302,50 @@ function signCanvas(text, w = 256) {
     return c;
 }
 
-// The passenger when there's no sprite: an original figure drawn here,
-// a glowing pink silhouette waving.
-function figureCanvas(img) {
-    const H = 512;
-    const w = img ? Math.max(96, Math.round((img.naturalWidth / img.naturalHeight) * H)) : 220;
-    const c = canvas(w + 40, H + 40), g = c.getContext("2d");
-    if (img) {
-        g.shadowColor = "rgba(255,120,220,0.9)";
-        g.shadowBlur = 18;
-        g.drawImage(img, 20, 20, w, H);
-        g.shadowBlur = 0;
-        g.drawImage(img, 20, 20, w, H);
-        return c;
-    }
-    const cx = 20 + w / 2;
-    g.shadowColor = "rgba(255,120,220,0.95)";
-    g.shadowBlur = 20;
-    g.fillStyle = "#ffd6f2";
-    g.beginPath(); g.arc(cx, 90, 40, 0, Math.PI * 2); g.fill();
+// The figures you drive into: generic people drawn here, never the cast's
+// sprites. Four different ones (hair, outfit, accent colour) so the answers
+// can be told apart; each glows in its accent colour and waves one arm.
+const FIGURES = [
+    { glow: "#ff6ad8", skin: "#ffe3f4", cloth: "#ff9ae0", hair: "long" },       // long hair, a dress
+    { glow: "#5af0ff", skin: "#e4fbff", cloth: "#8ef0ff", hair: "tails" },      // twin tails, a skirt
+    { glow: "#ffe83a", skin: "#fff6cc", cloth: "#ffe47a", hair: "bob" },        // a bob, jacket and trousers
+    { glow: "#b48aff", skin: "#efe4ff", cloth: "#c8a8ff", hair: "pony" },       // a ponytail, a long coat
+];
+function figureCanvas(k = 0) {
+    const F = FIGURES[k % FIGURES.length];
+    const W = 280, H = 552, cx = 130;
+    const c = canvas(W, H), g = c.getContext("2d");
+    g.shadowColor = F.glow;
+    g.shadowBlur = 22;
+    g.lineJoin = g.lineCap = "round";
+    const fill = (col) => { g.fillStyle = col; g.fill(); };
+    // Hair behind the head.
+    g.fillStyle = F.glow;
+    if (F.hair === "long") { g.beginPath(); g.moveTo(cx - 46, 92); g.quadraticCurveTo(cx - 52, 24, cx, 22); g.quadraticCurveTo(cx + 52, 24, cx + 46, 92); g.lineTo(cx + 56, 200); g.lineTo(cx - 56, 200); g.closePath(); g.fill(); }
+    if (F.hair === "tails") { for (const d of [-1, 1]) { g.beginPath(); g.ellipse(cx + d * 58, 120, 15, 62, d * 0.18, 0, Math.PI * 2); g.fill(); } }
+    if (F.hair === "pony") { g.beginPath(); g.ellipse(cx + 54, 110, 15, 66, -0.35, 0, Math.PI * 2); g.fill(); }
+    // Body.
     g.beginPath();
-    g.moveTo(cx - 44, 140); g.lineTo(cx + 44, 140); g.lineTo(cx + 62, 330); g.lineTo(cx + 30, 330);
-    g.lineTo(cx + 26, 510); g.lineTo(cx + 6, 510); g.lineTo(cx, 360); g.lineTo(cx - 6, 510); g.lineTo(cx - 26, 510);
-    g.lineTo(cx - 30, 330); g.lineTo(cx - 62, 330); g.closePath(); g.fill();
-    g.beginPath(); g.moveTo(cx + 36, 150); g.lineTo(cx + 80, 40); g.lineTo(cx + 96, 48); g.lineTo(cx + 52, 170); g.closePath(); g.fill();
+    if (F.hair === "long") { g.moveTo(cx - 36, 150); g.lineTo(cx + 36, 150); g.lineTo(cx + 74, 360); g.lineTo(cx - 74, 360); g.closePath(); }       // A-line dress
+    else if (F.hair === "tails") { g.moveTo(cx - 34, 150); g.lineTo(cx + 34, 150); g.lineTo(cx + 40, 270); g.lineTo(cx + 78, 330); g.lineTo(cx - 78, 330); g.lineTo(cx - 40, 270); g.closePath(); }   // blouse and flared skirt
+    else if (F.hair === "bob") { g.moveTo(cx - 40, 150); g.lineTo(cx + 40, 150); g.lineTo(cx + 36, 290); g.lineTo(cx - 36, 290); g.closePath(); }      // jacket
+    else { g.moveTo(cx - 36, 150); g.lineTo(cx + 36, 150); g.lineTo(cx + 52, 430); g.lineTo(cx - 52, 430); g.closePath(); }                             // long coat
+    fill(F.cloth);
+    // Legs (not under the dress or the coat).
+    g.strokeStyle = F.skin; g.lineWidth = 17;
+    const legTop = F.hair === "long" ? 360 : F.hair === "tails" ? 330 : F.hair === "bob" ? 290 : 430;
+    for (const d of [-1, 1]) { g.beginPath(); g.moveTo(cx + d * 20, legTop); g.lineTo(cx + d * 22, 520); g.stroke(); }
+    // The arm at the side and one waving up.
+    g.strokeStyle = F.skin; g.lineWidth = 15;
+    g.beginPath(); g.moveTo(cx - 34, 168); g.lineTo(cx - 54, 290); g.stroke();
+    g.beginPath(); g.moveTo(cx + 34, 168); g.lineTo(cx + 78, 118); g.lineTo(cx + 84, 52); g.stroke();
+    g.beginPath(); g.arc(cx + 84, 44, 11, 0, Math.PI * 2); fill(F.skin);
+    // Head and face-less details.
+    g.beginPath(); g.arc(cx, 98, 40, 0, Math.PI * 2); fill(F.skin);
+    g.fillStyle = F.glow;
+    if (F.hair === "long" || F.hair === "pony") { g.beginPath(); g.arc(cx, 90, 42, Math.PI * 1.05, Math.PI * 1.95); g.lineTo(cx + 34, 84); g.quadraticCurveTo(cx, 60, cx - 34, 84); g.closePath(); g.fill(); }
+    if (F.hair === "tails") { g.beginPath(); g.arc(cx, 90, 42, Math.PI, Math.PI * 2); g.closePath(); g.fill(); }
+    if (F.hair === "bob") { g.beginPath(); g.moveTo(cx - 44, 130); g.lineTo(cx - 44, 80); g.quadraticCurveTo(cx, 36, cx + 44, 80); g.lineTo(cx + 44, 130); g.lineTo(cx + 30, 112); g.lineTo(cx - 30, 112); g.closePath(); g.fill(); }
     return c;
 }
 
@@ -356,17 +376,6 @@ function streakCanvas() {
     g.fillStyle = b;
     g.fillRect(0, 0, 256, 16);
     return c;
-}
-
-function loadImage(url) {
-    return new Promise((resolve) => {
-        if (!url) return resolve(null);
-        const img = new Image();
-        img.crossOrigin = "anonymous";
-        img.onload = () => resolve(img);
-        img.onerror = () => resolve(null);
-        img.src = url;
-    });
 }
 
 // ── Shaders ────────────────────────────────────────────────────────────
@@ -453,7 +462,7 @@ void main() {
 
 // ── The scene ──────────────────────────────────────────────────────────
 
-export async function createPsycheTaxiScene({ container, road, passengerUrls = [], coarse = false }) {
+export async function createPsycheTaxiScene({ container, road, coarse = false }) {
     const { THREE } = await loadThree();
     const disposables = [];
     const keep = (x) => { disposables.push(x); return x; };
@@ -1022,10 +1031,9 @@ export async function createPsycheTaxiScene({ container, road, passengerUrls = [
         return m;
     }
 
-    // Passengers: a sprite per answer (the cast's sprites, or the drawn figure),
+    // The figures you drive into, one per answer: generic people drawn in code,
     // a pink light at their feet.
-    const imgs = await Promise.all(passengerUrls.slice(0, 4).map(loadImage));
-    const figTex = [0, 1, 2, 3].map((i) => tex(figureCanvas(imgs[i] || null)));
+    const figTex = [0, 1, 2, 3].map((i) => tex(figureCanvas(i)));
     const passengers = figTex.map((t) => {
         const c = t.image;
         const sp = new THREE.Sprite(keep(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false })));

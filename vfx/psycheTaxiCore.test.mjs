@@ -70,8 +70,15 @@ import { parseLogicDive, questionsFromArgs } from "./logicDiveCore.js";
 // Lines split at a space near the middle.
 {
     assert.deepEqual(splitLines("Short one?"), ["Short one?"]);
-    const [a, b] = splitLines("How many keys to the storeroom were there?");
-    assert.ok(a.length && b.length && Math.abs(a.length - b.length) < 12);
+    // As the footage wraps: at 30 characters, whole words.
+    assert.deepEqual(splitLines("How many arrows did Himiko give Kaito?"), ["How many arrows did Himiko", "give Kaito?"]);
+    assert.deepEqual(splitLines("Were all the arrows inside the hangar from the start?"), ["Were all the arrows inside the", "hangar from the start?"]);
+    assert.deepEqual(splitLines("Who brought the two arrows?"), ["Who brought the two arrows?"]);
+    assert.deepEqual(splitLines(""), [""]);
+    for (const q of ["How many keys to the storeroom were there?", "Was the storeroom locked all night?"]) {
+        assert.ok(splitLines(q).every((l) => l.length <= 30 || !l.includes(" ")));
+        assert.equal(splitLines(q).join(" "), q);
+    }
 }
 
 // Answer layouts, as in the footage.

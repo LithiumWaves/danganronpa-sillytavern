@@ -482,8 +482,8 @@ Moonsault) and DR2 Chapter 2 footage the user supplied.
 Matched to the wiki (Class Trials/Danganronpa V3: drive down a road picking up letter cubes that spell
 the question, the road edge and other cars cost Influence, then pick up the passenger holding the right
 answer; 3–4 questions with 2–4 answers; the skills Clear Mind, Twin Six and Spacewalk) and V3 Chapter 5
-footage the user supplied. All art is drawn in code (an original car, generic figures or the cast's own
-sprites as passengers), nothing taken from the game.
+footage the user supplied. All art is drawn in code (an original car and generic figures, never the
+class's sprites), nothing taken from the game.
 - **Rules** (`vfx/psycheTaxiCore.js` + test, no DOM): a seeded road sampled every 4 units (gentle
   curves and hills, straight at the start); the car at (s, x), x from -1 to 1, lanes at ±0.5;
   `stepCar` (gas, brake, drag, steering weaker when slow, the edge bounces you back and makes a hit);
@@ -502,20 +502,34 @@ sprites as passengers), nothing taken from the game.
   trees, billboards), `sunset` (a pink sky, mint clouds, palms, green and yellow edges), `answer`
   (night, a big orange sun, magenta slabs, light streaks, orange lamps), `cityTeal` for a 4th question.
   Translucent iridescent letter cubes with white edges and sparkle bursts; translucent purple traffic;
-  passengers as sprites with a ring at their feet; green NEXT QUESTION gantries; speed streaks.
+  four generic drawn figures (hair, outfit and glow differ) with a ring at their feet; green NEXT QUESTION gantries; speed streaks.
 - **Overlay** (`vfx/psycheTaxi.js`): the intro (the title brushed on over the trial, "Psyche Taxi
   START!" spaced out on a cyan line, a fade through black into the road, an outlined cyan 3-2-1); the
   bottom bar (striped icon, pink TIME, the cyan mm:ss:mmm timer, rails, pink PHASE, n/N); the round
   speedometer with the pink E→F Influence arc, a heart at F and a green star; the question as pink
-  boxes filling with white letters, gold when complete; the Thinking Time neon sign; pink answer pills
-  at the footage's positions, tethered to their passengers; "Good" / "Bad" in pink script with rays;
+  boxes filling with white letters, gold when complete; the Thinking Time neon sign (see below); pink answer pills
+  at the footage's positions, tethered to their passengers; "Good" in pink script with rays, "Miss" (black spiky letters over a translucent red ink splat on a magenta wash, redrawn from the game's banner);
   a red vignette and shake on hits; an edge blur at speed. The end: one band per phase (blue/purple,
   yellow, magenta), the shared GOT IT (`showHangmanGotItBanner`), then `playShatterWord` "COMPLETE"
   (a new `neon` tint: pink and white glass, the word in cyan).
+- **Thinking Time sign** (matched to the footage, 39.75 s to 45.4 s): it appears 0.75 s after the question
+  turns gold, unlit (hollow dark-olive outlines, a few blinking "+"), the script lights up pink at 1.0 s, the
+  board and stars at 1.25 s, a flicker at 1.5 s (and the road turns purple under it), another at 5.15 s, and
+  it cuts away at 5.65 s (`THINK_SIGN_DELAY_S`, `THINK_SIGN_S`; the timer stays frozen). Lettering: Norican
+  (SIL OFL, `assets/fonts/psychetaxi/`) as a pink tube with a pale core, "Thinking" over an indented "Time",
+  rotated -6°, on a lime neon board with an orange inner glow and three stars (cyan, yellow, small cyan).
+  Questions wrap at 30 characters like the game's and sit lower on screen.
+- **Sounds** (`assets/classtrial/minigames/`): `Psychecar_start` (intro, fades at GO), `PsycheCountdown`
+  (3-2-1-GO on its beats at 0.15/1.15/2.15/3.15 s, so each number is 1 s), `Psychecar_go` (the drive, a
+  Web Audio loop at 1.895-19.693 s picked offline for a click-free join, pitch and level follow the speed),
+  `Psychebox_collect` (a cube), `Psychecar_break` (a tyre squeal: road-edge hits and hard braking),
+  `Psychecar_runover` (driving into a figure, right or wrong), `PsycheQuestionHigh` (the question turns
+  gold), `PsycheThinkingTime` (the sign lights up), `PsycheGood`, `PsycheBad` (with "Miss"),
+  `PsycheResults` (the phase bands). Traffic hits keep the old `hit-other.wav`. `PsycheBad.mp4` is the
+  game's own banner (it carries a publisher watermark) and is kept only as a visual reference, never played.
 - **Wiring:** a Start Psyche Taxi button in the Trial Panel; `onStartPsycheTaxi` with its own line
   source (`psycheTaxiLineSource` / `psycheTaxiProfileId`), prompt (`DEFAULT_TRIAL_PROMPT_TEMPLATES.psycheTaxi`,
-  EDIT PSYCHE TAXI PROMPT), the case truth's `psycheTaxi` rule, playlist (`trialPsycheTaxiTracks`), passengers
-  from the trial's cast (`getCastSpriteUrlsForTrial`), and the answers sent to the AI
+  EDIT PSYCHE TAXI PROMPT), the case truth's `psycheTaxi` rule, playlist (`trialPsycheTaxiTracks`), and the answers sent to the AI
   (`dangan_psychetaxi_result`). Trial results kind `psycheTaxi` (a `taxi` icon); skills
   `psycheTaxiTimer|Letters|Speed|Accel|Shock|Life` with Clear Mind, Twin Six and Spacewalk; tutorial
   page `psycheTaxi`.

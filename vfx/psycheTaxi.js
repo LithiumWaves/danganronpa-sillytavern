@@ -28,9 +28,11 @@ import { playShatterWord, ensureBrushFont, BRUSH_FONT_FAMILY } from "./nsdRefute
 import { createPsycheTaxiScene, QUESTION_BIOMES } from "./psycheTaxiScene.js";
 import {
     createRun, stepRun, splitLines, fmtTaxiTime, KMH, DEFAULT_LIFE, DEFAULT_TIME_S, DEFAULT_LETTERS, SAMPLE_QUESTIONS,
+    THINK_SIGN_DELAY_S, THINK_SIGN_S,
 } from "./psycheTaxiCore.js";
 
 const PT_ID = "dangan-pt-overlay";
+const SIGN_FONT = "PsycheNorican";
 const PT_STYLE = "dangan-pt-style";
 const SCRIPT = `"Segoe Script", "Brush Script MT", "Lucida Handwriting", "Apple Chancery", cursive`;
 const HUD_FONT = `"Bahnschrift", "DIN Condensed", "Arial Narrow", "Roboto Condensed", sans-serif`;
@@ -45,6 +47,20 @@ const PILL_AT = {
     3: [[21, 37], [50, 27], [79, 37]],
     4: [[21, 37], [28, 27], [72, 27], [79, 37]],
 };
+
+// The Thinking Time lettering: Norican (SIL OFL), bundled in assets/fonts/psychetaxi.
+let signFontPromise = null;
+function ensureSignFont() {
+    if (signFontPromise) return signFontPromise;
+    try {
+        const url = new URL("../assets/fonts/psychetaxi/Norican-Regular.ttf", import.meta.url).href;
+        const face = new FontFace(SIGN_FONT, `url("${url}")`);
+        signFontPromise = face.load().then((f) => { document.fonts.add(f); return true; }).catch(() => false);
+    } catch {
+        signFontPromise = Promise.resolve(false);
+    }
+    return signFontPromise;
+}
 
 function escapeHtml(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -100,8 +116,8 @@ function buildStyles() {
 .pt-kmh { position: absolute; left: 0; right: 0; top: 60%; text-align: center; font: 400 clamp(8px, .9vw, 11px)/1 "Segoe UI", Arial, sans-serif; color: #9fe2ff; letter-spacing: .5px; }
 
 /* The question: one slot per letter, rounded bold letters in pink neon */
-.pt-q { position: absolute; left: 50%; top: 4.5%; transform: translateX(-50%); width: min(94vw, 980px); text-align: center; pointer-events: none; }
-.pt-line { display: flex; justify-content: center; flex-wrap: nowrap; gap: 0; margin: 3px 0; }
+.pt-q { position: absolute; left: 50%; top: 9.6%; transform: translateX(-50%); width: min(94vw, 980px); text-align: center; pointer-events: none; }
+.pt-line { display: flex; justify-content: center; flex-wrap: nowrap; gap: 0; margin: .7vw 0; }
 .pt-c { position: relative; display: inline-flex; align-items: center; justify-content: center; width: clamp(13px, 2.15vw, 25px); height: clamp(18px, 2.9vw, 32px);
     font: 900 clamp(15px, 2.45vw, 28px)/1 "Arial Rounded MT Bold", "Varela Round", "Nunito", "Trebuchet MS", "Segoe UI", sans-serif; color: #fff;
     -webkit-text-stroke: 1px #ff4fb8; paint-order: stroke fill;
@@ -134,23 +150,49 @@ function buildStyles() {
 .pt-pill.pt-near { filter: brightness(1.18); }
 
 /* Pop-ups */
-.pt-sign { position: absolute; left: 50%; top: 24%; width: min(46vw, 440px); aspect-ratio: 2.1; transform: translate(-50%, 0); pointer-events: none; animation: ptSign 2.5s linear forwards; }
-.pt-sign .pt-board { position: absolute; inset: 14% 8%; border-radius: 18px; background: rgba(20,14,26,.86); border: 3px solid #e8ff4a;
-    box-shadow: 0 0 10px #c8ff2a, inset 0 0 10px rgba(200,255,40,.5); }
-.pt-sign .pt-word { position: absolute; font: 400 clamp(30px, 6.2vw, 64px)/1 ${SCRIPT}; color: #fff0fa;
-    text-shadow: 0 0 2px #fff, 0 0 6px #ff3ad0, 0 0 14px #ff3ad0, 0 0 26px #ff1ab0; -webkit-text-stroke: 1px #ff7ae0; transform: rotate(-7deg); }
-.pt-sign .pt-w1 { left: 6%; top: 4%; }
-.pt-sign .pt-w2 { left: 34%; top: 46%; }
-.pt-sign svg { position: absolute; width: 22%; aspect-ratio: 1; }
-.pt-sign .pt-s1 { left: 2%; bottom: 0; filter: drop-shadow(0 0 6px #3fe8ff); }
-.pt-sign .pt-s2 { right: 0; bottom: 6%; filter: drop-shadow(0 0 6px #ffe82a); }
-@keyframes ptSign { 0% { opacity: 0; transform: translate(-50%, 0) scale(.9); } 4% { opacity: 1; } 7% { opacity: .2; } 10% { opacity: 1; } 13% { opacity: .4; } 16% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-    86% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -12px) scale(1.04); } }
+/* Thinking Time: a neon sign. It starts unlit (hollow dark outlines), the script
+   lights up, then the board and stars a beat later; classes are driven by
+   thinkingTime(). Sizes in cqw so it scales with the sign. */
+.pt-sign { position: absolute; left: 48.5%; top: 21%; width: min(43vw, 780px); aspect-ratio: 2.25; transform: translateX(-50%); pointer-events: none; container-type: inline-size; animation: ptSignIn .12s ease-out; }
+@keyframes ptSignIn { from { opacity: 0; } to { opacity: 1; } }
+.pt-sign .pt-art { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pt-sign .pt-board-fill { fill: rgba(8,5,16,.8); }
+.pt-sign .pt-tube { fill: none; stroke: #2e2e1e; stroke-width: 6; }
+.pt-sign .pt-glow-in { fill: none; stroke: transparent; stroke-width: 9; }
+.pt-sign .pt-star path.pt-out { fill: rgba(16,16,10,.35); stroke: #34342a; stroke-width: 4; stroke-linejoin: round; }
+.pt-sign .pt-star path.pt-core { fill: transparent; }
+.pt-sign .pt-plus { stroke: #7ae8ff; stroke-width: 1.6; stroke-linecap: round; opacity: 0; animation: ptPlus 1.1s ease-in-out infinite; }
+.pt-sign .pt-plus:nth-of-type(2) { animation-delay: .35s; } .pt-sign .pt-plus:nth-of-type(3) { animation-delay: .7s; }
+@keyframes ptPlus { 0%, 55%, 100% { opacity: 0; } 70% { opacity: .95; } }
+.pt-sign .pt-text { position: absolute; inset: 0; transform: rotate(-6deg); font-family: "PsycheNorican", ${SCRIPT}; font-size: 31cqw; line-height: .92; }
+.pt-sign .pt-line1, .pt-sign .pt-line2 { position: absolute; white-space: nowrap; }
+.pt-sign .pt-line1 { left: 0%; top: -4%; } .pt-sign .pt-line2 { left: 33%; top: 36%; }
+.pt-sign .pt-w { position: relative; display: block; isolation: isolate; color: rgba(30,26,18,.55); }
+.pt-sign .pt-w::before { content: attr(data-t); position: absolute; left: 0; top: 0; z-index: -1; color: transparent; -webkit-text-stroke: .07em #55553a; }
+/* lit script: pale core, saturated tube outline, pink glow */
+.pt-sign.pt-text-on .pt-w { color: #ffd3f3; -webkit-text-stroke: .006em #fff0fa; text-shadow: 0 0 2px #fff, 0 0 5px rgba(255,190,240,.95); }
+.pt-sign.pt-text-on .pt-w::before { color: #ff52c6; -webkit-text-stroke: .082em #ff3fb8; text-shadow: 0 0 5px #ff3fb8, 0 0 14px #ff1fa8, 0 0 32px rgba(255,31,168,.75); }
+/* lit board and stars */
+.pt-sign.pt-board-on .pt-tube { stroke: #eaff3a; filter: drop-shadow(0 0 3px #d8ff2a) drop-shadow(0 0 10px #b8ff1a); }
+.pt-sign.pt-board-on .pt-glow-in { stroke: rgba(255,150,40,.55); filter: blur(4px); }
+.pt-sign.pt-board-on .pt-star.pt-c path.pt-out { stroke: #5af0ff; fill: rgba(90,240,255,.22); filter: drop-shadow(0 0 4px #3fe8ff) drop-shadow(0 0 10px #3fe8ff); }
+.pt-sign.pt-board-on .pt-star.pt-c path.pt-core { fill: rgba(220,255,80,.85); filter: blur(1.5px); }
+.pt-sign.pt-board-on .pt-star.pt-y path.pt-out { stroke: #ffe83a; fill: rgba(255,232,58,.4); filter: drop-shadow(0 0 4px #ffe82a) drop-shadow(0 0 10px #ffc800); }
+.pt-sign.pt-board-on .pt-star.pt-y path.pt-core { fill: rgba(255,248,170,.9); filter: blur(1.5px); }
+.pt-sign.pt-board-on .pt-star { animation: ptStarPop .35s ease-out; transform-box: fill-box; transform-origin: center; }
+@keyframes ptStarPop { 0% { transform: scale(.6); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
+.pt-sign.pt-text-on.pt-board-on { animation: ptPulse 2.4s ease-in-out infinite; }
+@keyframes ptPulse { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.14); } }
 .pt-good { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); pointer-events: none; width: min(60vw, 560px); aspect-ratio: 2.4; animation: ptGood 1.5s ease-out forwards; }
 .pt-good svg { position: absolute; inset: -30%; width: 160%; height: 160%; }
 .pt-good span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 400 clamp(44px, 9vw, 104px)/1 ${SCRIPT};
     color: #ffd8f2; -webkit-text-stroke: 1px #ff5ad0; text-shadow: 0 0 4px #fff, 0 0 14px #ff3ad0, 0 0 28px #ff1aa0; transform: rotate(-6deg); }
-.pt-good.pt-bad span { color: #ffd0d0; -webkit-text-stroke: 1px #ff2a2a; text-shadow: 0 0 4px #fff, 0 0 14px #ff2a3a, 0 0 28px #c00010; }
+/* Miss: the wrong-answer banner, black spiky letters over a red ink splat */
+.pt-miss { position: absolute; inset: 0; pointer-events: none; animation: ptMiss 2.2s ease-out forwards; }
+.pt-miss::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 48%, rgba(240,30,150,.62), rgba(225,25,140,.5) 70%, rgba(200,20,130,.42));
+    -webkit-backdrop-filter: blur(2.5px); backdrop-filter: blur(2.5px); }
+.pt-miss svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+@keyframes ptMiss { 0% { opacity: 0; transform: scale(1.35); } 6% { opacity: 1; transform: scale(1); } 68% { opacity: 1; } 100% { opacity: 0; transform: scale(1.04); } }
 @keyframes ptGood { 0% { opacity: 0; transform: translateX(-50%) scale(.5); } 14% { opacity: 1; transform: translateX(-50%) scale(1.08); } 24% { transform: translateX(-50%) scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) scale(1.15); filter: blur(2px); } }
 .pt-hit { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 55%, transparent 40%, rgba(255,20,60,.55)); animation: ptHit .5s ease-out forwards; }
 @keyframes ptHit { from { opacity: 1; } to { opacity: 0; } }
@@ -178,7 +220,7 @@ function buildStyles() {
 @keyframes ptWipe { to { clip-path: inset(0 0 0 100%); opacity: .2; } }
 .pt-count { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); pointer-events: none;
     font: 900 clamp(64px, 15vw, 150px)/1 "Arial Black", "Segoe UI", sans-serif; color: rgba(60,200,255,.12);
-    -webkit-text-stroke: 3px #8ff0ff; text-shadow: 0 0 10px #2ab8ff, 0 0 26px #1a8aff; animation: ptCount .8s ease-out forwards; }
+    -webkit-text-stroke: 3px #8ff0ff; text-shadow: 0 0 10px #2ab8ff, 0 0 26px #1a8aff; animation: ptCount 1s ease-out forwards; }
 @keyframes ptCount { 0% { transform: translate(-50%, -50%) scale(1.8); opacity: 0; } 25% { transform: translate(-50%, -50%) scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -60%) scale(.9); } }
 
 /* Phase bands */
@@ -209,9 +251,68 @@ ${HG_EFFECTS_CSS}
 `;
 }
 
-function starSvg(fill) {
-    return `<svg viewBox="0 0 100 100"><path d="M50 4 L62 38 L98 38 L69 59 L80 94 L50 73 L20 94 L31 59 L2 38 L38 38 Z" fill="none" stroke="${fill}" stroke-width="5" stroke-linejoin="round"/>
-        <path d="M50 18 L58 42 L84 42 L63 56 L71 82 L50 66 L29 82 L37 56 L16 42 L42 42 Z" fill="${fill}" opacity=".35"/></svg>`;
+// A five-point star path of outer radius r (inner ratio k), pointing up.
+function starPath(r, k = 0.48) {
+    const pts = [];
+    for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? r * k : r;
+        pts.push(`${(Math.cos(a) * rr).toFixed(1)} ${(Math.sin(a) * rr).toFixed(1)}`);
+    }
+    return `M${pts.join(" L")} Z`;
+}
+
+// The Thinking Time sign's board and stars (the script is HTML over it).
+function signArtSvg() {
+    const star = (cls, x, y, r, rot) => `<g transform="translate(${x} ${y}) rotate(${rot})"><g class="pt-star ${cls}">
+        <path class="pt-out" d="${starPath(r)}"/><path class="pt-core" d="${starPath(r * 0.5, 0.5)}"/></g></g>`;
+    const plus = (x, y, r = 5) => `<path class="pt-plus" d="M${x - r} ${y} H${x + r} M${x} ${y - r} V${y + r}"/>`;
+    return `<svg class="pt-art" viewBox="0 0 450 200" aria-hidden="true">
+        <rect class="pt-board-fill" x="24" y="38" width="402" height="142" rx="24"/>
+        <rect class="pt-glow-in" x="30" y="44" width="390" height="130" rx="19"/>
+        <rect class="pt-tube" x="24" y="38" width="402" height="142" rx="24"/>
+        ${star("pt-c", 60, 172, 42, -14)}${star("pt-y", 402, 160, 46, 10)}${star("pt-c", 420, 38, 17, 8)}
+        ${plus(16, 30)}${plus(440, 96, 6)}${plus(150, 14, 4)}${plus(240, 192, 4)}
+    </svg>`;
+}
+
+// "Miss": the wrong-answer banner (the game's reads the same). The screen washes
+// magenta and blurs, a translucent crimson ink splat spreads out in two wings
+// with a spray of droplets, thin black spikes burst from the word, and "Miss" is
+// set in heavy dark letters. Redrawn here.
+function missSvg() {
+    let seed = 11;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const cx = 500, cy = 292;
+    let blobs = "";
+    const blob = (x, y, rx, ry, rot) => { blobs += `<ellipse cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" rx="${rx.toFixed(0)}" ry="${ry.toFixed(0)}" transform="rotate(${rot.toFixed(0)} ${x.toFixed(0)} ${y.toFixed(0)})"/>`; };
+    // Two wings thrown up and out, a body low and wide.
+    for (let k = 0; k < 7; k++) { blob(cx - 210 - rnd() * 150, cy - 70 - rnd() * 90, 90 + rnd() * 90, 50 + rnd() * 50, -30 + rnd() * 40); blob(cx + 210 + rnd() * 150, cy - 60 - rnd() * 90, 90 + rnd() * 90, 50 + rnd() * 50, 30 - rnd() * 40); }
+    for (let k = 0; k < 8; k++) blob(cx + (rnd() - 0.5) * 380, cy + 10 + (rnd() - 0.2) * 110, 90 + rnd() * 120, 40 + rnd() * 50, (rnd() - 0.5) * 24);
+    let drops = "";
+    for (let i = 0; i < 40; i++) {
+        const a = rnd() * Math.PI * 2, r = 260 + rnd() * 330;
+        drops += `<circle cx="${(cx + Math.cos(a) * r * 1.2).toFixed(0)}" cy="${(cy + Math.sin(a) * r * 0.5).toFixed(0)}" r="${(3 + rnd() * 15).toFixed(0)}"/>`;
+    }
+    let spikes = "";
+    for (let i = 0; i < 26; i++) {
+        const a = (i / 26) * Math.PI * 2 + rnd() * 0.12, r0 = 95 + rnd() * 25, r1 = r0 + 40 + rnd() * 110, w = 0.012 + rnd() * 0.014;
+        const pt = (aa, rr) => `${(cx + Math.cos(aa) * rr * 1.7).toFixed(0)} ${(cy + Math.sin(aa) * rr * 0.55).toFixed(0)}`;
+        spikes += `<path d="M${pt(a - w, r0)} L${pt(a, r1)} L${pt(a + w, r0)} Z"/>`;
+    }
+    return `<svg viewBox="0 0 1000 562" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+            <filter id="ptInk" x="-20%" y="-30%" width="140%" height="160%">
+                <feTurbulence type="fractalNoise" baseFrequency=".022" numOctaves="3" seed="4" result="n"/>
+                <feDisplacementMap in="SourceGraphic" in2="n" scale="46" xChannelSelector="R" yChannelSelector="G" result="d"/>
+                <feGaussianBlur in="d" stdDeviation=".9"/>
+            </filter>
+            <linearGradient id="ptMissRed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff3a6c"/><stop offset=".55" stop-color="#f21650"/><stop offset="1" stop-color="#cc0a42"/></linearGradient>
+        </defs>
+        <g filter="url(#ptInk)" fill="url(#ptMissRed)" opacity=".8">${blobs}${drops}</g>
+        <g fill="#16040c" opacity=".85">${spikes}</g>
+        <text x="${cx}" y="${cy + 46}" text-anchor="middle" font-family="'Arial Black','Impact','Segoe UI',sans-serif" font-weight="900" font-size="132"
+            fill="#12030a" fill-opacity=".9" stroke="#12030a" stroke-opacity=".9" stroke-width="5" stroke-linejoin="round" transform="skewX(-8) translate(${((cy + 46) * 0.1405).toFixed(0)} 0)" style="letter-spacing:-3px">Miss</text>
+    </svg>`;
 }
 
 function raysSvg(color) {
@@ -274,12 +375,129 @@ export function createPsycheTaxiController({
     resumeDynamicAudio = null,
     playBgm = null,
     getPlayerSpriteUrl = null,
-    getCastSpriteUrls = null,   // async (n) → up to n sprite URLs of the cast, for the passengers
 } = {}) {
     let _bgm = null, _bgmIsDA = false;
     let _scene = null;
 
+    // The old shared effects folder (traffic hits keep their existing sound).
     const sfx = (name) => { new Audio(`${extensionFolderPath}/assets/sfx/minigames/${name}`).play().catch(() => {}); };
+
+    // ── Sound: assets/classtrial/minigames ──
+    const SND = `${extensionFolderPath}/assets/classtrial/minigames`;
+    const SOUNDS = {
+        start:   ["Psychecar_start.wav", 0.8],        // the intro: the engine starting, idling
+        count:   ["PsycheCountdown.mp3", 0.9],        // 3-2-1-GO, beats at 0.15 / 1.15 / 2.15 / 3.15 s
+        collect: ["Psychebox_collect.wav", 0.75],     // a letter cube
+        squeal:  ["Psychecar_break.wav", 0.7],        // the road edge, hard braking
+        runover: ["Psychecar_runover.wav", 0.9],      // driving into an answer figure
+        high:    ["PsycheQuestionHigh.mp3", 0.85],    // the question turns gold
+        think:   ["PsycheThinkingTime.mp3", 0.85],    // the sign lights up
+        good:    ["PsycheGood.wav", 0.9],
+        bad:     ["PsycheBad.mp3", 0.9],              // "Miss"
+        results: ["PsycheResults.mp3", 0.9],          // the phase bands
+    };
+    const liveSounds = new Set();
+    let warmSounds = [];
+    function warmUp() {
+        warmSounds = Object.values(SOUNDS).map(([file]) => { const a = new Audio(`${SND}/${file}`); a.preload = "auto"; a.load(); return a; });
+    }
+    function sound(key, { volume } = {}) {
+        const def = SOUNDS[key];
+        if (!def) return null;
+        const a = new Audio(`${SND}/${def[0]}`);
+        a.volume = Math.min(1, volume ?? def[1]);
+        liveSounds.add(a);
+        a.addEventListener("ended", () => liveSounds.delete(a), { once: true });
+        a.play().catch(() => liveSounds.delete(a));
+        return a;
+    }
+    function fadeOut(a, ms = 400) {
+        if (!a) return;
+        const v0 = a.volume, t0 = performance.now();
+        (function step(now) {
+            const u = Math.min(1, (now - t0) / ms);
+            try { a.volume = Math.max(0, v0 * (1 - u)); } catch {}
+            if (u < 1) requestAnimationFrame(step); else { try { a.pause(); } catch {} liveSounds.delete(a); }
+        })(t0);
+    }
+    function stopSounds() {
+        for (const a of liveSounds) { try { a.pause(); } catch {} }
+        liveSounds.clear();
+        warmSounds = [];
+    }
+
+    // The tyre squeal: not twice within a gap; a brake squeal is cut when the key is let go.
+    let lastSqueal = 0, squealAudio = null, squealFromBrake = false;
+    function squeal(gap = 700, fromBrake = false) {
+        const t = performance.now();
+        if (t - lastSqueal < gap) return;
+        lastSqueal = t;
+        squealAudio = sound("squeal");
+        squealFromBrake = fromBrake;
+    }
+    function cutSqueal() {
+        if (squealFromBrake && squealAudio) fadeOut(squealAudio, 90);
+        squealAudio = null; squealFromBrake = false;
+    }
+
+    // The engine: Psychecar_go.wav is steady for ~20 s then fades, so its steady
+    // stretch loops (Web Audio), its pitch and level following the car's speed.
+    let _ctx = null, _engineBuf = null, _engine = null;
+    async function prepareEngine() {
+        try {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            _ctx = _ctx || new AC();
+            const res = await fetch(`${SND}/Psychecar_go.wav`);
+            _engineBuf = await _ctx.decodeAudioData(await res.arrayBuffer());
+        } catch { _engineBuf = null; }
+    }
+    function startEngine() {
+        if (_engine) return;
+        try {
+            if (_ctx && _engineBuf) {
+                _ctx.resume?.();
+                const src = _ctx.createBufferSource();
+                src.buffer = _engineBuf; src.loop = true;
+                // Loop points picked offline for a clean join (no click): the drone is
+                // steady from about 1 s to 20 s, and these two samples line up.
+                src.loopStart = 1.895; src.loopEnd = Math.min(19.693, _engineBuf.duration - 1);
+                const gain = _ctx.createGain();
+                gain.gain.value = 0;
+                src.connect(gain).connect(_ctx.destination);
+                src.start(0, 0.4);
+                gain.gain.setTargetAtTime(0.45, _ctx.currentTime, 0.25);
+                _engine = { src, gain };
+                return;
+            }
+        } catch { /* fall through to a plain looping element */ }
+        const a = new Audio(`${SND}/Psychecar_go.wav`);
+        a.loop = true; a.volume = 0.45;
+        a.play().catch(() => {});
+        _engine = { audio: a };
+    }
+    function setEngine(speedFrac) {
+        if (!_engine) return;
+        const f = Math.max(0, Math.min(1, speedFrac));
+        if (_engine.src) {
+            _engine.src.playbackRate.setTargetAtTime(0.88 + 0.34 * f, _ctx.currentTime, 0.15);
+            _engine.gain.gain.setTargetAtTime(0.3 + 0.25 * f, _ctx.currentTime, 0.2);
+        } else if (_engine.audio) {
+            _engine.audio.playbackRate = 0.88 + 0.34 * f;
+        }
+    }
+    function stopEngine(ms = 400) {
+        const e = _engine;
+        _engine = null;
+        if (!e) return;
+        if (e.src) {
+            try {
+                e.gain.gain.cancelScheduledValues(_ctx.currentTime);
+                e.gain.gain.setTargetAtTime(0, _ctx.currentTime, ms / 3000);
+                e.src.stop(_ctx.currentTime + ms / 1000 + 0.1);
+            } catch {}
+        } else if (e.audio) fadeOut(e.audio, ms);
+    }
 
     function stopBgm() {
         if (!_bgm) return;
@@ -291,6 +509,10 @@ export function createPsycheTaxiController({
 
     function destroy() {
         stopBgm();
+        stopSounds();
+        stopEngine(0);
+        try { _ctx?.close(); } catch {}
+        _ctx = null; _engineBuf = null;
         try { _scene?.dispose(); } catch {}
         _scene = null;
         document.getElementById(PT_ID)?.remove();
@@ -310,6 +532,9 @@ export function createPsycheTaxiController({
         destroy();
         pauseDynamicAudio?.();
         ensureBrushFont();
+        ensureSignFont();
+        warmUp();
+        prepareEngine();
         const game = createRun({
             questions: questions && questions.length ? questions : SAMPLE_QUESTIONS,
             seed: seed ?? ((Date.now() & 0xffff) + 1), physics, letters, time, life,
@@ -350,11 +575,9 @@ export function createPsycheTaxiController({
         const answersEl = $(".pt-answers"), tetherSvg = answersEl.querySelector("svg"), blurEl = $(".pt-blur");
         const whiteEl = $(".pt-white"), blackEl = $(".pt-black"), stageEl = $(".pt-stage");
 
-        let passengerUrls = [];
-        try { passengerUrls = (await Promise.resolve(getCastSpriteUrls?.(4))) || []; } catch {}
         const coarse = window.matchMedia?.("(pointer: coarse)")?.matches || false;
         try {
-            _scene = await createPsycheTaxiScene({ container: stageEl, road: game.road, passengerUrls, coarse });
+            _scene = await createPsycheTaxiScene({ container: stageEl, road: game.road, coarse });
         } catch (err) {
             console.warn("[Dangan][PsycheTaxi] 3D failed:", err);
             destroy();
@@ -445,20 +668,41 @@ export function createPsycheTaxiController({
                 tetherSvg.innerHTML = html;
             }
 
-            function popGood(bad = false) {
+            function popGood() {
                 const el = document.createElement("div");
-                el.className = `pt-good${bad ? " pt-bad" : ""}`;
-                el.innerHTML = `${raysSvg(bad ? "#ff8a8a" : "#ffe8fa")}<span>${bad ? "Bad" : "Good"}</span>`;
+                el.className = "pt-good";
+                el.innerHTML = `${raysSvg("#ffe8fa")}<span>Good</span>`;
                 overlay.appendChild(el);
                 setTimeout(() => el.remove(), 1550);
             }
+            function popMiss() {
+                const el = document.createElement("div");
+                el.className = "pt-miss";
+                el.innerHTML = missSvg();
+                overlay.appendChild(el);
+                setTimeout(() => el.remove(), 2300);
+            }
+            // Thinking Time, as in the footage: the sign appears unlit, the script
+            // lights up at 1.0 s, the board and stars at 1.25 s, a flicker at 1.5 s
+            // (the road turns purple under it), another at 5.15 s, and it cuts away
+            // at 5.65 s. The sound starts as the script lights.
             function thinkingTime() {
                 const el = document.createElement("div");
                 el.className = "pt-sign";
-                el.innerHTML = `<div class="pt-board"></div><span class="pt-word pt-w1">Thinking</span><span class="pt-word pt-w2">Time</span>
-                    <span class="pt-s1">${starSvg("#5ff0ff")}</span><span class="pt-s2">${starSvg("#fff04a")}</span>`;
+                el.innerHTML = `${signArtSvg()}<div class="pt-text"><div class="pt-line1"><span class="pt-w" data-t="Thinking">Thinking</span></div><div class="pt-line2"><span class="pt-w" data-t="Time">Time</span></div></div>`;
                 overlay.appendChild(el);
-                setTimeout(() => el.remove(), 2600);
+                const lit = { text: false, board: false };
+                const paint = (off = false) => {
+                    el.classList.toggle("pt-text-on", lit.text && !off);
+                    el.classList.toggle("pt-board-on", lit.board && !off);
+                };
+                const at = (ms, fn) => setTimeout(() => { if (!resolved && el.isConnected) fn(); }, ms);
+                const blink = (ms) => { paint(true); at(ms, () => paint()); };
+                at(1000, () => { lit.text = true; paint(); sound("think"); at(80, () => blink(70)); });
+                at(1250, () => { lit.board = true; paint(); });
+                at(1500, () => { blink(90); scene.setBiome("answer"); scene.flash(0.12); });
+                at(5150, () => { blink(90); at(160, () => blink(60)); });
+                setTimeout(() => el.remove(), THINK_SIGN_S * 1000);
             }
             function hitFx() {
                 const h = document.createElement("div");
@@ -508,19 +752,21 @@ export function createPsycheTaxiController({
                 e.preventDefault();
                 e.stopPropagation();
                 input[k] = true;
+                if (k === "brake" && !e.repeat && phase === "play" && game.car.v > 45) squeal(1200, true);
                 if (phase === "bands") skipBands?.();
             }, opts);
             window.addEventListener("keyup", (e) => {
                 const k = keyMap(e);
                 if (k) input[k] = false;
+                if (k === "brake") cutSqueal();
             }, opts);
             window.addEventListener("blur", () => { input.left = input.right = input.brake = input.gas = false; }, { signal: ac.signal });
             let touchGas = false;
             overlay.querySelectorAll(".pt-touch button").forEach((b) => {
                 const k = b.dataset.k;
-                b.addEventListener("pointerdown", (e) => { e.preventDefault(); touchGas = true; b.classList.add("pt-held"); input[k] = true; }, { signal: ac.signal });
+                b.addEventListener("pointerdown", (e) => { e.preventDefault(); touchGas = true; b.classList.add("pt-held"); input[k] = true; if (k === "brake" && phase === "play" && game.car.v > 45) squeal(1200, true); }, { signal: ac.signal });
                 for (const ev of ["pointerup", "pointercancel", "pointerleave"]) {
-                    b.addEventListener(ev, () => { b.classList.remove("pt-held"); input[k] = false; }, { signal: ac.signal });
+                    b.addEventListener(ev, () => { b.classList.remove("pt-held"); input[k] = false; if (k === "brake") cutSqueal(); }, { signal: ac.signal });
                 }
             });
             let skipBands = null;
@@ -542,6 +788,7 @@ export function createPsycheTaxiController({
                 }, dt);
                 setGauge();
                 updateTethers();
+                if (phase === "play" || phase === "finish") setEngine(game.car.v / game.car.physics.topSpeed);
                 rafId = requestAnimationFrame(frame);
             }
 
@@ -549,29 +796,31 @@ export function createPsycheTaxiController({
                 const evs = stepRun(game, { ...input, gas: input.gas || touchGas }, dt);
                 timerEl.textContent = fmtTaxiTime(game.timeLeft);
                 for (const e of evs) {
-                    if (e.type === "cube") { sfx("correct-letter.wav"); renderQuestion(e.revealed); }
-                    else if (e.type === "hit") { hitFx(); sfx("hit-other.wav"); deductMonocoins?.(e.kind === "car" ? 2 : 1, "psyche taxi crash"); }
-                    else if (e.type === "complete") {
-                        sfx("submission.wav");
+                    if (e.type === "cube") { sound("collect"); renderQuestion(e.revealed); }
+                    else if (e.type === "hit") {
+                        hitFx();
+                        if (e.kind === "edge") squeal(500); else sfx("hit-other.wav");
+                        deductMonocoins?.(e.kind === "car" ? 2 : 1, "psyche taxi crash");
+                    } else if (e.type === "complete") {
+                        sound("high");
                         renderQuestion();
-                        setTimeout(() => { if (!resolved) { thinkingTime(); scene.setBiome("answer"); flash(160); } }, 450);
-                    } else if (e.type === "zone") { buildPills(); answersEl.classList.add("pt-show"); sfx("reload.wav"); }
+                        setTimeout(() => { if (!resolved) thinkingTime(); }, THINK_SIGN_DELAY_S * 1000);
+                    } else if (e.type === "zone") { buildPills(); answersEl.classList.add("pt-show"); }
                     else if (e.type === "answer") {
+                        // Driving into the figure: the thud first, then Good or Miss.
+                        sound("runover");
                         if (e.correct) {
-                            popGood();
-                            sfx("hangmans-gambit-light-sheen.wav");
+                            setTimeout(() => { if (!resolved) { sound("good"); popGood(); } }, 200);
                             pillEls.forEach((p, k) => { if (k !== e.k) p.classList.add("pt-gone"); });
                             setTimeout(() => answersEl.classList.remove("pt-show"), 500);
                         } else {
-                            popGood(true);
                             penalize();
                             hitFx();
-                            incorrect.currentTime = 0;
-                            incorrect.play().catch(() => {});
+                            setTimeout(() => { if (!resolved) { sound("bad"); popMiss(); } }, 200);
                             deductMonocoins?.(5, "psyche taxi wrong passenger");
                             pillEls[e.k]?.classList.add("pt-gone");
                         }
-                    } else if (e.type === "missed") { sfx("movement.wav"); }
+                    } else if (e.type === "missed") { /* the zone comes round again */ }
                     else if (e.type === "gate") {
                         // The next question's empty boxes come up with the signs.
                         answersEl.classList.remove("pt-show");
@@ -579,7 +828,6 @@ export function createPsycheTaxiController({
                         pillEls = [];
                         qEl.style.opacity = "0";
                     } else if (e.type === "phase") {
-                        sfx("push-rocket.wav");
                         flash(220);
                         setTimeout(() => {
                             scene.setBiome(QUESTION_BIOMES[game.q] || "city");
@@ -599,6 +847,7 @@ export function createPsycheTaxiController({
 
             function stopLoop() {
                 resolved = true;
+                stopEngine(500);
                 endSession();
                 cancelAnimationFrame(rafId);
                 clearTimeout(penaltyTimer);
@@ -619,13 +868,12 @@ export function createPsycheTaxiController({
 
             async function onFinish() {
                 phase = "finish";
-                popGood();
-                sfx("final-shot.wav");
                 pillEls.forEach((p, k) => { if (k !== qs[game.q].correct) p.classList.add("pt-gone"); });
                 await wait(1500);
                 if (resolved) return;
                 answersEl.classList.remove("pt-show");
                 phase = "bands";
+                stopEngine(700);
                 await showBands();
                 if (resolved) return;
                 fadeBgm(900);
@@ -655,7 +903,8 @@ export function createPsycheTaxiController({
                         </div>`).join("");
                     overlay.appendChild(box);
                     const bands = [...box.querySelectorAll(".pt-band")];
-                    bands.forEach((b, i) => setTimeout(() => { b.classList.add("pt-show"); sfx("correct-letter.wav"); }, 200 + i * 380));
+                    sound("results");
+                    bands.forEach((b, i) => setTimeout(() => b.classList.add("pt-show"), 200 + i * 380));
                     let finished = false;
                     const close = async () => {
                         if (finished) return;
@@ -728,7 +977,7 @@ export function createPsycheTaxiController({
                 logo.className = "pt-logo";
                 logo.innerHTML = `<div class="pt-line"></div><div class="pt-brush">Psyche Taxi</div><div class="pt-sub">Psyche Taxi START!</div>`;
                 overlay.appendChild(logo);
-                sfx("minigame-start.wav");
+                const startSnd = sound("start");
                 await wait(900);
                 if (resolved) return;
                 blackEl.classList.add("pt-show");
@@ -742,18 +991,22 @@ export function createPsycheTaxiController({
                 logo.remove();
                 overlay.classList.add("pt-hud-on");
                 renderQuestion();
+                // PsycheCountdown has its beats at 0.15, 1.15, 2.15 and 3.15 s.
+                sound("count");
+                await wait(150);
                 for (const n of [3, 2, 1]) {
                     if (resolved) return;
                     const c = document.createElement("div");
                     c.className = "pt-count";
                     c.textContent = String(n);
                     overlay.appendChild(c);
-                    sfx("reload.wav");
-                    await wait(800);
+                    await wait(1000);
                     c.remove();
                 }
                 if (resolved) return;
-                sfx("submission.wav");
+                // GO: the engine settles into its drive loop.
+                fadeOut(startSnd, 900);
+                startEngine();
                 const el = playBgm?.();
                 if (el) { _bgm = el; _bgmIsDA = true; }
                 phase = "play";
@@ -769,7 +1022,7 @@ export function createPsycheTaxiController({
             // Debug hook for tests and screenshots.
             overlay._pt = {
                 game, scene, input, get phase() { return phase; }, set phase(v) { phase = v; },
-                renderQuestion, buildPills, thinkingTime, popGood, showBands, flash,
+                renderQuestion, buildPills, thinkingTime, popGood, popMiss, showBands, flash,
                 answersEl, qEl, phaseEl,
             };
         });
