@@ -1229,6 +1229,10 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         else if (keysPressed.has('Escape')) {
             mod = 16.0;
         }
+        // Every keydown (including OS auto-repeat) lands here, so bail out
+        // when the speed hasn't changed — otherwise each repeat re-queued the
+        // slow-mo overlay and one could fire after the key was released.
+        if (mod === speedModifier) return;
         const wasFastForward = speedModifier > 1.0;
         speedModifier = mod;
         const isFastForward  = mod > 1.0;
@@ -1245,46 +1249,67 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             if (ffAudio) { ffAudio.pause(); ffAudio.currentTime = 0; ffAudio = null; }
         }
 
-        const overlay     = document.getElementById('dangan-nonstop-debate-overlay');
-        const cylinderImg = document.getElementById('dangan-cylinder-img');
-        const slOverlay   = document.getElementById('dangan-nsd-speedlines');
+        const overlay   = document.getElementById('dangan-nonstop-debate-overlay');
+        const slOverlay = document.getElementById('dangan-nsd-speedlines');
+        if (!overlay) return;
 
-        if (overlay) {
-            let btVfx   = document.getElementById('dangan-bt-vfx');
-            let btAlert = document.getElementById('dangan-bt-alert-overlay');
+        applyCartridgeTheme(mod);
+        if (slOverlay) slOverlay.classList.toggle('nsd-sl-active', mod > 1.0);
+        setBulletTimeVfx(overlay, mod < 1.0);
+    }
 
-            applyCartridgeTheme(mod);
-            if (mod > 1.0) {
-                if (slOverlay) slOverlay.classList.add('nsd-sl-active');
-                if (btVfx)   btVfx.classList.remove('hg-active');
-                if (btAlert) btAlert.classList.remove('hg-active');
-            } else if (mod < 1.0) {
-                if (slOverlay) slOverlay.classList.remove('nsd-sl-active');
-                if (!btVfx) {
-                    btVfx = document.createElement('div');
-                    btVfx.id = 'dangan-bt-vfx';
-                    overlay.appendChild(btVfx);
-                }
-                if (!btAlert) {
-                    btAlert = document.createElement('div');
-                    btAlert.id = 'dangan-bt-alert-overlay';
-                    const alertBox = `<div class="hg-alert-box"><div class="hg-alert-word">ALERT</div><div class="hg-alert-concentrating">CONCENTRATING</div></div>`;
-                    const alertRowContent = alertBox.repeat(36);
-                    btAlert.innerHTML = Array.from({ length: 14 }, (_, i) =>
-                        `<div class="hg-alert-row hg-alert-row-${i % 2 === 0 ? 'l' : 'r'}">${alertRowContent}</div>`
-                    ).join('');
-                    overlay.appendChild(btAlert);
-                }
-                requestAnimationFrame(() => {
-                    btVfx.classList.add('hg-active');
-                    btAlert.classList.add('hg-active');
-                });
-            } else {
-                if (slOverlay) slOverlay.classList.remove('nsd-sl-active');
-                if (btVfx)   btVfx.classList.remove('hg-active');
-                if (btAlert) btAlert.classList.remove('hg-active');
+    // The slow-mo green wash + scrolling ALERT rows. Built on activation and
+    // torn down once faded out: the rows are thousands of nodes with infinite
+    // CSS animations, and leaving them in the DOM (even at opacity 0) kept
+    // them ticking for the rest of the debate.
+    let btVfxRemoveTimer = null;
+    function setBulletTimeVfx(overlay, active) {
+        clearTimeout(btVfxRemoveTimer);
+        btVfxRemoveTimer = null;
+        let btVfx   = document.getElementById('dangan-bt-vfx');
+        let btAlert = document.getElementById('dangan-bt-alert-overlay');
+
+        if (!active) {
+            btVfx?.classList.remove('hg-active');
+            btAlert?.classList.remove('hg-active');
+            if (btVfx || btAlert) {
+                // Matches the 180ms fade on #dangan-bt-vfx.
+                btVfxRemoveTimer = setTimeout(() => {
+                    btVfxRemoveTimer = null;
+                    if (speedModifier < 1.0) return;
+                    document.getElementById('dangan-bt-vfx')?.remove();
+                    document.getElementById('dangan-bt-alert-overlay')?.remove();
+                }, 220);
             }
+            return;
         }
+
+        if (!btVfx) {
+            btVfx = document.createElement('div');
+            btVfx.id = 'dangan-bt-vfx';
+            overlay.appendChild(btVfx);
+        }
+        if (!btAlert) {
+            btAlert = document.createElement('div');
+            btAlert.id = 'dangan-bt-alert-overlay';
+            // Each row scrolls by -50% of its width, so it needs two screen
+            // widths of boxes (~180px each). Keep the count even so both
+            // halves match and the loop is seamless.
+            let perRow = Math.ceil((2 * (window.innerWidth || 1920)) / 180) + 2;
+            if (perRow % 2) perRow++;
+            const alertBox = `<div class="hg-alert-box"><div class="hg-alert-word">ALERT</div><div class="hg-alert-concentrating">CONCENTRATING</div></div>`;
+            const alertRowContent = alertBox.repeat(perRow);
+            btAlert.innerHTML = Array.from({ length: 14 }, (_, i) =>
+                `<div class="hg-alert-row hg-alert-row-${i % 2 === 0 ? 'l' : 'r'}">${alertRowContent}</div>`
+            ).join('');
+            overlay.appendChild(btAlert);
+        }
+        requestAnimationFrame(() => {
+            // Re-check: the key may have been released before this frame.
+            if (speedModifier >= 1.0) return;
+            btVfx.classList.add('hg-active');
+            btAlert.classList.add('hg-active');
+        });
     }
 
     function startConcentrateLoop() {
@@ -5219,6 +5244,15 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         const statement = stripSurroundingQuotes(String(src || holder?.textContent || weakText))
             .replace(/\[\[|\]\]|\(\(|\)\)/g, '').replace(/\s+/g, ' ').trim() || weakText;
         const bullet = getDebateBullets()[selectedTruthBulletIndex];
+        // Stop playback outright: otherwise the pending next-statement timer
+        // (or the current statement finishing when the stage clears) kept
+        // the debate — and its camera moves — running behind the scene.
+        if (isMpd) {
+            mpdPlaybackToken++;
+        } else {
+            nsdPlaybackGen++;
+            if (playbackTimerId) { window.clearTimeout(playbackTimerId); playbackTimerId = null; }
+        }
         nsdAsidePlaying = true;         // freezes the debate clock and statements
         nsdIntroPlaying = true;         // no shots during the scene
         // The shatter plays first (playWrongShotScene waits for it), then the
@@ -6421,6 +6455,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
 
     function playNextChunk() {
         if (currentState !== TrialPhases.NON_STOP_DEBATE) return;
+        if (nsdAsidePlaying) return;     // a scene has the camera; it restarts playback itself
         if (!debateSectionsActive?.length) return;
 
         const section = debateSectionsActive[debateSectionIndex % debateSectionsActive.length];
