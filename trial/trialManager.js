@@ -4156,7 +4156,9 @@ ${historyText}
         return ctx?.name1 || ctx?.user_name || ctx?.userName || ctx?.personaName || null;
     }
 
-    function showMonokumaOverlay(emo) {
+    // `smooth`: the camera turns to the throne (the focus controls) instead
+    // of cutting there.
+    function showMonokumaOverlay(emo, { smooth = false } = {}) {
         const overlay = ensureMonokumaOverlay();
         const img = overlay.querySelector('img');
         if (img) {
@@ -4171,7 +4173,10 @@ ${historyText}
         // the move (a visible twitch, and wasted work).
         const alreadyOn = document.body.classList.contains('dangan-mono-speaker');
         if (alreadyOn) { /* keep the current shot */ }
-        else if (gcp3d && trialActive) { if (!talkMovesOn() || !talkShot(THRONE_ACTOR, 'monokuma')) gcp3d.throne(); }
+        else if (gcp3d && trialActive) {
+            if (smooth && gcp3d.turnTo?.('throne')) { /* turning there */ }
+            else if (!talkMovesOn() || !talkShot(THRONE_ACTOR, 'monokuma')) gcp3d.throne();
+        }
         else if (trialActive) {
             if (talkMovesOn()) talkShot2d([overlay, gcpBgLoopEl], 'monokuma', THRONE_ACTOR);
             else applyCamShot(overlay, gcpBgLoopEl);
@@ -4980,11 +4985,24 @@ ${historyText}
             }
             return true;
         }
-        if (currentState === TrialPhases.NON_STOP_DEBATE) void updateDebatePortraits(name, hit.label);
+        if (currentState === TrialPhases.NON_STOP_DEBATE) { void updateDebatePortraits(name, hit.label); return true; }
+        // 2D courtroom: swap the seat's sprite (put back by restoreCastExpressions).
+        const key = normalizeSeatName(name);
+        const slot = gcpSlots.find(sl => normalizeSeatName(sl.name) === key)
+            || (key === normalizeSeatName(getPlayerName() || '') ? gcpSlots.find(sl => sl.isPlayer) : null);
+        if (slot?.img && !slot.isDead) {
+            if (!slotImgBackup.has(slot)) slotImgBackup.set(slot, slot.img.getAttribute('src'));
+            slot.img.src = hit.url;
+        }
         return true;
     }
+    const slotImgBackup = new Map();   // 2D seat → its src before a scene's expression
     function restoreCastExpressions() {
         castExpressionToken++;
+        for (const [slot, src] of slotImgBackup) {
+            try { if (src) slot.img.src = src; else slot.img.removeAttribute('src'); } catch { /* slot gone */ }
+        }
+        slotImgBackup.clear();
         if (!gcp3d) { sceneTextureBackup.clear(); return; }
         for (const [actor, url] of sceneTextureBackup) {
             if (url == null) continue;
@@ -7987,13 +8005,40 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         return col >= 0 ? mpdText3d[col] : null;
     }
 
+    // The player's counter sprite for the Counter band ("Your counter
+    // sprite", default "counter"). Only a sprite really saved under that
+    // label shows (ST's lookup falls back to neutral; that one doesn't
+    // count). null: the band has no portrait, as before.
+    const counterPortraitCache = new Map();   // "pack|label" → Promise<url|null>
+    function counterPortrait() {
+        const label = String(extensionSettings?.[extensionName]?.playerCounterSprite || 'counter').trim().toLowerCase();
+        const pack = getPromeInfo()?.spritePack;
+        if (!label || label === 'none' || !pack || typeof getSpriteUrl !== 'function') return null;
+        const key = `${pack}|${label}`;
+        if (!counterPortraitCache.has(key)) {
+            const p = (async () => {
+                const [url, neutral] = await Promise.all([
+                    getSpriteUrl(pack, label).catch(() => null),
+                    label === 'neutral' ? null : getSpriteUrl(pack, 'neutral').catch(() => null),
+                ]);
+                return url && url !== neutral ? url : null;
+            })();
+            counterPortraitCache.set(key, p);
+            // Look again later (a sprite uploaded mid-session).
+            setTimeout(() => counterPortraitCache.delete(key), 60000);
+        }
+        return counterPortraitCache.get(key);
+    }
+
     async function playCounterRefute(wp, statement, x, y, isVPoint = false) {
         refuteFreeze = true;
         // Only the Counter / BREAK banners on screen while it plays.
         document.body.classList.add('dangan-nsd-refuting');
         try {
-            // V3 Counter band, lettering drawn live; no portrait.
+            // V3 Counter band, lettering drawn live; the player's counter
+            // sprite on it when they have one.
             await playRefuteSequence({
+                portrait: counterPortrait(),
                 weakPointEl: wp,
                 statementEl: statement,
                 impactX: x,
@@ -10370,6 +10415,7 @@ RULES:
         document.body.classList.add('dangan-nsd-refuting');
         try {
             await playRefuteSequence({
+                portrait: counterPortrait(),
                 ...opts,
                 isMpd: false,
                 playSfx: (key) => playSfx?.(key),
@@ -10415,8 +10461,17 @@ RULES:
         const line = await writeMinigameThought({ id, focus });
         beginCutscene();
         try {
-            cutToPlayer();
-            if (!gcp3d) void setCastExpression(getPlayerName(), thinkingLabels());
+            // Your character, in their thinking sprite (Your thinking sprite).
+            hideMonokumaOverlay();
+            if (gcp3d) cutToPlayer();
+            else {
+                const idx = gcpSlots.findIndex(sl => sl.isPlayer);
+                if (idx >= 0) gcpScrollTo(idx, { force: true });
+            }
+            await Promise.race([
+                setCastExpression(getPlayerName() || playerDisplayName(), thinkingLabels()),
+                new Promise(r => setTimeout(r, 1500)),
+            ]);
             await sayLine(playerDisplayName(), asThought(line));
         } finally {
             restoreCastExpressions();
@@ -10727,36 +10782,38 @@ RULES:
         return ring;
     }
 
-    function applyFocus(entry) {
+    // The camera focus controls (buttons, seat chips, Shift+arrows,
+    // /trialfocus) turn smoothly; the dialogue's own cuts stay hard.
+    function applyFocus(entry, { smooth = false } = {}) {
         if (!entry) return false;
         if (entry.kind === 'throne') {
             const emo = characterEmotions.get('Monokuma') || 'neutral';
-            showMonokumaOverlay(emo);
+            showMonokumaOverlay(emo, { smooth });
             return true;
         }
         hideMonokumaOverlay();
-        gcpScrollTo(entry.idx, { force: true });
+        gcpScrollTo(entry.idx, { force: true, smooth });
         return true;
     }
 
-    function stepFocus(delta) {
+    function stepFocus(delta, { smooth = true } = {}) {
         const ring = getFocusRing();
         if (!ring.length) return false;
         let cur = document.body.classList.contains('dangan-mono-speaker')
             ? ring.findIndex(e => e.kind === 'throne')
             : ring.findIndex(e => e.kind === 'slot' && e.idx === Math.round(gcpCurrentFloat));
         if (cur < 0) cur = 0;
-        return applyFocus(ring[(cur + delta + ring.length * 4) % ring.length]);
+        return applyFocus(ring[(cur + delta + ring.length * 4) % ring.length], { smooth });
     }
 
     // Point the camera at `name` (Monokuma included) without touching the chat.
-    function focusCharacter(name) {
+    function focusCharacter(name, { smooth = true } = {}) {
         if (!gcpSlots.length) return false;
-        if (isMonokuma(name)) return applyFocus({ kind: 'throne' });
+        if (isMonokuma(name)) return applyFocus({ kind: 'throne' }, { smooth });
         let idx = gcpFindIdx(name);
         if (idx < 0 && normalizeSeatName(name) === normalizeSeatName(getPlayerName() || '')) idx = gcpSlots.findIndex(s => s.isPlayer);
         if (idx < 0) return false;
-        return applyFocus({ kind: 'slot', idx });
+        return applyFocus({ kind: 'slot', idx }, { smooth });
     }
 
     function focusCurrentSpeaker() {
@@ -11025,16 +11082,18 @@ RULES:
     // outside rather than teleporting mid-scroll.  gcpCircularDiff is only called once
     // per slot at setup time — never during the tick — which prevents the discontinuity
     // that occurs when centerFloat crosses the n/2 ring boundary.
-    function gcpScrollTo(targetIdx, { force = false } = {}) {
+    function gcpScrollTo(targetIdx, { force = false, smooth = false } = {}) {
         // 3D courtroom: a hard cut to the new speaker, like the games. Runs even
         // when the index is unchanged, so leaving Monokuma's throne cuts back.
+        // `smooth` (the focus controls): the camera turns there instead.
         if (gcp3d && trialActive && gcpSlots[targetIdx]) {
             if (gcpAnimRafId) { cancelAnimationFrame(gcpAnimRafId); gcpAnimRafId = null; }
             const changed = Math.round(gcpCurrentFloat) !== targetIdx;
             gcpCurrentFloat = targetIdx;
             gcpLastCamIdx = targetIdx;
             const name = gcpSlots[targetIdx].name;
-            if (talkMovesOn()) {
+            if (smooth && gcp3d.turnTo?.(name)) { /* turning there */ }
+            else if (talkMovesOn()) {
                 // A new framing on a new speaker (or back from the throne);
                 // the same speaker keeps their shot until the next line.
                 if (changed || force || lastTalkShot.name !== name) talkShot(name, 'talkSpeaker');
@@ -11824,7 +11883,7 @@ RULES:
         playScriptedLines: async (name, lines = [], { focus = true } = {}) => {
             beginCutscene();
             try {
-                if (focus && name) focusCharacter(String(name));
+                if (focus && name) focusCharacter(String(name), { smooth: false });
                 for (const l of lines) {
                     const line = String(l || '').trim();
                     if (!line) continue;

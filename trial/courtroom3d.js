@@ -991,6 +991,31 @@ export async function createCourtroom3d({ container, settings, extensionFolderPa
             main.drift = null;
             return true;
         },
+        // A smooth turn around the ring onto `target` (an actor, a seat, or
+        // "throne"), then that shot's usual slow drift. The camera focus
+        // controls use it instead of a hard cut. Longer for a wider turn.
+        turnTo(target, { duration = null } = {}) {
+            const throne = target === 'throne';
+            const endRig = throne ? throneRig() : resolveTarget(target);
+            if (!endRig) return false;
+            if (reducedMotion) return throne ? api.throne() : api.cut(target);
+            const from = currentRig();
+            let d = Math.atan2(endRig.look.x, endRig.look.z) - Math.atan2(from.look.x, from.look.z);
+            while (d > Math.PI) d -= Math.PI * 2;
+            while (d < -Math.PI) d += Math.PI * 2;
+            const deg = Math.abs(THREE.MathUtils.radToDeg(d));
+            const ms = Number.isFinite(duration) && duration > 0 ? duration : Math.min(1300, 480 + deg * 4.5);
+            setShot(makeSwoop(from, endRig, ms), ms);
+            main.drift = null;
+            const shot = main.shot;
+            setTimeout(() => {
+                if (main.shot !== shot) return;   // another shot took over
+                setShot(() => endRig);
+                if (throne) startDrift({ dolly: 0.06 }, 9000);
+                else idleDrift();
+            }, ms + 20);
+            return true;
+        },
         // Keyframed move (trial/cameraMoves.js spec) framed on `target`.
         // A hard cut by default; `blend` (ms) eases in from the current shot.
         // Returns a handle: { id, duration, seek(t) } (seek freezes the shot

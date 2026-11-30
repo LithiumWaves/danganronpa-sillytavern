@@ -14,7 +14,8 @@
 //                      hatching, a V-shaped flare that builds while it holds,
 //                      lightning off its top edge, "Coun / ter" in black brush
 //                      with a glowing aura. White flash and screen shake on
-//                      landing. No portrait.
+//                      landing. With `portrait`, the player's counter sprite
+//                      sits on the band's right, as in V3.
 //   5. exit          — hard cut to a black ink blot with electric cracks, a
 //                      white torn flash, black web cracks, then the screen
 //                      breaks into falling black and white triangles
@@ -338,7 +339,7 @@ function shatterStatement(statementEl, impactX, impactY, layer, pal) {
 // Edges in viewport fractions: top (0,-.25)→(1,.38), bottom (0,.77)→(1,1.04).
 const BAND = { tl: [0, -0.25], tr: [1, 0.38], br: [1, 1.04], bl: [0, 0.77] };
 
-function buildCutin(layer, { isMpd, vPoint = false }) {
+function buildCutin(layer, { isMpd, vPoint = false, portrait: portraitInfo = null }) {
     const W = window.innerWidth, H = window.innerHeight;
     const pal = palette(isMpd);
     const id = `nsdr${++uid}`;
@@ -377,6 +378,20 @@ function buildCutin(layer, { isMpd, vPoint = false }) {
         svgEl("polygon", { points: arm(topX, 0.005 * W), fill: "#fff", opacity: 0.95 }, flare);
     }
     svgEl("ellipse", { cx: 0.3 * W, cy: 0.4 * H, rx: 0.22 * W, ry: 0.26 * H, fill: "#fff", opacity: 0.18, filter: `url(#${id}-fb)` }, flare);
+
+    // The player's counter sprite on the band's right, cropped by the band
+    // (the "Your counter sprite" setting).
+    // A face cut-in fills the band's right side; a tall full-body sprite
+    // sits lower, so its head and shoulders land inside the band.
+    let portrait = null;
+    if (portraitInfo?.url) {
+        const tall = portraitInfo.h > portraitInfo.w * 1.3;
+        portrait = el("div", `position:absolute;left:50%;right:-4%;top:${tall ? 26 : 6}%;bottom:-8%;will-change:transform;`, band);
+        const img = el("img", `position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% ${tall ? 2 : 14}%;
+            transform:rotate(-4deg);filter:drop-shadow(0 0 ${Math.round(H * 0.02)}px ${pal.aura});`, portrait);
+        img.alt = "";
+        img.src = portraitInfo.url;
+    }
 
     // Lightning crackling off the band's top-right edge.
     const bolts = fullSvg(stage, W, H, `filter:drop-shadow(0 0 5px ${pal.flare}) drop-shadow(0 0 12px #ffb000);`);
@@ -442,11 +457,28 @@ function buildCutin(layer, { isMpd, vPoint = false }) {
     word(lg, { fill: "#05060c", stroke: "#05060c", "stroke-width": 11, "stroke-linejoin": "round" });
 
     const flash = el("div", "position:absolute;inset:0;background:#fff;opacity:0;", root);
-    return { root, stage, band, flare, letters, flash };
+    return { root, stage, band, flare, letters, flash, portrait };
+}
+
+// The portrait URL (a string or a promise of one), loaded and decoded:
+// { url, w, h }, or null if it isn't ready within `ms` (the cut-in never
+// waits on it longer).
+async function readyPortrait(portrait, ms = 300) {
+    let timer = 0;
+    const timeout = new Promise((r) => { timer = setTimeout(() => r(null), ms); });
+    const load = (async () => {
+        const url = await Promise.resolve(portrait).catch(() => null);
+        if (!url) return null;
+        const img = new Image();
+        img.src = url;
+        try { await img.decode(); } catch { return null; }
+        return { url, w: img.naturalWidth, h: img.naturalHeight };
+    })();
+    try { return await Promise.race([load, timeout]); } finally { clearTimeout(timer); }
 }
 
 async function animateCutinIn(cutin, token, isMpd) {
-    const { root, stage, letters, flash, flare } = cutin;
+    const { root, stage, letters, flash, flare, portrait } = cutin;
     if (reducedMotion()) {
         root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, fill: "forwards" });
         await token.delay(150);
@@ -458,6 +490,9 @@ async function animateCutinIn(cutin, token, isMpd) {
         ? [{ transform: "translateX(70%) scale(.55)" }, { transform: "translateX(-2%) scale(1.05)", offset: 0.75 }, { transform: "translateX(0) scale(1)" }]
         : [{ transform: "scale(.15)" }, { transform: "scale(1.06)", offset: 0.75 }, { transform: "scale(1)" }],
         { duration: 120, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
+    portrait?.animate([{ transform: "translateX(18%)", opacity: 0 }, { transform: "translateX(-1%)", opacity: 1, offset: 0.7 }, { transform: "none", opacity: 1 }],
+        { duration: 240, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
+    portrait?.animate([{ scale: "1" }, { scale: "1.04" }], { duration: 1400, delay: 240, easing: "ease-out", fill: "forwards" });
     letters.style.transformOrigin = "30% 55%";
     letters.animate([{ transform: "scale(1.22)" }, { transform: "scale(.98)", offset: 0.6 }, { transform: "scale(1)" }],
         { duration: 220, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
@@ -804,8 +839,12 @@ export async function playRefuteSequence({
     snapshot = null,
     // "green": the Rebuttal Showdown's finish (green cracks, shards, Break).
     tint = null,
+    // The player's counter sprite on the Counter band: a URL, or a promise
+    // of one (null: no portrait). Started early; never holds up the cut-in.
+    portrait = null,
 } = {}) {
     loadBrushFont();
+    const portraitReady = portrait ? readyPortrait(portrait, 1100) : Promise.resolve(null);
     const token = createSkipToken();
     const release = pushSkippable({ kind: "sequence", skip: () => token.skip() });
     const pal = palette(isMpd, tint);
@@ -863,7 +902,8 @@ export async function playRefuteSequence({
             await Promise.race([brushFontPromise, new Promise(r => setTimeout(r, 200))]);
             playSfx?.("countersfx");
             playVoice?.(); // "No, that's wrong!" (when the player set one) as the banner appears
-            cutin = buildCutin(layer, { isMpd, vPoint: vStamp });
+            const portraitInfo = await Promise.race([portraitReady, new Promise(r => setTimeout(() => r(null), 60))]);
+            cutin = buildCutin(layer, { isMpd, vPoint: vStamp, portrait: portraitInfo });
             await animateCutinIn(cutin, token, isMpd);
             skipArmed = true;
             await token.delay(1150);

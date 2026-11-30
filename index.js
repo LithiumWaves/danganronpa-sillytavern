@@ -13528,6 +13528,8 @@ function applySettingsTabUI() {
     }
     const thinkingSpriteInput = document.getElementById("dangan_player_thinking_sprite");
     if (thinkingSpriteInput && document.activeElement !== thinkingSpriteInput) thinkingSpriteInput.value = tab.playerThinkingSprite || "";
+    const counterSpriteInput = document.getElementById("dangan_player_counter_sprite");
+    if (counterSpriteInput && document.activeElement !== counterSpriteInput) counterSpriteInput.value = tab.playerCounterSprite ?? defaultSettings.playerCounterSprite;
 
     const mpdLineSourceSelect = document.getElementById("dangan_mpd_line_source");
     if (mpdLineSourceSelect) {
@@ -16426,6 +16428,9 @@ $(".monopad-icon").on("mouseenter", function () {
         }
         $("#dangan_player_thinking_sprite").on("input change", function () {
             setMonopadSetting("playerThinkingSprite", String(this.value || "").trim().toLowerCase());
+        });
+        $("#dangan_player_counter_sprite").on("input change", function () {
+            setMonopadSetting("playerCounterSprite", String(this.value || "").trim().toLowerCase());
         });
 
         $("#dangan_mpd_line_source").on("change", function () {
