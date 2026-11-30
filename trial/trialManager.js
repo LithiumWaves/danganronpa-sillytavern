@@ -1447,6 +1447,21 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             + `debate: ${JSON.stringify({ wn: st.whiteNoise, wnPool: st.whiteNoisePool, statements: st.statementsInDom, text3d: st.text3d, court: st.court })}`;
     }
 
+    // One line per finished debate loop: if any of these climb loop after
+    // loop, that is what's piling up (F12 → Console, filter "[Dangan][Loop]").
+    let debateLoopNo = 0;
+    function logDebateLoopSnapshot() {
+        debateLoopNo++;
+        try {
+            const st = getDebateStats();
+            const c = st.court || {};
+            console.log(`[Dangan][Loop] #${debateLoopNo} elements=${document.getElementsByTagName('*').length} anims=${document.getAnimations?.().length}`
+                + ` statements=${st.statementsInDom} wn=${st.whiteNoise}/${st.whiteNoisePool} hooks=${c.frameHooks} holds=${(c.holds || []).length}`
+                + ` texCache=${c.textureCache} gpuTex=${c.gpuTextures} geo=${c.gpuGeometries} draws=${c.drawCalls} actors=${c.actors}`
+                + ` heapMB=${performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) : 'n/a'}`);
+        } catch { /* diagnostics only */ }
+    }
+
     // Slow-frame report: every 5s of debate, if frames averaged over ~40ms,
     // log what was alive (F12 → Console, look for [Dangan][Perf]).
     let perfWindowStart = 0, perfFrames = 0, perfWorst = 0, perfLastTs = 0;
@@ -1463,7 +1478,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         if (span < 5000) return;
         const avg = perfFrames ? span / perfFrames : span;
         if (avg > 40) {
-            console.warn(`[Dangan][Perf] slow debate: avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms\n${describeFrameCost()}\n${describeDomLoad()}`);
+            console.warn(`[Dangan][Perf] slow debate (loop ${debateLoopNo}): avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms\n${describeFrameCost()}\n${describeDomLoad()}`);
             resetFrameCost();
         }
         perfWindowStart = ts; perfFrames = 0; perfWorst = 0;
@@ -6621,6 +6636,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
                 debateSectionIndex = (debateSectionIndex + 1) % currentDebateSections;
                 loopEnded = debateSectionIndex === 0;
             }
+            if (loopEnded) logDebateLoopSnapshot();
             if (loopEnded && isNsdLoopAsideOn()) {
                 playNsdLoopAside()
                     .then(() => {
