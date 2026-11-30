@@ -6781,6 +6781,7 @@ async function openExamineMode({ ask = false } = {}) {
         onExamine: examineSpot,
         onFreeText: examineFreeText,
         onMove: moveExamineSpot,
+        getView: () => (room3dLayer?.isActive?.() ? room3dLayer.examineView() : null),
         playSfx: () => playSfx(sfx.click),
         onChange: () => {},
         // Escape or right-click while a line is up ends it.

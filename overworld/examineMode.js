@@ -110,6 +110,11 @@ function splitSentences(text) {
 //   onMove(spot, x, y), playSfx?(), onClose?(),
 //   onChange?() — open / arrange state changed (the HUD redraws its chips),
 //   onDismiss?() — Escape while a line is being read (ends it)
+//   getView?() — a 3D room's view, or null for the flat 2D room:
+//     { project(spot) -> { x, y } in % or null when off screen,
+//       place(spot, x, y) — pin the spot to what's under (x%, y%),
+//       look(dx, dy) — turn the camera by a pointer drag in px,
+//       onChange(cb) -> unsubscribe — the camera moved }
 // }
 export function createExamineMode(deps) {
     let root = null;
@@ -119,6 +124,14 @@ export function createExamineMode(deps) {
     let plateTimer = null;
     let arranging = false;
     let endNarration = null;
+    let unwatchView = null;
+    let lookDrag = null;
+
+    // Where a spot is on screen now, in %: fixed in 2D, projected in 3D.
+    function spotPos(spot) {
+        const view = deps.getView?.();
+        return view ? view.project(spot) : { x: spot.x, y: spot.y };
+    }
 
     const isOpen = () => Boolean(root && root.isConnected);
 
@@ -128,6 +141,9 @@ export function createExamineMode(deps) {
         root.remove();
         root = null;
         hovered = null;
+        unwatchView?.();
+        unwatchView = null;
+        lookDrag = null;
         arranging = false;
         clearTimeout(plateTimer);
         document.removeEventListener("keydown", onKey, true);
@@ -150,7 +166,9 @@ export function createExamineMode(deps) {
         let best = null;
         let bestDist = HIT_RADIUS_VMIN * unit;
         for (const spot of spots) {
-            const d = Math.hypot(clientX - (spot.x / 100) * window.innerWidth, clientY - (spot.y / 100) * window.innerHeight);
+            const p = spotPos(spot);
+            if (!p) continue;
+            const d = Math.hypot(clientX - (p.x / 100) * window.innerWidth, clientY - (p.y / 100) * window.innerHeight);
             if (d <= bestDist) { best = spot; bestDist = d; }
         }
         return best;
@@ -187,6 +205,15 @@ export function createExamineMode(deps) {
     }
 
     function onPointerMove(e) {
+        if (lookDrag) {
+            const dx = e.clientX - lookDrag.x, dy = e.clientY - lookDrag.y;
+            if (!lookDrag.moved && Math.hypot(e.clientX - lookDrag.sx, e.clientY - lookDrag.sy) < DRAG_THRESHOLD_PX) return;
+            lookDrag.moved = true;
+            lookDrag.x = e.clientX;
+            lookDrag.y = e.clientY;
+            deps.getView?.()?.look(dx, dy);
+            return;
+        }
         if (busy || arranging) return;
         const spot = spotAt(e.clientX, e.clientY);
         if (spot === hovered) return;
@@ -195,7 +222,24 @@ export function createExamineMode(deps) {
         showPlate(spot);
     }
 
+    // 3D rooms: dragging on the room turns the camera, like outside examine
+    // mode; a press that doesn't move is still a click on a spot.
+    function onPointerDown(e) {
+        if (e.button !== 0 || !deps.getView?.()) return;
+        if (e.target.closest("form.dex-plate, .dex-text, .dex-mark, .dex-btns")) return;
+        lookDrag = { sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, moved: false };
+        const end = () => {
+            window.removeEventListener("pointerup", end);
+            window.removeEventListener("pointercancel", end);
+            // Keep the flag through this pointerup's click, then drop it.
+            setTimeout(() => { lookDrag = null; }, 0);
+        };
+        window.addEventListener("pointerup", end);
+        window.addEventListener("pointercancel", end);
+    }
+
     async function onClick(e) {
+        if (lookDrag?.moved) return;
         if (busy || e.button !== 0 || arranging) return;
         if (e.target.closest("form.dex-plate, .dex-text")) return;
         const spot = spotAt(e.clientX, e.clientY);
@@ -225,10 +269,26 @@ export function createExamineMode(deps) {
             const mark = document.createElement("div");
             mark.className = "dex-mark";
             mark.title = spot.label;
-            mark.style.left = `${spot.x}%`;
-            mark.style.top = `${spot.y}%`;
             mark.addEventListener("pointerdown", (e) => startDrag(e, mark, spot));
+            mark._spot = spot;
             root.appendChild(mark);
+        }
+        positionMarks();
+        // In 3D the marks follow the camera.
+        unwatchView?.();
+        unwatchView = deps.getView?.()?.onChange(positionMarks) || null;
+    }
+
+    function positionMarks() {
+        if (!root) return;
+        for (const mark of root.querySelectorAll(".dex-mark")) {
+            if (mark.classList.contains("dragging")) continue;
+            const p = spotPos(mark._spot);
+            mark.style.display = p ? "" : "none";
+            if (p) {
+                mark.style.left = `${p.x}%`;
+                mark.style.top = `${p.y}%`;
+            }
         }
     }
 
@@ -254,7 +314,10 @@ export function createExamineMode(deps) {
             mark.removeEventListener("pointerup", up);
             mark.removeEventListener("pointercancel", up);
             mark.classList.remove("dragging");
-            if (dragging) deps.onMove?.(spot, Math.round(spot.x * 10) / 10, Math.round(spot.y * 10) / 10);
+            if (!dragging) return;
+            deps.getView?.()?.place(spot, spot.x, spot.y);
+            deps.onMove?.(spot, Math.round(spot.x * 10) / 10, Math.round(spot.y * 10) / 10);
+            positionMarks();
         };
         mark.addEventListener("pointermove", move);
         mark.addEventListener("pointerup", up);
@@ -397,6 +460,7 @@ export function createExamineMode(deps) {
             if (hovered) { hovered = null; root.classList.remove("dex-hot"); showPlate(null); }
         });
         root.addEventListener("pointermove", onPointerMove);
+        root.addEventListener("pointerdown", onPointerDown);
         root.addEventListener("click", (e) => { void onClick(e); });
         root.addEventListener("contextmenu", (e) => {
             e.preventDefault();

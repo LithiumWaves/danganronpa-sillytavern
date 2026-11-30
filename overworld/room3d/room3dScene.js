@@ -80,6 +80,7 @@ export function createRoom3d(deps) {
     const actors = new Map();
     let groupSpots = new Map();         // gid -> [x, y, z]
     let lastActorSig = '';
+    const viewListeners = new Set();     // examine mode, while open
 
     // ── Layer / renderer lifecycle ───────────────────────────────────────
     function ensureLayer() {
@@ -452,6 +453,7 @@ export function createRoom3d(deps) {
         faceCamera();
         renderer.render(scene, camera);
         updateProxies();
+        for (const cb of viewListeners) { try { cb(); } catch { /* ignore */ } }
     }
 
     function animating() {
@@ -725,9 +727,63 @@ export function createRoom3d(deps) {
         }
     }
 
+    // ── Examine mode in 3D ───────────────────────────────────────────────
+    // Spots are pinned to points in the room (room cfg `examine`), so they
+    // stay on their objects as the camera turns. A spot without a 3D point
+    // gets one the first time it's shown: whatever is under its 2D position.
+    function surfaceAt(xPct, yPct) {
+        const ndc = new THREE.Vector2(xPct / 100 * 2 - 1, -(yPct / 100) * 2 + 1);
+        const r = ray();
+        r.setFromCamera(ndc, camera);
+        const hit = r.intersectObject(current.model, true)[0];
+        return hit ? hit.point.toArray() : null;
+    }
+
+    function toScreenPct(p) {
+        const v = new THREE.Vector3().fromArray(p);
+        if (v.clone().applyMatrix4(camera.matrixWorldInverse).z > -camera.near) return null;
+        v.project(camera);
+        const x = (v.x + 1) / 2 * 100, y = (1 - v.y) / 2 * 100;
+        return x < -2 || x > 102 || y < -2 || y > 102 ? null : { x, y };
+    }
+
+    function examineView() {
+        if (!isActive()) return null;
+        const cfg = current.cfg;
+        const keyOf = (spot) => String(spot?.label || '').toLowerCase();
+        return {
+            project(spot) {
+                const k = keyOf(spot);
+                if (!cfg.examine[k]) {
+                    const p = surfaceAt(Number(spot.x) || 50, Number(spot.y) || 50);
+                    if (!p) return null;
+                    cfg.examine[k] = p;
+                    deps.saveSettings?.();
+                }
+                return toScreenPct(cfg.examine[k]);
+            },
+            place(spot, x, y) {
+                const p = surfaceAt(x, y);
+                if (!p) return;
+                cfg.examine[keyOf(spot)] = p;
+                deps.saveSettings?.();
+            },
+            look(dx, dy) {
+                yaw -= dx * LOOK_SPEED;
+                pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch - dy * LOOK_SPEED));
+                wake();
+            },
+            onChange(cb) {
+                viewListeners.add(cb);
+                return () => viewListeners.delete(cb);
+            },
+        };
+    }
+
     return {
         show,
         hide,
+        examineView,
         isActive,
         isHallway: () => !!current?.hallway,
         activePinId: () => current?.pin?.id || null,
