@@ -1,6 +1,6 @@
 // node overworld/room3d/walkGrid.test.mjs
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { buildWalkGrid, findFloorAt, moveWithCollision, createProbe, placeGroups, nearestCell } from './walkGrid.js';
+import { buildWalkGrid, findFloorAt, moveWithCollision, createProbe, placeGroups, nearestCell, bestViewpoint } from './walkGrid.js';
 
 function assert(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); }
 
@@ -79,5 +79,11 @@ for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
 assert(pts.every(q => q[0] > 1), 'groups are in front of the camera');
 const fixed = placeGroups(grid, [{ gid: 'f', size: 1, fixed: [9, 4] }], { seed: 'x' });
 assert(fixed.get('f')[0] === 9 && fixed.get('f')[2] === 4, 'fixed position kept');
+
+// Default viewpoint: inside the rooms, clear of walls, facing a long view.
+const vp = bestViewpoint(THREE, probe, grid, 1);
+assert(vp && vp.pos[0] > 0.4 && vp.pos[0] < 11.6 && vp.pos[2] > 0.4 && vp.pos[2] < 7.6, 'viewpoint inside: ' + vp?.pos);
+const look = probe.cast(vp.pos[0], vp.pos[1] + 1.5, vp.pos[2], -Math.sin(vp.yaw), 0, -Math.cos(vp.yaw), 100);
+assert(look && look.distance > 5, 'faces a long clear view: ' + look?.distance);
 
 console.log('walkGrid: all tests passed');

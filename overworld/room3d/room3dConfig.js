@@ -3,6 +3,7 @@
 // Saved 3D-room data, at extension_settings[ext].room3d:
 //   {
 //     charScale: 1,             // global multiplier on character height
+//     worldScale: 0,            // model units per metre, 0 = from the models
 //     rooms: {
 //       [pinId]: {
 //         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
@@ -70,6 +71,8 @@ export function normalizeRoom3dSettings(raw) {
     }
     return {
         charScale: clamp(num(r.charScale, 1), 0.3, 3),
+        // Model units per metre for every room; 0 = work it out from the models.
+        worldScale: num(r.worldScale, 0) > 0 ? clamp(num(r.worldScale, 0), 0.01, 1000) : 0,
         rooms,
     };
 }

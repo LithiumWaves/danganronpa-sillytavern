@@ -1,5 +1,5 @@
 // node overworld/room3d/modelMeta.test.mjs
-import { detectUpAxis, estimateUnitsPerMeter, guessIsHallway, modelNameFromFile } from './modelMeta.js';
+import { detectUpAxis, estimateUnitsPerMeter, estimateScale, sharedUnitsPerMeter, guessIsHallway, modelNameFromFile } from './modelMeta.js';
 
 function assert(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); }
 
@@ -24,7 +24,7 @@ assert(detectUpAxis(zUp) === 'z', 'Z-up room detected');
 // A long corridor along Z: its ±Z end walls are tiny, ±Y floor/ceiling dominate.
 assert(detectUpAxis(boxRoom(4, 3, 60)) === 'y', 'Y-up corridor');
 
-assert(Math.abs(estimateUnitsPerMeter({ y: 320 }) - 100) < 1e-9, 'cm units');
+assert(Math.abs(estimateUnitsPerMeter({ y: 300 }) - 100) < 1e-9, 'cm units');
 assert(estimateUnitsPerMeter({ y: 0 }) === 1, 'flat falls back to 1');
 
 assert(guessIsHallway('Hallway 1F', { x: 10, z: 10 }) === true, 'named hallway');
@@ -33,5 +33,26 @@ assert(guessIsHallway('area_03', { x: 60, z: 5 }) === true, 'long thin footprint
 assert(guessIsHallway('area_04', { x: 10, z: 9 }) === false, 'square footprint');
 
 assert(modelNameFromFile('Classroom_1-A.zip') === 'Classroom 1-A', 'display name');
+
+// Scale from floor and ceiling, like the THH dorm hallway: floor at 0, a
+// ceiling at 4 facing down, a small skylight up at 8, a desk top at 0.8.
+{
+    const quad = (x0, z0, x1, z1, y, up) => up
+        ? [x0, y, z0, x0, y, z1, x1, y, z1, x0, y, z0, x1, y, z1, x1, y, z0]
+        : [x0, y, z0, x1, y, z1, x0, y, z1, x0, y, z0, x1, y, z0, x1, y, z1];
+    const t = new Float32Array([
+        ...quad(0, 0, 10, 60, 0, true),        // floor
+        ...quad(0, 0, 10, 60, 4, false),       // ceiling
+        ...quad(4, 20, 6, 24, 8, false),       // skylight, small
+        ...quad(2, 2, 4, 3, 0.8, true),        // desk top
+        ...quad(0, 0, 10, 60, -0.6, false),    // underside of the floor slab
+    ]);
+    const r = estimateScale(t);
+    assert(Math.abs(r.floorY) < 0.1, 'floor at 0: ' + r.floorY);
+    assert(Math.abs(r.ceilY - 4) < 0.1, 'ceiling at 4, not the skylight: ' + r.ceilY);
+    assert(Math.abs(r.unitsPerMeter - 4 / 3) < 0.05, 'units per metre: ' + r.unitsPerMeter);
+}
+assert(Math.abs(sharedUnitsPerMeter([1.18, 1.33, 1.53]) - 1.33) < 1e-9, 'median of estimates');
+assert(sharedUnitsPerMeter([null, 0, 'x']) === null, 'no estimates');
 
 console.log('modelMeta: all tests passed');

@@ -20,9 +20,9 @@
 
 import { loadThree } from '../../vfx/threeLoader.js';
 import { resolveModelUrlAsync, loadModel, loadTexture, makeSpritePlane } from '../../vfx/three/modelUtils.js';
-import { getModel, idFromRef, getWalkGrid, putWalkGrid } from './modelStore.js';
-import { estimateUnitsPerMeter } from './modelMeta.js';
-import { buildWalkGrid, findFloorAt, moveWithCollision, createProbe, placeGroups, nearestCell } from './walkGrid.js';
+import { getModel, idFromRef, getWalkGrid, putWalkGrid, listModels } from './modelStore.js';
+import { estimateUnitsPerMeter, sharedUnitsPerMeter } from './modelMeta.js';
+import { buildWalkGrid, findFloorAt, moveWithCollision, createProbe, placeGroups, nearestCell, bestViewpoint } from './walkGrid.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 
 const LAYER_ID = 'dangan-room3d';
@@ -162,13 +162,23 @@ export function createRoom3d(deps) {
 
     async function modelInfo(ref) {
         const id = idFromRef(ref);
-        if (!id) return { id: null, hallway: false, unitsPerMeter: null };
+        if (!id) return { id: null, hallway: false, unitsPerMeter: null, floorY: null };
         const rec = await getModel(id).catch(() => null);
-        return { id, hallway: !!rec?.meta?.hallway, unitsPerMeter: rec?.meta?.unitsPerMeter || null };
+        const m = rec?.meta || {};
+        return { id, hallway: !!m.hallway, unitsPerMeter: m.unitsPerMeter || null, floorY: Number.isFinite(m.floorY) ? m.floorY : null };
+    }
+
+    // One world scale for every room: the user's setting, else the median of
+    // the imported models' estimates (rips of one game share units).
+    async function worldUnitsPerMeter(fallback) {
+        const set = Number(store().worldScale);
+        if (set > 0) return set;
+        const all = await listModels().catch(() => []);
+        return sharedUnitsPerMeter(all.map(m => m.meta?.unitsPerMeter)) || fallback;
     }
 
     const memGrids = new Map();
-    async function walkGridFor(id, ref, model, u, box) {
+    async function walkGridFor(id, ref, model, u, box, floorY) {
         const cacheKey = id || ref;
         if (memGrids.has(cacheKey)) return memGrids.get(cacheKey);
         let grid = id ? await getWalkGrid(id) : null;
@@ -180,7 +190,12 @@ export function createRoom3d(deps) {
             // from a few points and keep the biggest connected floor.
             grid = { cell: u, cells: [], standable: [] };
             for (const [fx, fz] of [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3], [0.3, 0.3], [-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3]]) {
-                const start = findFloorAt(THREE, model, cx + fx * sx, cz + fz * sz, box, u);
+                // The importer measured the floor height; start just above it
+                // (buildWalkGrid settles onto the floor), else search down.
+                const x = cx + fx * sx, z = cz + fz * sz;
+                const start = Number.isFinite(floorY)
+                    ? new THREE.Vector3(x, floorY, z)
+                    : findFloorAt(THREE, model, x, z, box, u);
                 if (!start) continue;
                 // Already covered by a grid we built: same region.
                 const near = grid.cells.length ? nearestCell(grid, start.x, start.z) : null;
@@ -212,8 +227,8 @@ export function createRoom3d(deps) {
             const cfg = roomCfg(store(), pin.id);
             const box = model.userData.box.clone();
             const size = box.getSize(new THREE.Vector3());
-            const u = (info.unitsPerMeter || estimateUnitsPerMeter(size)) * cfg.scale;
-            const grid = await walkGridFor(info.id, ref, model, u, box);
+            const u = (await worldUnitsPerMeter(info.unitsPerMeter || estimateUnitsPerMeter(size))) * cfg.scale;
+            const grid = await walkGridFor(info.id, ref, model, u, box, info.floorY);
             if (token !== showToken) return false;
 
             if (current?.model && current.model !== model) scene.remove(current.model);
@@ -276,9 +291,9 @@ export function createRoom3d(deps) {
             if (!pos && mem) { pos = mem.pos; face = mem.yaw; }
             if (!pos && cfg.spawn) { pos = cfg.spawn.pos; face = cfg.spawn.yaw; }
             if (!pos) {
-                const c = nearestCell(grid, cx, cz) || [cx, box.min.y, cz];
-                pos = c;
-                face = (box.max.x - box.min.x) > (box.max.z - box.min.z) ? -Math.PI / 2 : 0;
+                const vp = defaultView();
+                pos = vp ? vp.pos : (nearestCell(grid, cx, cz) || [cx, box.min.y, cz]);
+                face = vp ? vp.yaw : 0;
             }
             // Snap onto the floor near that point.
             const c = nearestCell(grid, pos[0], pos[2]);
@@ -290,26 +305,22 @@ export function createRoom3d(deps) {
             yaw = cfg.camera.yaw;
             pitch = cfg.camera.pitch;
         } else {
-            // Like the game's room views: stand near a corner and look across
-            // the room, so the people in it are at a comfortable distance.
-            const open = grid.cells.filter((c, i) => grid.standable[i]);
-            const pool = open.length ? open : grid.cells;
-            const mid = nearestCell(grid, cx, cz) || [cx, box.min.y, cz];
-            let far = null, fd = -1;
-            for (const g of pool) {
-                const d = (g[0] - mid[0]) ** 2 + (g[2] - mid[2]) ** 2;
-                if (d > fd) { fd = d; far = g; }
-            }
-            const c = far || mid;
-            // Step 0.6 m back toward the middle, off the wall.
-            const len = Math.hypot(mid[0] - c[0], mid[2] - c[2]) || 1;
-            const back = Math.min(0.6 * u, len / 2);
-            const px = c[0] + (mid[0] - c[0]) / len * back, pz = c[2] + (mid[2] - c[2]) / len * back;
-            camera.position.set(px, c[1] + EYE_M * u, pz);
-            yaw = Math.atan2(-(mid[0] - px), -(mid[2] - pz));
+            // Like the game's room views: a fixed spot looking across the
+            // room, here the spot with the longest clear view.
+            const vp = defaultView();
+            const c = vp ? vp.pos : (nearestCell(grid, cx, cz) || [cx, box.min.y, cz]);
+            camera.position.set(c[0], c[1] + EYE_M * u, c[2]);
+            yaw = vp ? vp.yaw : 0;
             pitch = -0.12;
         }
         applyCamera();
+    }
+
+    function defaultView() {
+        if (!current.defaultView) {
+            current.defaultView = bestViewpoint(THREE, probe, current.grid, current.u, { eyeM: EYE_M }) || false;
+        }
+        return current.defaultView || null;
     }
 
     function applyCamera() {
@@ -798,6 +809,8 @@ export function createRoom3d(deps) {
             camera: camera?.position?.toArray(), actors: [...actors.values()].map(a => ({ key: a.key, gid: a.gid, pos: a.mesh.position.toArray(), visible: a.mesh.visible })),
         }),
         _setLook: (y, p) => { yaw = y; pitch = p; wake(); },
+        _camera: () => camera,
+        _player: () => player,
     };
 }
 

@@ -18,6 +18,8 @@
 // Everything takes THREE and the model root as arguments, so it runs in
 // Node for tests. Units: model units; `u` is units per metre.
 
+import { MeshBVH, acceleratedRaycast } from '../../vendor/three-mesh-bvh/index.module.js';
+
 const STEP_UP_M = 0.45;
 const STEP_DOWN_M = 0.9;
 const HEADROOM_M = 1.7;
@@ -32,9 +34,24 @@ function meshesOf(root) {
     return out;
 }
 
+// Give every mesh a bounding-volume tree so rays test a handful of
+// triangles instead of all of them (real rooms have 10-20k).
+function accelerate(meshes) {
+    for (const m of meshes) {
+        const g = m.geometry;
+        if (!g?.attributes?.position || g.boundsTree) continue;
+        try {
+            g.boundsTree = new MeshBVH(g);
+            m.raycast = acceleratedRaycast;
+        } catch { /* odd geometry: plain raycast still works */ }
+    }
+}
+
 function makeProbe(THREE, root) {
     const meshes = meshesOf(root);
+    accelerate(meshes);
     const ray = new THREE.Raycaster();
+    ray.firstHitOnly = true;
     const o = new THREE.Vector3();
     const d = new THREE.Vector3();
     const nm = new THREE.Matrix3();
@@ -254,4 +271,38 @@ export function nearestCell(grid, x, z) {
         if (d < bd) { bd = d; best = c; }
     }
     return best;
+}
+
+// A good default viewpoint: among standable cells near the middle of the
+// floor, the one with the longest clear sightline at eye height, facing
+// down it (a hallway's length, a room's far corner). Returns
+// { pos: [x, y, z], yaw } or null. yaw 0 looks down -Z.
+export function bestViewpoint(THREE, probeOrRoot, grid, u, { eyeM = 1.5, samples = 160, directions = 16, maxM = 40 } = {}) {
+    const probe = probeOrRoot.cast ? probeOrRoot : makeProbe(THREE, probeOrRoot);
+    const open = grid.cells.filter((c, i) => grid.standable[i]);
+    if (!open.length) return null;
+    // Prefer cells away from walls: sample evenly, then score.
+    let cx = 0, cz = 0;
+    for (const c of open) { cx += c[0]; cz += c[2]; }
+    cx /= open.length; cz /= open.length;
+    const byCentre = open.slice().sort((a, b) => ((a[0] - cx) ** 2 + (a[2] - cz) ** 2) - ((b[0] - cx) ** 2 + (b[2] - cz) ** 2));
+    const pool = byCentre.slice(0, Math.max(samples, 1));
+    let best = null;
+    for (const c of pool) {
+        const y = c[1] + eyeM * u;
+        // Clearance: the shortest of 8 rays must leave room to stand.
+        let minD = Infinity, bestD = 0, bestYaw = 0;
+        for (let k = 0; k < directions; k++) {
+            const a = (k / directions) * Math.PI * 2;
+            const dx = -Math.sin(a), dz = -Math.cos(a);
+            const h = probe.cast(c[0], y, c[2], dx, 0, dz, maxM * u);
+            const d = h ? h.distance : maxM * u;
+            minD = Math.min(minD, d);
+            if (d > bestD) { bestD = d; bestYaw = a; }
+        }
+        if (minD < 0.5 * u) continue;
+        const score = bestD + Math.min(minD, 3 * u);
+        if (!best || score > best.score) best = { score, pos: c.slice(), yaw: bestYaw };
+    }
+    return best && { pos: best.pos, yaw: best.yaw };
 }

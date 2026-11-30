@@ -1,26 +1,36 @@
 // overworld/room3d/modelImporter.js
 //
 // Turn a user's room file into a stored model:
-//   .zip  -> .obj + .mtl + textures, parsed in the browser, cleaned up and
-//            re-exported as a single binary .glb with textures embedded
-//   .glb  -> stored as-is
-// then analysed (bounds, up axis, units per metre, hallway guess) and saved
-// to IndexedDB through modelStore.
+//   .zip  -> .obj + .mtl + textures, parsed in the browser
+//   .glb  -> loaded as-is
+// then cleaned up (processRoomScene), analysed, re-exported as one binary
+// .glb with textures embedded, and saved to IndexedDB through modelStore.
 //
 // Rip clean-up done here, once, rather than on every load:
-//   - Z-up models are turned Y-up
-//   - every material becomes unlit (lighting is baked into the textures)
-//   - textures with transparent pixels become alpha cut-outs (railings,
-//     plants, posters), which avoids transparent-sorting glitches
-//   - faces are double-sided, because rips often have mixed winding
+//   - Z-up models are turned Y-up (baked into the geometry)
+//   - baked lighting: the OBJ's vertex colours are kept (OBJLoader drops
+//     them from MTL materials), objects exported with all-zero colours
+//     ("no colour" from Blender) count as white
+//   - every material becomes unlit; textures with transparent pixels become
+//     alpha cut-outs; faces are double-sided (rips often have mixed winding)
+//   - thousands of small objects are merged into one mesh per material and
+//     part (floor / furniture / walls), tagged userData.part so the scene can
+//     play the game's "room assembles" entrance and raycasts stay cheap
 
 import { loadThreeImport, loadThree } from '../../vfx/threeLoader.js';
 import { openZip, baseName } from './zipReader.js';
-import { detectUpAxis, estimateUnitsPerMeter, guessIsHallway, modelNameFromFile } from './modelMeta.js';
-import { putModel, newModelId } from './modelStore.js';
+import { detectUpAxis, estimateScale, estimateUnitsPerMeter, guessIsHallway, modelNameFromFile } from './modelMeta.js';
+import { putModel, getModel, newModelId } from './modelStore.js';
 
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', gif: 'image/gif', webp: 'image/webp', tga: 'image/x-tga', dds: 'image/vnd-ms.dds' };
 const extOf = (n) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] || '').toLowerCase();
+
+// Vertex-colour brightness. Compared side by side with Vita footage of the
+// same hallway, the rips' colours read right as they are (1); 2x, the PS2
+// convention, washes the game's deep shading out. Kept as a knob.
+export const COLOR_GAIN = 1.0;
+// Bump when processing changes, so the settings can offer to re-process.
+export const PROCESS_VERSION = 2;
 
 // Does this image have any meaningfully transparent pixels? Sampled small.
 function hasAlpha(image) {
@@ -52,18 +62,6 @@ function collectTriangles(THREE, root) {
         }
     });
     return new Float32Array(out);
-}
-
-// Bounds/size/units of a scene that is already Y-up.
-function measure(THREE, root) {
-    root.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(root);
-    const size = box.getSize(new THREE.Vector3());
-    return {
-        box: { min: box.min.toArray(), max: box.max.toArray() },
-        size: size.toArray(),
-        unitsPerMeter: estimateUnitsPerMeter(size),
-    };
 }
 
 async function waitForManager(manager, started) {
@@ -136,45 +134,157 @@ async function sceneFromZip(file, onStage) {
     return { THREE, group, blobUrls, missing: [...missing] };
 }
 
-// Clean a parsed rip in place: up axis, unlit cut-out materials, double sides.
-function cleanUp(THREE, group) {
-    const up = detectUpAxis(collectTriangles(THREE, group));
-    if (up === 'z') group.rotation.x = -Math.PI / 2;
-    group.updateMatrixWorld(true);
+// ── Processing ────────────────────────────────────────────────────────────
+
+const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+const linearToSrgb = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
+
+// One object's colour attribute: all-zero or missing -> white; otherwise
+// brightened by `gain` in display (sRGB) space, clamped.
+export function fixVertexColors(colors, gain = COLOR_GAIN) {
+    let any = false;
+    for (let i = 0; i < colors.length; i++) {
+        const c = colors[i];
+        if (Number.isFinite(c) && c > 1e-6) { any = true; break; }
+    }
+    for (let i = 0; i < colors.length; i++) {
+        const c = colors[i];
+        if (!any || !Number.isFinite(c)) { colors[i] = 1; continue; }
+        colors[i] = srgbToLinear(Math.min(1, linearToSrgb(c) * gain));
+    }
+    return any;
+}
+
+// Split one (possibly multi-material) mesh into world-space, non-indexed
+// pieces with position/normal/uv/color, one per material.
+function piecesOf(THREE, mesh, gain) {
+    let g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    g.applyMatrix4(mesh.matrixWorld);
+    const n = g.attributes.position.count;
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
+    if (g.attributes.color) {
+        fixVertexColors(g.attributes.color.array, gain);
+        g.attributes.color.needsUpdate = true;
+    } else {
+        g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+    }
+    for (const k of Object.keys(g.attributes)) {
+        if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+    }
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    if (!Array.isArray(mesh.material) || !g.groups.length) return [{ geometry: g, material: mats[0] }];
+    const out = [];
+    for (const grp of g.groups) {
+        const sub = new THREE.BufferGeometry();
+        for (const [k, a] of Object.entries(g.attributes)) {
+            sub.setAttribute(k, new THREE.Float32BufferAttribute(
+                a.array.slice(grp.start * a.itemSize, (grp.start + grp.count) * a.itemSize), a.itemSize));
+        }
+        out.push({ geometry: sub, material: mats[grp.materialIndex] || mats[0] });
+    }
+    g.dispose();
+    return out;
+}
+
+function unlitMaterial(THREE, m, alphaCache) {
+    const map = m?.map || null;
+    let cut = !!m?.alphaMap || (m?.opacity ?? 1) < 1 || !!m?.transparent || (m?.alphaTest || 0) > 0;
+    if (map?.image) {
+        if (!alphaCache.has(map.image)) alphaCache.set(map.image, hasAlpha(map.image));
+        cut = cut || alphaCache.get(map.image);
+    }
+    if (map) {
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    }
+    return new THREE.MeshBasicMaterial({
+        name: m?.name || '',
+        map,
+        // A textured material's diffuse colour multiplies the texture; rips
+        // often leave Kd at 0.6 or so, which darkens everything.
+        color: map ? 0xffffff : (m?.color ? m.color.clone() : 0xffffff),
+        vertexColors: true,
+        alphaTest: cut ? 0.5 : 0,
+        transparent: false,
+        side: THREE.DoubleSide,
+    });
+}
+
+// Clean up a parsed or loaded room in place of `root` and return a new Group
+// of merged meshes plus measurements. `gain` is the vertex-colour gain
+// (1 for a .glb that was already processed).
+export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) {
+    const { mergeGeometries } = await import('../../vendor/three/BufferGeometryUtils.js');
+    const upAxis = detectUpAxis(collectTriangles(THREE, root));
+    if (upAxis === 'z') root.rotation.x -= Math.PI / 2;
+    root.updateMatrixWorld(true);
+
+    // Floor and scale first: parts are sorted by height in metres.
+    const tris = collectTriangles(THREE, root);
+    const scale = estimateScale(tris);
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const u = scale.unitsPerMeter || estimateUnitsPerMeter(size);
+    const floorY = Number.isFinite(scale.floorY) ? scale.floorY : box.min.y;
+
+    // Each original object goes to one part, by where it sits.
+    const partOf = (bb) => {
+        const top = bb.max.y - floorY, bottom = bb.min.y - floorY, h = bb.max.y - bb.min.y;
+        if (top <= 0.15 * u) return 'floor';
+        if (bottom >= 2.0 * u || h >= 2.2 * u) return 'walls';
+        return 'furniture';
+    };
 
     const alphaCache = new Map();
-    group.traverse((o) => {
-        if (!o.isMesh) return;
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        const next = mats.map((m) => {
-            if (!m) return m;
-            const map = m.map || null;
-            let cut = !!m.alphaMap || (m.opacity ?? 1) < 1 || !!m.transparent;
-            if (map?.image) {
-                if (!alphaCache.has(map.image)) alphaCache.set(map.image, hasAlpha(map.image));
-                cut = cut || alphaCache.get(map.image);
-            }
-            if (map) {
-                map.colorSpace = THREE.SRGBColorSpace;
-                map.wrapS = map.wrapT = THREE.RepeatWrapping;
-            }
-            const basic = new THREE.MeshBasicMaterial({
-                name: m.name || '',
-                map,
-                // A textured material's diffuse colour multiplies the texture;
-                // rips often leave Kd at 0.6 or so, which darkens everything.
-                color: map ? 0xffffff : (m.color ? m.color.clone() : 0xffffff),
-                vertexColors: !!m.vertexColors,
-                alphaTest: cut ? 0.5 : 0,
-                transparent: false,
-                side: THREE.DoubleSide,
-            });
-            m.dispose?.();
-            return basic;
-        });
-        o.material = Array.isArray(o.material) ? next : next[0];
+    const matCache = new Map();          // source material -> unlit material
+    const buckets = new Map();           // `${matKey}|${part}` -> { material, part, geoms }
+    const bb = new THREE.Box3();
+    root.traverse((o) => {
+        if (!o.isMesh || !o.geometry?.attributes?.position) return;
+        bb.setFromObject(o);
+        const part = partOf(bb);
+        for (const { geometry, material } of piecesOf(THREE, o, gain)) {
+            if (!matCache.has(material)) matCache.set(material, unlitMaterial(THREE, material, alphaCache));
+            const mat = matCache.get(material);
+            const key = `${mat.uuid}|${part}`;
+            if (!buckets.has(key)) buckets.set(key, { material: mat, part, geoms: [] });
+            buckets.get(key).geoms.push(geometry);
+        }
     });
-    return up;
+    for (const m of new Set([...matCache.keys()])) {
+        if (m && m !== matCache.get(m)) m.dispose?.();
+    }
+
+    const out = new THREE.Group();
+    out.name = 'room';
+    let meshes = 0;
+    for (const { material, part, geoms } of buckets.values()) {
+        const merged = geoms.length === 1 ? geoms[0] : mergeGeometries(geoms, false);
+        if (!merged) continue;
+        geoms.forEach(g => { if (g !== merged) g.dispose(); });
+        merged.computeBoundingBox();
+        merged.computeBoundingSphere();
+        const mesh = new THREE.Mesh(merged, material);
+        mesh.name = `${material.name || 'mat'}_${part}`;
+        mesh.userData.part = part;
+        out.add(mesh);
+        meshes++;
+    }
+    const outBox = new THREE.Box3().setFromObject(out);
+    return {
+        group: out,
+        meta: {
+            box: { min: outBox.min.toArray(), max: outBox.max.toArray() },
+            size: outBox.getSize(new THREE.Vector3()).toArray(),
+            floorY,
+            ceilY: scale.ceilY,
+            unitsPerMeter: u,
+            upAxis,
+            meshes,
+            processVersion: PROCESS_VERSION,
+        },
+    };
 }
 
 async function exportGlb(THREE, GLTFExporter, group) {
@@ -184,45 +294,49 @@ async function exportGlb(THREE, GLTFExporter, group) {
     return new Blob([result], { type: 'model/gltf-binary' });
 }
 
-async function analyseGlb(blob) {
+async function sceneFromGlb(blob) {
     const { THREE, GLTFLoader } = await loadThree();
     const url = URL.createObjectURL(blob);
     try {
         const gltf = await new GLTFLoader().loadAsync(url);
-        return measure(THREE, gltf.scene);
+        return { THREE, group: gltf.scene };
     } finally {
         URL.revokeObjectURL(url);
     }
 }
 
 // Import one File. onStage(text) reports progress. Resolves to the stored
-// record (without re-reading the blob) plus `warnings`.
-export async function importRoomFile(file, { onStage } = {}) {
+// record (without the blob) plus `warnings`.
+export async function importRoomFile(file, { onStage, gain: gainOverride } = {}) {
     const name = modelNameFromFile(file.name);
     const ext = extOf(file.name);
-    let glb;
-    let meta;
     const warnings = [];
+    let THREE, group, blobUrls = [], gain = COLOR_GAIN;
 
     if (ext === 'glb') {
-        onStage?.('measuring');
-        glb = new Blob([await file.arrayBuffer()], { type: 'model/gltf-binary' });
-        meta = { ...(await analyseGlb(glb)), upAxis: 'y', source: 'glb' };
+        onStage?.('reading');
+        ({ THREE, group } = await sceneFromGlb(new Blob([await file.arrayBuffer()], { type: 'model/gltf-binary' })));
+        // A .glb's colours are already final.
+        gain = 1;
     } else if (ext === 'zip') {
-        const { THREE, group, blobUrls, missing } = await sceneFromZip(file, onStage);
-        try {
-            onStage?.('cleaning up');
-            const upAxis = cleanUp(THREE, group);
-            meta = { ...measure(THREE, group), upAxis, source: 'zip' };
-            onStage?.('packing');
-            const { GLTFExporter } = await loadThreeImport();
-            glb = await exportGlb(THREE, GLTFExporter, group);
-        } finally {
-            blobUrls.forEach(u => URL.revokeObjectURL(u));
-        }
+        let missing;
+        ({ THREE, group, blobUrls, missing } = await sceneFromZip(file, onStage));
+        if (gainOverride > 0) gain = gainOverride;
         if (missing.length) warnings.push(`missing textures: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? '…' : ''}`);
     } else {
         throw new Error('expected a .zip (with .obj/.mtl/textures) or a .glb');
+    }
+
+    let glb, meta;
+    try {
+        onStage?.('cleaning up');
+        const done = await processRoomScene(THREE, group, { gain });
+        meta = done.meta;
+        onStage?.('packing');
+        const { GLTFExporter } = await loadThreeImport();
+        glb = await exportGlb(THREE, GLTFExporter, done.group);
+    } finally {
+        blobUrls.forEach(u => URL.revokeObjectURL(u));
     }
 
     const sizeV = { x: meta.size[0], y: meta.size[1], z: meta.size[2] };
@@ -233,10 +347,29 @@ export async function importRoomFile(file, { onStage } = {}) {
         glb,
         size: glb.size,
         createdAt: Date.now(),
-        meta: { ...meta, hallway: guessIsHallway(name, sizeV), warnings },
+        meta: { ...meta, source: ext, hallway: guessIsHallway(name, sizeV), warnings },
     };
     onStage?.('saving');
     await putModel(record);
     const { glb: _omit, ...listed } = record;
     return { ...listed, warnings };
+}
+
+// Re-run processing on a stored model (after an update to the importer):
+// merging, the floor/ceiling measurement and the part tags are redone.
+// Keeps the id, name and hallway choice. Models imported before vertex
+// colours were kept need importing again from the zip to get their shading.
+export async function reprocessModel(id, { onStage } = {}) {
+    const rec = await getModel(id);
+    if (!rec?.glb) throw new Error('model not found');
+    onStage?.('reading');
+    const { THREE, group } = await sceneFromGlb(rec.glb);
+    onStage?.('cleaning up');
+    const done = await processRoomScene(THREE, group, { gain: 1 });
+    const { GLTFExporter } = await loadThreeImport();
+    onStage?.('packing');
+    const glb = await exportGlb(THREE, GLTFExporter, done.group);
+    const next = { ...rec, glb, size: glb.size, meta: { ...rec.meta, ...done.meta } };
+    await putModel(next);
+    return next;
 }

@@ -1,0 +1,54 @@
+# 3D rooms: how THH exploration behaves (reference)
+
+Notes from going through 10 minutes of Vita *Trigger Happy Havoc* Chapter 1 daily-life footage:
+- contact sheets at 0.5 fps;
+- 3–5 fps strips around each interaction;
+- scene-change detection.
+
+These are the behaviours `overworld/room3d/` aims to match. The wiki couldn't be reached from the build environment, so key bindings are our own choices where the video only shows Vita buttons.
+
+## Units and scale (from the rips)
+- The Models Resource THH rips (Ashykins) share the game's units. Floors are at y = 0.
+- Ceilings are ~4 units in the dorm hallway and ~5 in the school hallway. Big rooms (dining hall) go higher.
+- About **1.45 units per metre** reads right. Characters stand about door height, and the eye sits at about a standing character's eye level (~1.5 m).
+- Lighting is baked into **vertex colours** (OBJ `v x y z r g b`). Pure `0 0 0` means "no colour" (Blender export), not black.
+
+## Hallways (free movement)
+- **First person** at standing eye height, looking roughly level.
+- Characters who are out in the hallway stand there as flat sprites, full body, at real scale.
+- **Map overlay:** while walking, a large translucent red floor map covers the centre-left of the screen. It shows rooms, residents' faces on dorm doors, and the player arrow.
+  - It hides during dialogue and transitions, then fades back in about 0.4 s after control returns.
+  - Ours: **Tab** toggles it, which enlarges the existing minimap.
+- **Doors:**
+  - Walking up to a door and facing it marks it: a small pink "?" sparkle at the handle.
+  - The action button enters it. Dorm doors show the resident's name plate.
+  - Locked or taped-off doors give a one-line message instead.
+- **Entering a room:**
+  1. The pink sparkle bursts; the door opens (~0.3 s).
+  2. The camera pushes forward into the doorway (~0.8 s).
+  3. Fade to black (~0.7 s).
+  4. **The room assembles:**
+     - the floor appears first (~0.4 s);
+     - furniture pops up from the floor;
+     - walls swing or drop into place;
+     - it's complete about 3 s after black.
+  5. Then the people in the room fade in.
+- HUD: time-of-day emblem top-left, BGM meter top-right, HELP bottom-right. We already have our own HUD.
+
+## Rooms (fixed camera, "investigation" view)
+- **Camera:** one fixed position per room, at about eye height, looking slightly down across the room. The player **pans** a short way left, right, up and down, not free look.
+  - Chevrons (‹ › ˄ ˅) at the screen edges show which ways can still pan.
+  - Moving the cursor to an edge pans.
+- **Cursor:** a small yellow square reticle. Over something interesting, a yellow leader line runs to an icon box: a magnifier for objects, a person for people. A person also shows their name in yellow.
+- **Key points (NOTICE · OBSERVING):** rings pulse out on every examinable thing (**blue**) and every person (**pink**) for about 2 s.
+  - A "NOTICE / OBSERVING" badge shows bottom-left.
+  - It plays automatically right after the room assembles and again on demand. Ours: **Q**, or the badge button.
+- **Examining:** the camera cuts to a close-up of the thing with a line of narration, then eases back (~0.4 s) to the room view. Hidden coins pop a "NICE!" medal (not implemented).
+- **Talking:** clicking a person cuts to their portrait with dialogue.
+- **Leaving:** EXIT (bottom-right) asks **"Leave the area?" Yes / No**.
+  - Yes fades to black with a small spinning reel bottom-right (~0.7 s).
+  - You come back into the hallway **just outside that door, facing it**, and the map overlay fades back in.
+
+## What we keep from our own UI
+- Talking, gifts and Call/Tag along stay on the existing sprite clicks and room buttons.
+- Examine spots come from our examine mode (generated per room). In 3D they're pinned to surfaces.
