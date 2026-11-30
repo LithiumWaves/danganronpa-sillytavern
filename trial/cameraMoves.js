@@ -224,11 +224,8 @@ export const BUILTIN_MOVES = [
             { t: 0, yaw: [-8, 8], dist: 1.35, height: 0.3, lookHeight: 0.04, roll: [-3, 3] },
             { t: 6000, dist: 1.26, ease: "sine" },
         ] },
-    { id: "closeUpPush", name: "Close-up push-in", uses: ["talkLine", "talkSpeaker"], weight: 1.2,
-        keys: [
-            { t: 0, yaw: [-4, 4], dist: 0.76, height: 0.08, lookHeight: 0.32, roll: [-3, 3] },
-            { t: 4500, dist: 0.66, ease: "sine" },
-        ] },
+    // (No "Close-up push-in": aimed over the speaker's head from near the
+    // centre, it framed the wall with the neighbours huge at the edges.)
     { id: "slowOrbit", name: "Slow orbit", uses: ["talkLine"], weight: 1,
         keys: [
             { t: 0, yaw: -8, dist: 1.08, height: 0.04, roll: [-2, 2] },
