@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {
     buildCourse, sampleCourse, branchPath, forkCenters, sectorOf, slotsFor, edgeLimit, slotOf,
     hasPanel, hazardAt, isSupported, ringEdges, BOARD_HALF_LEN, BOARD_HALF_ANGLE, createRider, stepRider, respawnPoint, respawn, parseLogicDive,
-    questionsFromArgs, SAMPLE_QUESTIONS, fmtDiveTime, wrapAngle, STEP, SLOT_ANGLE, frameFor,
+    questionsFromArgs, SAMPLE_QUESTIONS, fmtDiveTime, wrapAngle, STEP, SLOT_ANGLE, frameFor, BRANCH_LENGTH,
 } from "./logicDiveCore.js";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -126,6 +126,16 @@ for (let th = -3; th <= 3; th += 0.05) for (const x of [5, 30, 55, 80]) if (hasP
                 assert.ok(!(a < h.s0 - 1e-6 && b > h.s0 + 1e-6) && !(a < h.s1 - 1e-6 && b > h.s1 + 1e-6), `seed ${seed} ring ${a}-${b} straddles ${h.s0}-${h.s1}`);
             }
         }
+    }
+}
+
+// After a question the first BRANCH_LENGTH is drawn as the answer's own plain tube, so
+// the rules must have nothing there: no gap, no pad, floor under every angle.
+for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]) {
+    const c = buildCourse({ questions: SAMPLE_QUESTIONS, seed });
+    for (const f of c.forks) {
+        for (const h of c.hazards) assert.ok(h.s1 < f.s - 1 || h.s0 > f.s + BRANCH_LENGTH + 1, `seed ${seed}: hazard ${h.s0}-${h.s1} in the junction stretch at ${f.s}`);
+        for (let x = f.s; x <= f.s + BRANCH_LENGTH; x += 2) for (let th = -3.1; th <= 3.1; th += 0.1) assert.ok(isSupported(c, x, th), `seed ${seed}: no floor at ${x}, ${th}`);
     }
 }
 

@@ -169,7 +169,10 @@ export function buildCourse({ questions = [], seed = 1, sectionsPerQuestion = nu
                 bank: (rand() * 2 - 1) * 0.5,
                 role: "course",
             });
-            placeHazards(sec, hazards, rand);
+            // The scene draws the first BRANCH_LENGTH after a junction as the answer's own
+            // plain tube (no gaps, no pads), so nothing may be placed in it: a gap there
+            // would drop the rider through floor that is drawn solid.
+            placeHazards(sec, hazards, rand, qi > 0 && i === 0 ? BRANCH_LENGTH + 20 : 45);
         }
         const n = Math.max(2, Math.min(4, (q.answers || []).length || 2));
         const zone = push({ kind: "tube", len: ZONE_LENGTH, color: "green", turn: 0, pitch: -0.06, bank: 0, role: "zone", question: qi });
@@ -190,15 +193,17 @@ export function buildCourse({ questions = [], seed = 1, sectionsPerQuestion = nu
     return course;
 }
 
-function placeHazards(sec, hazards, rand) {
+function placeHazards(sec, hazards, rand, clear = 45) {
     const open = slotsFor(sec.kind);
     const count = sec.kind === "ribbon" ? 1 + Math.floor(rand() * 2) : 1 + Math.floor(rand() * 3);
-    // Keep 40 units clear at the start (where a fall respawns you) and 50 at the end.
+    // Keep `clear` units clear at the start (where a fall respawns you; more after a
+    // junction) and 50 at the end.
     const end = sec.s0 + sec.len - 50;
-    const span = (end - (sec.s0 + 45)) / count;
+    if (end - (sec.s0 + clear) < 20) return;
+    const span = (end - (sec.s0 + clear)) / count;
     for (let i = 0; i < count; i++) {
         // One hazard per stretch of the section, somewhere inside it.
-        const at = sec.s0 + 45 + i * span + rand() * Math.max(0, span - 30);
+        const at = sec.s0 + clear + i * span + rand() * Math.max(0, span - 30);
         if (at + 20 > end) break;
         if (rand() < 0.55) {
             const len = 10 + Math.floor(rand() * 7);

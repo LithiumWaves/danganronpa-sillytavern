@@ -475,6 +475,10 @@ Moonsault) and DR2 Chapter 2 footage the user supplied.
   over a gap or off an edge, so the damage never lands while it still looks like it's standing on a panel.
   The scene's rings are cut at every gap and section edge (`ringEdges`), so a drawn gap starts and ends exactly
   where the rules say, and the vertices on a half-pipe's or ribbon's open edge no longer wobble.
+- **Nothing after a junction:** the scene draws the first `BRANCH_LENGTH` after a question as the chosen
+  answer's own plain tube, so `buildCourse` keeps every gap and pad out of it (the first section after a
+  junction starts its hazards 110 units in). Before, about half the junctions had a hole in the rules that
+  wasn't drawn, and riders fell through "solid" floor right after a correct answer.
 - **Wiring:** a Start Logic Dive button in the trial controls; `onStartLogicDive` writes the
   questions with its own line source (`logicDiveLineSource` / `logicDiveProfileId`,
   `DEFAULT_TRIAL_PROMPT_TEMPLATES.logicDive`, EDIT LOGIC DIVE PROMPT, the case truth's
