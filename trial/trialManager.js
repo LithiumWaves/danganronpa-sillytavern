@@ -752,6 +752,15 @@ export function createTrialManager(deps) {
         nsdKeyAC = new AbortController();
         const signal = nsdKeyAC.signal;
 
+        // Holding Shift/Space/Enter makes the OS fire ~30 keydowns a second,
+        // and every one ran all of the page's keydown handlers (jQuery's
+        // document handlers, the skip registry...) at several ms each. The
+        // first press does everything; repeats change nothing, so they stop
+        // here, ahead of every other handler. Escape keeps its repeats.
+        window.addEventListener('keydown', (e) => {
+            if (e.repeat && e.key !== 'Escape' && isDebateActive()) e.stopImmediatePropagation();
+        }, { capture: true, signal });
+
         window.addEventListener('keydown', (e) => {
             keysPressed.add(e.key);
             if (e.code === 'ShiftLeft')  { shiftLeftPressed  = true; }
