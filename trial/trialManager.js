@@ -1358,10 +1358,52 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             // Time limit — runs in both NSD and MPD
             if (isDebateActive()) {
                 updateDebateTimer(ts);
+                releaseTextFocus();
+                trackDebateFrame(ts);
             }
             btConcentrateRaf = requestAnimationFrame(tick);
         }
         btConcentrateRaf = requestAnimationFrame(tick);
+    }
+
+    // Nothing is typed during a debate, but SillyTavern hands focus back to
+    // the chat box on its own (e.g. when a background AI call finishes).
+    // While it has focus, every debate key (Shift, Space, arrows...) also
+    // runs the chat box's handlers. Clicking anywhere (a shot) dropped focus,
+    // which is why firing cleared the slowdown.
+    function releaseTextFocus() {
+        const el = document.activeElement;
+        if (!el || el === document.body) return;
+        if (el.isContentEditable || el.tagName === 'TEXTAREA'
+            || (el.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/i.test(el.type || ''))) {
+            el.blur();
+        }
+    }
+
+    // Slow-frame report: every 5s of debate, if frames averaged over ~40ms,
+    // log what was alive (F12 → Console, look for [Dangan][Perf]).
+    let perfWindowStart = 0, perfFrames = 0, perfWorst = 0, perfLastTs = 0;
+    function trackDebateFrame(ts) {
+        if (perfLastTs && ts - perfLastTs < 1000) {
+            perfFrames++;
+            perfWorst = Math.max(perfWorst, ts - perfLastTs);
+        } else {
+            perfWindowStart = ts; perfFrames = 0; perfWorst = 0;
+        }
+        perfLastTs = ts;
+        const span = ts - perfWindowStart;
+        if (span < 5000) return;
+        const avg = perfFrames ? span / perfFrames : span;
+        if (avg > 40) {
+            const a = document.activeElement;
+            console.warn(`[Dangan][Perf] slow debate: avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms`, {
+                focus: a ? `${a.tagName}${a.id ? '#' + a.id : ''}` : null,
+                domNodes: document.getElementsByTagName('*').length,
+                cssAnimations: document.getAnimations?.().length,
+                stats: getDebateStats(),
+            });
+        }
+        perfWindowStart = ts; perfFrames = 0; perfWorst = 0;
     }
 
     let trialSpeakerObserver = null;
