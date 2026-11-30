@@ -1380,6 +1380,49 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         }
     }
 
+    // Which scripts the slow frames went to (Chrome's Long Animation Frames
+    // API, no DevTools needed): time per script function, plus the frames'
+    // own style/layout and rendering time.
+    let loafObserver = null;
+    const loafScripts = new Map();
+    let loafTotals = { frames: 0, total: 0, scripts: 0, styleLayout: 0, render: 0 };
+    function startFrameCostObserver() {
+        if (loafObserver || typeof PerformanceObserver !== 'function') return;
+        if (!PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')) return;
+        try {
+            loafObserver = new PerformanceObserver((list) => {
+                for (const f of list.getEntries()) {
+                    loafTotals.frames++;
+                    loafTotals.total += f.duration;
+                    const end = f.startTime + f.duration;
+                    if (f.styleAndLayoutStart) loafTotals.styleLayout += end - f.styleAndLayoutStart;
+                    if (f.renderStart && f.styleAndLayoutStart) loafTotals.render += f.styleAndLayoutStart - f.renderStart;
+                    for (const sc of f.scripts || []) {
+                        loafTotals.scripts += sc.duration;
+                        const file = String(sc.sourceURL || '').split('/').slice(-2).join('/') || '(unknown)';
+                        const key = `${sc.invokerType || ''} ${sc.invoker || ''} → ${sc.sourceFunctionName || '?'} @ ${file}:${sc.sourceCharPosition ?? ''}`;
+                        const cur = loafScripts.get(key) || { ms: 0, n: 0, layout: 0 };
+                        cur.ms += sc.duration; cur.n++; cur.layout += sc.forcedStyleAndLayoutDuration || 0;
+                        loafScripts.set(key, cur);
+                    }
+                }
+            });
+            loafObserver.observe({ type: 'long-animation-frame', buffered: false });
+        } catch { loafObserver = null; }
+    }
+    function resetFrameCost() {
+        loafScripts.clear();
+        loafTotals = { frames: 0, total: 0, scripts: 0, styleLayout: 0, render: 0 };
+    }
+    function describeFrameCost() {
+        if (!loafObserver) return 'frame breakdown: not supported by this browser';
+        const t = loafTotals;
+        const top = [...loafScripts].sort((a, b) => b[1].ms - a[1].ms).slice(0, 8)
+            .map(([k, v]) => `  ${v.ms.toFixed(0)}ms (${v.n}x, forced layout ${v.layout.toFixed(0)}ms)\t${k}`).join('\n');
+        return `long frames: ${t.frames}, ${t.total.toFixed(0)}ms total — scripts ${t.scripts.toFixed(0)}ms, rendering/rAF ${t.render.toFixed(0)}ms, style+layout+paint ${t.styleLayout.toFixed(0)}ms\n`
+            + `top scripts:\n${top || '  (none)'}`;
+    }
+
     // Where the page's elements are: the biggest containers (two levels
     // under <body>) and the most common element kinds, as plain text.
     function describeDomLoad() {
@@ -1408,6 +1451,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
     // log what was alive (F12 → Console, look for [Dangan][Perf]).
     let perfWindowStart = 0, perfFrames = 0, perfWorst = 0, perfLastTs = 0;
     function trackDebateFrame(ts) {
+        startFrameCostObserver();
         if (perfLastTs && ts - perfLastTs < 1000) {
             perfFrames++;
             perfWorst = Math.max(perfWorst, ts - perfLastTs);
@@ -1419,7 +1463,8 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         if (span < 5000) return;
         const avg = perfFrames ? span / perfFrames : span;
         if (avg > 40) {
-            console.warn(`[Dangan][Perf] slow debate: avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms\n${describeDomLoad()}`);
+            console.warn(`[Dangan][Perf] slow debate: avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms\n${describeFrameCost()}\n${describeDomLoad()}`);
+            resetFrameCost();
         }
         perfWindowStart = ts; perfFrames = 0; perfWorst = 0;
     }
