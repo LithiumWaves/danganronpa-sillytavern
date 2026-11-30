@@ -94,3 +94,20 @@
     font-size: 0.85em;
     pointer-events: none;
 }
+
+/* Toolbar (Exit to hallway, 3D edit) */
+#dangan-room3d-ui { position: fixed; inset: 0; z-index: 26; pointer-events: none; }
+.dangan-r3d-toolbar {
+    position: fixed;
+    left: 12px;
+    top: calc(var(--topBarBlockSize, 40px) + 12px);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: calc(100vw - 24px);
+    pointer-events: auto;
+}
+.dangan-r3d-toolbar .dangan-ow-room-btn { position: static; }
+.dangan-r3d-toolbar .is-on { outline: 2px solid #fff; }
+.dangan-r3d-door-target { max-width: 220px; }
+#dangan-overworld.is-3d .dangan-ow-sprite-img { width: 100%; height: 100%; object-fit: contain; }

@@ -136,6 +136,8 @@ export function createOverworldSceneController({
     onHostCalled, // optional — (name) => void; a host was called in
     getOnStageHosts, // optional — () => { name, expression }[]; called-in hosts, who stand in the player's room
     getHostEntranceElapsed, // optional — (name) => ms into this host's slide-up, or null
+    getRoom3d, // optional — () => the 3D room layer (overworld/room3d/room3dScene.js)
+    isRoom3dEnabled, // optional — () => bool
     isInvestigating, // optional — () => true during an investigation ("Tag Along" reads "Investigate With")
     getExamineAction, // optional — () => { label, onSelect } while the room can be examined, else null
     getRoutines, // optional — () => { [name]: { day: [roomId], night: [roomId] } }; weights the shuffle
@@ -631,6 +633,23 @@ export function createOverworldSceneController({
         if (!editMode || dragState) return;
         // Ignore right-clicks etc.
         if (e.button !== 0) return;
+        // 3D room: drag the group across the floor instead of the screen.
+        if (getDomRoot()?.classList.contains("is-3d")) {
+            const spriteKey = e.currentTarget?.dataset?.key;
+            const room3d = getRoom3d?.();
+            const groupEl = e.currentTarget.closest(".dangan-ow-group");
+            if (spriteKey && room3d?.beginGroupDrag(spriteKey, e, (xz) => {
+                const state = getState();
+                for (const el of groupEl?.querySelectorAll(".dangan-ow-sprite[data-key]") || []) {
+                    const entry = state.characters[el.dataset.key];
+                    if (entry) entry.pos3d = [xz[0], xz[1]];
+                }
+                saveState();
+            })) {
+                if (groupEl) setEditActiveGroup(groupEl);
+                return;
+            }
+        }
         // Bound on the sprite — walk up to the actual draggable group. The
         // group is what we move (and its members move with it).
         const groupEl = e.currentTarget.closest(".dangan-ow-group");
@@ -934,6 +953,7 @@ export function createOverworldSceneController({
             entry.groupId = gid;
             entry.verticalOffsetVh = offsetVh;
             entry.customX = null;
+            entry.pos3d = null;
             entry.customScale = null;
             delete entry.depthScale;
         }
@@ -957,6 +977,7 @@ export function createOverworldSceneController({
             entry.groupId = gid;
             entry.verticalOffsetVh = offsetVh;
             entry.customX = null;
+            entry.pos3d = null;
             entry.customScale = null;
             delete entry.depthScale;
         }
@@ -1081,6 +1102,7 @@ export function createOverworldSceneController({
                     // Room changed — any user-placed customization from a
                     // previous room is meaningless in the new one.
                     entry.customX = null;
+                    entry.pos3d = null;
                     entry.customScale = null;
                     changed = true;
                 } else {
@@ -1108,6 +1130,7 @@ export function createOverworldSceneController({
                 state.characters[key].locationId = room;
                 state.characters[key].groupId = null;
                 state.characters[key].customX = null;
+                state.characters[key].pos3d = null;
                 state.characters[key].customScale = null;
             });
             changed = true;
@@ -1203,6 +1226,7 @@ export function createOverworldSceneController({
             // so the character flows back into the auto layout in their new
             // room.
             entry.customX = null;
+            entry.pos3d = null;
             entry.customScale = null;
             // Cycle the expression so a fresh shuffle visibly changes poses
             // alongside locations. Render() will pick a new one lazily.
@@ -1273,6 +1297,7 @@ export function createOverworldSceneController({
                 entry.locationId = newLocationId;
                 entry.groupId = null;
                 entry.customX = null;
+                entry.pos3d = null;
                 entry.customScale = null;
                 changed = true;
             }
@@ -1345,6 +1370,7 @@ export function createOverworldSceneController({
     function removeRoot() {
         const root = getDomRoot();
         if (root) root.remove();
+        try { getRoom3d?.()?.hide(); } catch { /* ignore */ }
         setBodyMode("hidden");
         teardownCursor();
     }
@@ -1380,6 +1406,7 @@ export function createOverworldSceneController({
         ensureCharacterLocations();
 
         if (mode === "chat-exit") {
+            try { getRoom3d?.()?.hide(); } catch { /* ignore */ }
             // Single-Chat Overworld: Explore brings the overlay back. Stay in
             // the group — no Exit Conversation / Grab Group Members.
             setBodyMode("chat-exit");
@@ -1439,7 +1466,21 @@ export function createOverworldSceneController({
 
         const myToken = renderToken;
 
-        const flatMode = isRoomFlat(playerRoom);
+        // 3D room: load (or keep) the model behind the sprites. The DOM
+        // sprites below become invisible proxies over the 3D ones.
+        const room3d = getRoom3d?.() || null;
+        let is3d = false;
+        if (room3d) {
+            const pin = isRoom3dEnabled?.() ? getMapPanelController?.()?.getPinByLocationId?.(playerRoom) : null;
+            if (pin?.model) {
+                is3d = await room3d.show(pin);
+                if (myToken !== renderToken) return;
+            } else {
+                room3d.hide();
+            }
+        }
+
+        const flatMode = !is3d && isRoomFlat(playerRoom);
         setBodyMode("scene");
 
         // Build into a fresh detached root each pass — the live overworld
@@ -1449,6 +1490,7 @@ export function createOverworldSceneController({
         const root = document.createElement("div");
         root.id = ROOT_ID;
         root.classList.toggle("dangan-ow-flat", flatMode);
+        root.classList.toggle("is-3d", is3d);
 
         // Default empty when room is unpopulated; the sprite-strip block below
         // overwrites this with the actual rendered groups when chars are
@@ -1713,8 +1755,18 @@ export function createOverworldSceneController({
         else document.body.appendChild(root);
         // If a re-render happened mid edit-session (e.g. window resize →
         // scheduleRender), rebuild the overlay against the fresh group DOM.
+        if (is3d) {
+            room3d.setActors(renderable.flatMap(g => g.members.map(m => ({
+                key: m.key,
+                gid: g.gid,
+                url: m.spriteUrl,
+                heightCm: getCharacterHeightCm(m.char.name) ?? (m.isHost ? HOST_FALLBACK_HEIGHT_CM : null),
+                customScale: typeof m.entry?.customScale === "number" ? m.entry.customScale : 1,
+                pos3d: Array.isArray(m.entry?.pos3d) ? m.entry.pos3d : null,
+            }))));
+        }
         if (editMode) mountEditOverlay();
-        if (groupStrip) {
+        if (groupStrip && !is3d) {
             fitStripWhenImagesReady(groupStrip, flatMode, () => myToken !== renderToken)
                 // Crowd-fit shifts/scales sprites asynchronously after layout;
                 // re-snap the frames once it settles so they stay snug.
@@ -2480,6 +2532,7 @@ export function createOverworldSceneController({
                 entry.locationId = playerRoom;
                 entry.groupId = null;
                 entry.customX = null;
+                entry.pos3d = null;
                 entry.customScale = null;
                 changed = true;
             }

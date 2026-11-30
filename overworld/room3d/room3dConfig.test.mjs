@@ -27,3 +27,13 @@ roomCfg(store, 'b').doors.push({ id: 'd', pos: [0, 0, 0], normal: [1, 0], target
 assert(root.room3d.rooms.b.doors.length === 1, 'store mutates in place');
 
 console.log('room3dConfig: all tests passed');
+
+// The store keeps one object, so held references stay live.
+{
+    const r = {};
+    const a = roomCfg(room3dStore(r), 'hall');
+    a.spawn = { pos: [1, 2, 3], yaw: 0 };
+    assert(room3dStore(r).rooms.hall === a, 'same room object on later calls');
+    assert(r.room3d.rooms.hall.spawn.pos[2] === 3, 'mutation is visible in settings');
+    console.log('room3dConfig: store identity ok');
+}

@@ -141,6 +141,7 @@ import { ConnectionManagerRequestService } from "../../shared.js";
 import { findBackgroundElement } from "./core/media/findBackground.js";
 import { clearPickedSprite, getPickedSprite, onPickedSpritesChanged, setPickedSprite } from "./core/ui/pickedSprites.js";
 import { mountRoom3dSettings } from "./overworld/room3d/room3dSettings.js";
+import { createRoom3d } from "./overworld/room3d/room3dScene.js";
 
 window.refreshActiveCharacterUI = function () {
     if (!activeSocialCharacterId || !socialPanelController) return;
@@ -195,6 +196,7 @@ let chapterEndRosterController   = null;
 let audioVisualizer              = null;
 let overworldSceneController     = null;
 let room3dSettingsView = null;
+let room3dLayer = null;
 let reapplyOutfitToSprites       = () => {};
 let refreshHalfSpriteDisplay     = () => {};
 // Puts a sprite URL on a chat/GCP sprite the way the expression mirror does
@@ -660,6 +662,41 @@ async function leaveRoomClosedAtNight() {
     else notify({ title: "CLOSED AT NIGHT", message: `The ${room} is closed at night. You head out to the ${hub.label || "hallway"}.`, durationMs: 6000 });
     performPinArrivalWithFade(hub);
     return true;
+}
+
+// The 3D room layer behind the overworld (overworld/room3d/), made on first use.
+function getRoom3dLayer() {
+    if (room3dLayer) return room3dLayer;
+    if (!mapPanelController) return null;
+    const everyPin = () => mapPanelController?.getEveryPin?.() || [];
+    room3dLayer = createRoom3d({
+        extensionFolderPath,
+        getSettingsRoot: () => (extension_settings[extensionName] ??= {}),
+        saveSettings: saveSettingsDebounced,
+        getPinById: (id) => everyPin().find(p => p.id === id) || null,
+        // Rooms on the hallway's floor: where its doors can lead.
+        getFloorPins: (hub) => everyPin().filter(p => p.type === "room" && p.id !== hub.id
+            && p.areaKey === hub.areaKey && p.floorKey === hub.floorKey && !p._generated),
+        onEnterDoor: (pin) => {
+            if (isMovementBlocked()) return;
+            if (mapPanelController.isPinLocked?.(pin)) {
+                toastr.info(`${pin.label || "That room"} is locked for now.`, "Danganronpa");
+                return;
+            }
+            if (mapPanelController.isPinClosedNow?.(pin)) {
+                toastr.info(`${pin.label || "That room"} is closed at night.`, "Danganronpa");
+                return;
+            }
+            performPinArrivalWithFade(pin);
+        },
+        canExitToHallway: (pin) => !!mapPanelController.getFloorHubFor?.(pin)?.model,
+        onExitToHallway: (pin) => {
+            const hub = mapPanelController.getFloorHubFor?.(pin);
+            if (hub && !isMovementBlocked()) performPinArrivalWithFade(hub);
+        },
+        toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 6000 }),
+    });
+    return room3dLayer;
 }
 
 // ── Group events ─────────────────────────────────────────────────────────────
@@ -15600,6 +15637,8 @@ jQuery(async () => {
                     getOnStageHosts: () => getOnStageHosts(),
                     getHostEntranceElapsed: (name) => getHostEntranceElapsed(name, 'overworld'),
                     isInvestigating: () => investigationUnderway,
+                    getRoom3d: () => getRoom3dLayer(),
+                    isRoom3dEnabled: () => !!getMonopadSetting("room3dEnabled"),
                     getRoutines: getCharacterRoutines,
                     getTimeOfDay: getRoutineTimeOfDay,
                     getExamineAction: () => (canExamineHere() ? { label: "Examine", onSelect: () => { void openExamineMode(); } } : null),

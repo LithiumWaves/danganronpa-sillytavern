@@ -8,13 +8,12 @@
 //         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
 //         spawn:   { pos: [x,y,z], yaw } | null,          // hallways: start point
 //         scale:   1,           // multiplier on the model's units-per-metre
-//         rotationY: 0,         // degrees
 //         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label }],
 //         examine: { [labelLower]: [x,y,z] },             // examine spots in 3D
 //       }
 //     }
 //   }
-// Positions are in model units (before scale/rotation). Pure, no DOM, so the
+// Positions are in model units. Pure, no DOM, so the
 // normaliser is unit-tested.
 
 const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
@@ -58,7 +57,6 @@ export function normalizeRoomCfg(raw) {
         camera: camPos ? { pos: camPos, yaw: num(r.camera.yaw, 0), pitch: clamp(num(r.camera.pitch, 0), -1.2, 1.2) } : null,
         spawn: spawnPos ? { pos: spawnPos, yaw: num(r.spawn.yaw, 0) } : null,
         scale: clamp(num(r.scale, 1), 0.05, 20),
-        rotationY: num(r.rotationY, 0) % 360,
         doors,
         examine,
     };
@@ -78,8 +76,14 @@ export function normalizeRoom3dSettings(raw) {
 
 // Read (and lazily create) the settings object in place, so callers can
 // mutate a room's config and then save.
+// Normalised once per object: later calls return the same object, so a room
+// config held by the 3D scene stays the one that gets saved.
+const normalised = new WeakSet();
 export function room3dStore(root) {
-    root.room3d = normalizeRoom3dSettings(root.room3d);
+    if (!root.room3d || !normalised.has(root.room3d)) {
+        root.room3d = normalizeRoom3dSettings(root.room3d);
+        normalised.add(root.room3d);
+    }
     return root.room3d;
 }
 
