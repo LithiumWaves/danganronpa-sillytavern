@@ -69,6 +69,7 @@ import { ALL_MONOKUMAS_BONUS, HIDDEN_MONOKUMA_COINS, buildDailyHotspotPrompt, bu
 import { createExamineMode } from "./overworld/examineMode.js";
 import { buildTrialTruthBlock, getCaseBlackened } from "./core/case/trialTruth.js";
 import { MARKER_BLOCKS, MARKER_PROMPT_KEY, buildMarkerPrompt, textHasMarkerInstructions } from "./core/prompts/markerPrompts.js";
+import { AI_MINIGAME_PROMPT_KEY, MINIGAME_RESULT_PROMPT_KEY, AI_MINIGAMES, parseAiMinigameMarkers, matchCastName, buildAiMinigamePrompt, buildMinigameResultNote, minigameAssertion } from "./trial/aiMinigames.js";
 import { TRUST_LEVELS_PROMPT_KEY, buildTrustLevelsPrompt } from "./core/prompts/trustLevelsPrompt.js";
 import { createEffectLedger, emptyEffects, hasEffects, messageIdentity } from "./core/ledger/effectLedger.js";
 import { createMonokumaAnnouncementController, parseMonokumaAnnouncementMarkers } from "./monokuma/announcementController.js";
@@ -2498,6 +2499,7 @@ const DEBATE_RULE_SELECTS = [
     ["dangan_loop_aside_lines", "loopAsideLines", "generic", "ai"],
     ["dangan_silence_reply_lines", "silenceReplyLines", "generic", "ai"],
     ["dangan_silence_self_lines", "silenceSelfLines", "generic", "ai"],
+    ["dangan_ai_minigame_thought_lines", "aiMinigameThoughtLines", "generic", "ai"],
     ["dangan_closing_art", "closingArgumentArt", "composed", "imagegen"],
 ];
 
@@ -4879,6 +4881,18 @@ function createVnModeController() {
                 document.body.classList.add('dangan-vn-aside');
                 renderCurrent();
             });
+        },
+        // True once the player is on the last bit of the newest message (or
+        // the box isn't showing), so a scene can follow without cutting the
+        // reply short (AI-started minigames).
+        isReadToEnd() {
+            if (!vnEnabled || !host.classList.contains('active')) return true;
+            if (aside) return false;
+            const messages = getMessageEntries();
+            if (!messages.length) return true;
+            if (messageIndex < messages.length - 1) return false;
+            const latest = splitIntoChunks(stripV3CMarkersFromText(messages[messages.length - 1]?.text || ''));
+            return chunkIndex >= Math.max(0, latest.length - 1);
         },
         // Ends an aside line early (Escape in examine mode).
         dismissAside() {
@@ -8168,6 +8182,7 @@ async function triggerTrialStartFromMapPin() {
             setTrialSession({ mode: SAVE_MODES.MULTI, groupId, returnTo, suspended: false });
         }
         trialManager?.start();
+        resetAiMinigameCooldown();
     } finally {
         // Let the trial chat load + the stage mount/fade in behind the loading
         // screen, then fade the loading screen out into the Class Trial.
@@ -9625,6 +9640,7 @@ function stripV3CMarkersFromText(value) {
         if (canonical.includes("V3C|TRIALSTART")) return false;
         if (canonical.startsWith("V3C|RULE_ADD:") || canonical.startsWith("V3C|RULE_BREAK:")) return false;
         if (canonical.startsWith("V3C|EVENT:")) return false;
+        if (/^V3C\|MINI-?GAME:/.test(canonical) || canonical.startsWith("V3C|REBUTTAL:")) return false;
         return true;
     });
 
@@ -9642,6 +9658,7 @@ function stripV3CMarkersFromText(value) {
         .replace(/V3C\s*[|｜]\s*SLEEP\b/gi, "")
         .replace(/V3C\s*[|｜]\s*TRIAL(?:\s*[_\-]?\s*)START\b/gi, "")
         .replace(/V3C\s*[|｜]\s*RULE_(?:ADD|BREAK)\s*:[^\n\r]*/gi, "")
+        .replace(/V3C\s*[|｜]\s*(?:MINI[\s_-]?GAME|REBUTTAL)\s*:[^\n\r]*/gi, "")
         .replace(/^[ \t]+/gm, "")
         .trimStart();
 }
@@ -10150,6 +10167,219 @@ function syncMarkerPrompts() {
     }
 }
 
+// ── AI-started minigames (trial/aiMinigames.js) ───────────────────────────────
+// With "AI starts minigames" on, during a Class Trial the AI may end a reply
+// with V3C| MINIGAME: <game> | <topic> (Question Time, Question Truth, Mind
+// Mine, Hangman's Gambit) or, right after the protagonist asserted something,
+// V3C| REBUTTAL: <Name> (someone doubts them: interjection, the screen
+// shatters, Rebuttal Showdown). A cooldown keeps minigames apart.
+
+let repliesSinceAiMinigame = 0;
+let aiMinigameLaunching = false;
+// The reply being written: what the AI was allowed to start in it.
+// { allowMinigame, allowRebuttal, startLen, finished, handled }
+let aiMinigameGen = null;
+let minigameResultNote = ""; // "" | "armed" (set) | "sent" (went out with a reply)
+
+function aiMinigameSetPrompt(key, text, position = 0, depth = 0, scan = false) {
+    const setPrompt = window.SillyTavern?.getContext?.()?.setExtensionPrompt || window.setExtensionPrompt;
+    if (typeof setPrompt === "function") setPrompt(key, text, position, depth, scan, "system");
+}
+
+function aiMinigameCooldown() {
+    const n = Math.round(Number(getMonopadSetting("aiMinigameCooldown")));
+    return Number.isFinite(n) && n >= 1 ? Math.min(20, n) : defaultSettings.aiMinigameCooldown;
+}
+
+function isAiMinigameBusy() {
+    return aiMinigameLaunching || getTopSkippable()?.kind === "minigame";
+}
+
+// The extra line each launcher's prompt gets when the AI named a topic.
+function aiMinigameFocusBlock(focus) {
+    const f = String(focus || "").trim();
+    return f ? `\n\nFOCUS\nThe trial is talking about this right now; centre the round on it: ${f}` : "";
+}
+
+// A minigame was won: the AI hears the answer once, and what the player
+// worked out can be doubted on their next message (Rebuttal Showdown).
+function noteMinigameResult(id, { question = "", answer = "" } = {}) {
+    if (!isClassTrialActive()) return;
+    const player = getActivePersonaName() || getCasePlayerName() || "";
+    const note = buildMinigameResultNote({ id, player, answer, question });
+    if (note) {
+        aiMinigameSetPrompt(MINIGAME_RESULT_PROMPT_KEY, note, 1, 0, true);
+        minigameResultNote = "armed";
+    }
+    trialManager?.noteMinigameAnswer?.(minigameAssertion({ id, answer, question }));
+}
+
+// What the AI may start in the next reply; null when nothing.
+function aiMinigameGates() {
+    if (!getMonopadSetting("aiMinigamesEnabled") || !isClassTrialActive() || !trialManager?.isTrialActive?.()) return null;
+    if (isAiMinigameBusy()) return null;
+    const P = trialManager.phases || {};
+    const state = trialManager.getState?.();
+    const assertion = trialManager.getAssertionWindow?.() || null;
+    const cast = trialManager.getObjectorPool?.() || [];
+    const allowRebuttal = !!assertion && cast.length > 0 && (state === P.PRE_DEBATE || state === P.TRUTH_BULLET_EXPLANATION);
+    // One at a time: right after an assertion only a rebuttal is on offer.
+    const allowMinigame = !assertion && state === P.PRE_DEBATE && repliesSinceAiMinigame >= aiMinigameCooldown();
+    if (!allowMinigame && !allowRebuttal) return null;
+    return { allowMinigame, allowRebuttal, assertion: assertion?.text || "", cast };
+}
+
+function aiMinigameTemplate(settingKey, templateKey) {
+    const edited = getMonopadSetting(settingKey);
+    return typeof edited === "string" && edited.trim() ? edited : getDefaultPromptTemplate(templateKey);
+}
+
+// `generation`: called as a reply starts; remembers what it may start.
+function syncAiMinigamePrompt({ generation = false } = {}) {
+    const gates = aiMinigameGates();
+    const player = getActivePersonaName() || getCasePlayerName() || "";
+    const text = gates ? buildAiMinigamePrompt({
+        ...gates,
+        player,
+        minigameTemplate: aiMinigameTemplate("aiMinigamePromptTemplate", "aiMinigames"),
+        rebuttalTemplate: aiMinigameTemplate("aiRebuttalPromptTemplate", "aiRebuttal"),
+    }) : "";
+    aiMinigameSetPrompt(AI_MINIGAME_PROMPT_KEY, text, 0, 0, false);
+    if (!generation) return;
+    const chatLen = window.SillyTavern?.getContext?.()?.chat?.length || 0;
+    aiMinigameGen = {
+        allowMinigame: !!(text && gates?.allowMinigame),
+        allowRebuttal: !!(text && gates?.allowRebuttal),
+        hadAssertion: !!trialManager?.getAssertionWindow?.(),
+        inTrial: isClassTrialActive(),
+        startLen: chatLen,
+        finished: false,
+        handled: false,
+    };
+    if (minigameResultNote === "armed") minigameResultNote = "sent";
+}
+
+// A reply finished: count it for the cooldown, spend the one-reply
+// assertion window and the minigame result note.
+function onAiMinigameReplyFinished() {
+    const gen = aiMinigameGen;
+    if (!gen || gen.finished) return;
+    gen.finished = true;
+    if (gen.inTrial) repliesSinceAiMinigame += 1;
+    if (gen.hadAssertion) trialManager?.closeAssertionWindow?.();
+    if (minigameResultNote === "sent") {
+        aiMinigameSetPrompt(MINIGAME_RESULT_PROMPT_KEY, "", 1, 0, true);
+        minigameResultNote = "";
+    }
+}
+
+function resetAiMinigameCooldown() {
+    repliesSinceAiMinigame = 0;
+}
+
+// Waits until the player has read the reply in the VN box (on its last
+// bit, then a click/key or a few seconds). False if the trial moved on.
+async function waitForReplyRead() {
+    const stillOk = () => isClassTrialActive() && !generationInProgress;
+    const start = Date.now();
+    while (!vnModeController?.isReadToEnd?.() || window.__danganReplyBusy) {
+        if (!stillOk() || Date.now() - start > 180000) return stillOk();
+        await new Promise((r) => setTimeout(r, 250));
+    }
+    await new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            document.removeEventListener("pointerdown", onInput, true);
+            document.removeEventListener("keydown", onInput, true);
+            resolve();
+        };
+        const onInput = (e) => {
+            if (e.type === "keydown" && !["Enter", " ", "ArrowRight"].includes(e.key)) return;
+            if (e.target?.closest?.("textarea, input, #send_form")) return;
+            setTimeout(finish, 120);
+        };
+        const timer = setTimeout(finish, 5000);
+        document.addEventListener("pointerdown", onInput, true);
+        document.addEventListener("keydown", onInput, true);
+    });
+    return stillOk();
+}
+
+async function runAiMinigame({ id, focus }) {
+    if (isAiMinigameBusy() || !AI_MINIGAMES[id]) return;
+    aiMinigameLaunching = true;
+    resetAiMinigameCooldown();
+    try {
+        if (!(await waitForReplyRead())) return;
+        const P = trialManager?.phases || {};
+        if (trialManager?.getState?.() !== P.PRE_DEBATE) return;
+        await trialManager?.playMinigameLeadIn?.({ id, focus });
+        if (!isClassTrialActive()) return;
+        const run = trialManager?.launchActivity?.(id, { focus });
+        aiMinigameLaunching = false;
+        await run;
+    } catch (err) {
+        console.warn("[Dangan][AI minigame] failed:", err);
+        trialManager?.resumeAfterActivity?.();
+    } finally {
+        aiMinigameLaunching = false;
+    }
+}
+
+// Someone doubted the protagonist's assertion: their interjection, the
+// screen shatters, and the Rebuttal Showdown begins against them.
+async function runAiRebuttal(opponentName) {
+    if (isAiMinigameBusy()) return;
+    aiMinigameLaunching = true;
+    trialManager?.closeAssertionWindow?.();
+    try {
+        if (!(await waitForReplyRead())) return;
+        await interjectionRunner?.run({ characterName: opponentName });
+        await trialManager?.playRebuttalInterruptShatter?.();
+        if (!isClassTrialActive()) return;
+        const run = trialManager?.launchActivity?.("rebuttal", { opponentName });
+        aiMinigameLaunching = false;
+        await run;
+    } catch (err) {
+        console.warn("[Dangan][AI rebuttal] failed:", err);
+        trialManager?.resumeAfterActivity?.();
+    } finally {
+        aiMinigameLaunching = false;
+    }
+}
+
+// From the V3C observer, for a finished AI message.
+function handleAiMinigameMarkers(msgEl) {
+    const gen = aiMinigameGen;
+    if (!gen || !gen.finished || gen.handled || (!gen.allowMinigame && !gen.allowRebuttal)) return;
+    const ctx = window.SillyTavern?.getContext?.();
+    const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    const mesId = Number(msgEl.getAttribute("mesid"));
+    // Only the newest message, written by this reply (a swipe rewrites the last one).
+    if (!Number.isInteger(mesId) || mesId !== chat.length - 1 || mesId < gen.startLen - 1) return;
+    const message = chat[mesId];
+    if (!message || message.is_user || message.is_system) return;
+    const raw = String(message.mes ?? "");
+    const markers = parseAiMinigameMarkers(raw);
+    if (!markers.length) return;
+    gen.handled = true;
+    const signature = buildGenericPersistentMarkerSignature(msgEl, "AI_MINIGAME", 0, 0, raw);
+    if (hasProcessedPersistentMarker("aiMinigameMarkers", signature)) return;
+    markProcessedPersistentMarker("aiMinigameMarkers", signature);
+
+    const rebuttal = gen.allowRebuttal ? markers.find((m) => m.type === "rebuttal") : null;
+    if (rebuttal) {
+        const opponent = matchCastName(rebuttal.name, trialManager?.getObjectorPool?.() || []);
+        if (opponent) { void runAiRebuttal(opponent); return; }
+        console.warn(`[Dangan][AI rebuttal] "${rebuttal.name}" isn't someone who can object; ignored.`);
+    }
+    const minigame = gen.allowMinigame ? markers.find((m) => m.type === "minigame") : null;
+    if (minigame) void runAiMinigame(minigame);
+}
+
 // First run after updating: new players get the instructions on. Existing
 // players have probably pasted them into their preset, so they stay off
 // until the player turns them on, and a toast explains the option.
@@ -10347,6 +10577,7 @@ let rescanV3CMessages = null;
 function onGenerationFinished() {
     generationInProgress = false;
     setReplyBusy(false);
+    try { onAiMinigameReplyFinished(); } catch (e) { console.warn("[Dangan][AI minigame] finish failed:", e); }
     // Markers held back while the message streamed (School Regulations) apply now.
     setTimeout(() => { try { rescanV3CMessages?.(); } catch (e) { console.warn("[Dangan] rescan failed:", e); } }, 0);
     const ctx = window.SillyTavern?.getContext?.();
@@ -10611,6 +10842,9 @@ for (const match of rawText.matchAll(regex)) {
                 markProcessedPersistentMarker("groupEventMarkers", persistentSignature);
                 addGroupEventFrom(marker, "marker");
             });
+
+            // ---- AI-started minigames ----
+            handleAiMinigameMarkers(msgEl);
         }
 
         // ---- Trial Context ----
@@ -13016,6 +13250,8 @@ async function onMindMineWin(sentence) {
 
     const ctx = window.SillyTavern?.getContext?.();
     const setPrompt = ctx?.setExtensionPrompt || window.setExtensionPrompt;
+    // What the player realised can be doubted (an AI-started Rebuttal Showdown).
+    if (text) trialManager?.noteMinigameAnswer?.(`A point of relevance is that ${text}.`);
     if (typeof setPrompt === 'function' && text) {
         setPrompt('dangan_mindmine_result',
             `[MIND MINE RESULT]\nA point of relevance is that ${text}...`,
@@ -13345,6 +13581,10 @@ function applySettingsTabUI() {
     const closingStyleInput = document.getElementById("dangan_closing_image_style");
     if (closingStyleInput && document.activeElement !== closingStyleInput) {
         closingStyleInput.value = tab.closingArgumentImageStyle ?? defaultSettings.closingArgumentImageStyle;
+    }
+    const aiCooldownInput = document.getElementById("dangan_ai_minigame_cooldown");
+    if (aiCooldownInput && document.activeElement !== aiCooldownInput) {
+        aiCooldownInput.value = String(tab.aiMinigameCooldown ?? defaultSettings.aiMinigameCooldown);
     }
     const closingRepliesInput = document.getElementById("dangan_closing_note_replies");
     if (closingRepliesInput && document.activeElement !== closingRepliesInput) {
@@ -15740,6 +15980,7 @@ $(".monopad-icon").on("mouseenter", function () {
                 applyExploreLayoutSettings();
             }
             if (key === "shareSchoolRules") syncMarkerPrompts();
+            if (key === "aiMinigamesEnabled") { try { syncAiMinigamePrompt(); } catch { /* ignore */ } }
             // The overworld's EXAMINE button comes and goes with it.
             if (key === "dailyExamineEnabled") { try { overworldSceneController?.render?.(); } catch { /* not built yet */ } }
             if (key === "markerPromptsEnabled") {
@@ -16257,6 +16498,12 @@ $(".monopad-icon").on("mouseenter", function () {
         });
         $("#dangan_closing_image_style").on("input change", function () {
             setMonopadSetting("closingArgumentImageStyle", String(this.value || "").trim());
+        });
+        $("#dangan_ai_minigame_cooldown").on("change", function () {
+            const n = Math.max(1, Math.min(20, Math.round(Number(this.value) || defaultSettings.aiMinigameCooldown)));
+            setMonopadSetting("aiMinigameCooldown", n);
+            this.value = String(n);
+            try { syncAiMinigamePrompt(); } catch { /* ignore */ }
         });
         $("#dangan_closing_note_replies").on("change", function () {
             const n = Math.max(1, Math.min(10, Math.round(Number(this.value) || defaultSettings.closingNoteReplies)));
@@ -17061,7 +17308,7 @@ debugSTGlobals();
             suppressVisualizer: () => audioVisualizer.suppress(),
             unsuppressVisualizer: () => audioVisualizer.unsuppress(),
             showMinigameLoadingState,
-            onStartHangmansGambit: async () => {
+            onStartHangmansGambit: async ({ focus = '' } = {}) => {
                 // Show a loading overlay and silence whatever BGM was
                 // playing before the click. The controller starts the HG
                 // OST itself from inside playBgm after the tutorial closes,
@@ -17100,7 +17347,7 @@ debugSTGlobals();
                         topic, goal, suspects,
                         caseTruth: caseTruthFor('hangman'),
                         answerRules: hangmanAnswerRules(style),
-                        extraContext: hangmanExtraContextBlocks,
+                        extraContext: hangmanExtraContextBlocks + aiMinigameFocusBlock(focus),
                     });
 
                     const out = await generateWithConfiguredSource("hangmansGambitLineSource", prompt, { maxTokens: 80, temperature: 0.85 });
@@ -17113,7 +17360,11 @@ debugSTGlobals();
                 }
 
                 const hangmanRun = hangmansGambitController?.run(hangmanRunOptions({ question, answer, style }));
-                hangmanRun?.then(() => trialManager?.resumeAfterActivity?.());
+                return hangmanRun?.then((won) => {
+                    if (won === true) noteMinigameResult("hangmans_gambit", { question, answer });
+                    trialManager?.resumeAfterActivity?.();
+                    return won;
+                });
             },
             onStartArgumentArmament: async () => {
                 // Resolve the current speaker as the AA enemy
@@ -17320,7 +17571,7 @@ QUOTE: <climactic accusation>`;
                 if (caseKiller) closeCaseAfterVote(guess);
                 await runPostVerdict({ blackened: correctBlackened });
             },
-            onStartQuestionTime: async () => {
+            onStartQuestionTime: async ({ focus = '' } = {}) => {
                 // Show a loading overlay while the LLM drafts a question + 4
                 // answers from the current trial context. Falls back to a
                 // generic suspect picker if generation fails or the model
@@ -17382,7 +17633,7 @@ QUESTION: <your question>
 ANSWER: <answer>
 ANSWER: *<correct answer>
 ANSWER: <answer>
-ANSWER: <answer>${qtimeExtraContextBlocks}`;
+ANSWER: <answer>${qtimeExtraContextBlocks}${aiMinigameFocusBlock(focus)}`;
 
                     const out = await generateWithConfiguredSource("questionTimeLineSource", prompt, { maxTokens: 160, temperature: 0.85 });
                     const qMatch  = out.match(/QUESTION:\s*(.+)/i);
@@ -17408,9 +17659,13 @@ ANSWER: <answer>${qtimeExtraContextBlocks}`;
                 }
 
                 const questionTimeRun = questionTimeController?.run({ title, time: resolveSkillParam("qttTimer", 30), answers, correct });
-                questionTimeRun?.then(() => trialManager?.resumeAfterActivity?.());
+                return questionTimeRun?.then((won) => {
+                    if (won === true) noteMinigameResult("question_time", { question: title, answer: answers[correct - 1] });
+                    trialManager?.resumeAfterActivity?.();
+                    return won;
+                });
             },
-            onStartQuestionTruth: async () => {
+            onStartQuestionTruth: async ({ focus = '' } = {}) => {
                 // Generate a question whose correct answer is exactly one of
                 // the player's collected Truth Bullet titles.  Falls back to
                 // the prior stub if generation fails or there are no bullets
@@ -17475,7 +17730,7 @@ REQUIREMENTS
 Respond in EXACTLY this format and nothing else:
 QUESTION: <your question>
 ANSWER: <exact TITLE of one Truth Bullet from the list above>
-TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}`;
+TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}${aiMinigameFocusBlock(focus)}`;
 
                         const out = await generateWithConfiguredSource("questionTruthLineSource", prompt, { maxTokens: 180, temperature: 0.8 });
                         const qMatch = out.match(/QUESTION:\s*(.+)/i);
@@ -17511,7 +17766,11 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                 }
 
                 const questionTruthRun = questionTruthController?.run({ question, answer, time: resolveSkillParam("qthTimer", time), playerHp: resolveSkillParam("qthHealth", 5) });
-                questionTruthRun?.then(() => trialManager?.resumeAfterActivity?.());
+                return questionTruthRun?.then((won) => {
+                    if (won === true && answer) noteMinigameResult("question_truth", { question, answer });
+                    trialManager?.resumeAfterActivity?.();
+                    return won;
+                });
             },
             onStartChoosing: ({ characters = [], startIdx = 0 } = {}) => {
                 playTrackFromSetting('trialSuspectChoiceTracks');
@@ -17524,7 +17783,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                 // showdown's start/stop/fade lifecycle — don't double-play it here.
                 // The controller plays on its own element, so silence the ambient
                 // (phase) BGM for the duration and restore it on finish.
-                (async () => {
+                return (async () => {
                     let scenario = params?.scenario || null;
                     if (!scenario && !params?.phaseOneLines) {
                         window.toastr?.info?.('Preparing the rebuttal…', 'Rebuttal Showdown', { timeOut: 4000 });
@@ -17738,7 +17997,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                     trialManager?.resumeAfterActivity?.();
                 }
             },
-            onStartMindMine: async () => {
+            onStartMindMine: async ({ focus = '' } = {}) => {
                 if (!mindMineController) return;
                 // Generate three case-relevant statements via the LLM. One of
                 // them will be uncovered by the player and folded back into
@@ -17789,7 +18048,7 @@ Produce THREE distinct, plausible STATEMENTS about the case. Each statement must
 Respond in EXACTLY this format and nothing else:
 STATEMENT: <first statement>
 STATEMENT: <second statement>
-STATEMENT: <third statement>`;
+STATEMENT: <third statement>${aiMinigameFocusBlock(focus)}`;
 
                     const out = await generateWithConfiguredSource("mindMineLineSource", prompt, { maxTokens: 220, temperature: 0.85 });
                     const matches = [...out.matchAll(/STATEMENT:\s*(.+)/gi)]
@@ -17896,6 +18155,9 @@ STATEMENT: <third statement>`;
             // Right before the prompt is built, so trials starting or ending
             // are always reflected.
             try { syncMarkerPrompts(); } catch (e) { console.warn("[Dangan][Markers] sync failed:", e); }
+            try {
+                syncAiMinigamePrompt({ generation: !dryRun && type !== "quiet" && type !== "impersonate" });
+            } catch (e) { console.warn("[Dangan][AI minigame] prompt sync failed:", e); }
             if (!dryRun && type !== "quiet") {
                 try { syncCasePrompt(); } catch (e) { console.warn("[Dangan][Case] prompt sync failed:", e); }
                 // The rule-break note goes out with this reply; it's spent once it renders.

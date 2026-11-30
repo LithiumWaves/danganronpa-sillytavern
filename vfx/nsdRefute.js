@@ -912,10 +912,12 @@ export async function playRefuteSequence({
     }
 }
 
-// The debate's ending on its own, for other screens (Logic Dive's
-// "Complete!"): the glass strains, cracks race out from the centre, the
+// The debate's ending on its own, for other screens (Psyche Taxi's
+// "COMPLETE"): the glass strains, cracks race out from the centre, the
 // screen shatters (with `snapshot()`'s canvas printed on the pieces), and
-// `text` is painted on in the brush lettering. Skippable like the refute.
+// `text` is painted on in the brush lettering. With no `text` the screen
+// only shatters (the cut into an AI-started Rebuttal Showdown). Skippable
+// like the refute.
 export async function playShatterWord({
     text = "Break",
     size = "min(28vw,40vh)",
@@ -959,10 +961,12 @@ export async function playShatterWord({
             stress.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" });
             if (!reduce) layer.animate([{ translate: "0 0" }, { translate: "-9px 6px" }, { translate: "7px -5px" }, { translate: "-3px 2px" }, { translate: "0 0" }], { duration: 160 });
             await token.delay(360);
-            if (!token.skipped) {
+            if (!token.skipped && text) {
                 await Promise.race([brushFontPromise, new Promise((r) => setTimeout(r, 400))]);
                 const b = buildBreakCard(layer, pal, text, size);
                 await playBreak(b, token, null, hold);
+            } else if (!token.skipped) {
+                await token.delay(700 + hold);
             }
             shat.stop();
         }

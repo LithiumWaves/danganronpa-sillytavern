@@ -8,6 +8,7 @@ import { DEFAULT_COMIC_PROMPT, DEFAULT_CONDENSE_PROMPT } from "../trial/closingA
 import { DEFAULT_HANGMAN_PROMPT } from "../vfx/hangmansGambitCore.js";
 import { DEFAULT_LOGIC_DIVE_PROMPT } from "../vfx/logicDiveCore.js";
 import { DEFAULT_PSYCHE_TAXI_PROMPT } from "../vfx/psycheTaxiCore.js";
+import { DEFAULT_AI_MINIGAME_TEMPLATE, DEFAULT_AI_REBUTTAL_TEMPLATE } from "../trial/aiMinigames.js";
 export const extensionName = "danganronpa-extension";
 
 function normalizeWebExtensionPath(pathname = "") {
@@ -213,6 +214,12 @@ export const defaultSettings = {
     closingExplainMode: "self-note",
     closingExplainAsk: true,
     closingNoteReplies: 3,
+    // AI-started minigames (trial/aiMinigames.js): off by default; at least
+    // this many AI replies between two; the player's thought before one
+    // ("generic" built-in lines or "ai"-written).
+    aiMinigamesEnabled: false,
+    aiMinigameCooldown: 4,
+    aiMinigameThoughtLines: "generic",
     // The pull-in to the player after a debate, a showdown or the Closing Argument is won.
     pullInShot: true,
     talentImagesForAnalysis: false,
@@ -499,6 +506,8 @@ Don't use it at any other time.`,
     // How the AI marks adding or breaking a regulation (sent with the story
     // markers), and the hidden check for violations it didn't mark.
     markerRules: DEFAULT_RULE_MARKER_TEMPLATE,
+    aiMinigames: DEFAULT_AI_MINIGAME_TEMPLATE,
+    aiRebuttal: DEFAULT_AI_REBUTTAL_TEMPLATE,
     ruleBreakCheck: DEFAULT_RULE_CHECK_TEMPLATE,
     ruleBreakLight: DEFAULT_RULE_BREAK_LIGHT_TEMPLATE,
     ruleBreakGrave: DEFAULT_RULE_BREAK_GRAVE_TEMPLATE,

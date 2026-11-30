@@ -5,7 +5,7 @@ import { attachCursorSway } from "../vfx/cursorSway.js";
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
-import { playRefuteSequence, preloadRefuteAssets, playVStamp } from "../vfx/nsdRefute.js";
+import { playRefuteSequence, preloadRefuteAssets, playVStamp, playShatterWord } from "../vfx/nsdRefute.js";
 import { playMpdTitle } from "../vfx/mpdTitle.js";
 import { createVPointMarker } from "../vfx/vPointMarker.js";
 import { SILENCER_BONUS_MS, WHITE_NOISE_SHOT_PENALTY_MS, adjustedDuration, popTimeDelta } from "./debateTime.js";
@@ -15,6 +15,7 @@ import { parseScenarioText, normalizeScenario } from "../vfx/rebuttalShowdownCor
 import { buildSolvePrompt, parseSolution, isCorrectShot, matchBullet, buildPlanPrompt, parsePlan } from "./debateSolution.js";
 import { WRONG_REPLY_LINES, WRONG_SELF_LINES, LOOP_ASIDE_LINES, SILENCE_REPLY_LINES, SILENCE_SELF_LINES, createPicker, parseReactionLines, parseLoopAsides } from "./debateLines.js";
 import { createNsdText3d } from "./nsdText3d.js";
+import { pickThoughtLine, buildThoughtLinePrompt, cleanThoughtLine } from "./aiMinigames.js";
 import { mountTrialSkin } from "./trialSkin.js";
 import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
 import { pickIntro, INTRO_NAMES, INTRO_LABELS } from "./cameraShots.js";
@@ -181,6 +182,14 @@ export function createTrialManager(deps) {
     let nsdShowingKey = null;           // key of the NSD statement on screen
     let lastHitWeakPoint = null;
     let rebuttalPromptActive = false;
+    // What the explanation step is for: 'debate' (a Non-Stop / Mass Panic
+    // Debate) or 'rebuttal' (a Rebuttal Showdown's Truth Blade).
+    let explanationSource = 'debate';
+    // AI-started minigames: the protagonist has just asserted something, so
+    // the next reply may have someone object (a Rebuttal Showdown). Opened
+    // by the debate's explanation or the message after a minigame's answer.
+    let assertionWindow = null;     // { text, source } | null
+    let pendingMinigameAssertion = null; // a minigame's answer, waiting for the player's next message
     let persistentDebateHistory = [];
     // Escape backs out of a Non-Stop / Mass Panic Debate. The debate history
     // and phase from before it started are put back (index.js restores
@@ -8248,6 +8257,7 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
     }
 
     function showExplanationUI(bullet, refutedText, mode = 'refute') {
+        explanationSource = 'debate';
         lastHitBullet = bullet;
         lastHitWeakPoint = refutedText;
 
@@ -8276,6 +8286,12 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         console.log(`[Dangan][Trial] onMessageSent: state=${currentState}, rebuttalPromptActive=${rebuttalPromptActive}`);
         
         if (currentState !== TrialPhases.TRUTH_BULLET_EXPLANATION) {
+            // The player's message after a minigame's answer is their assertion.
+            if (pendingMinigameAssertion && trialActive) {
+                const said = String(text || '').trim();
+                assertionWindow = { text: said ? `${pendingMinigameAssertion} ("${said.slice(0, 300)}")` : pendingMinigameAssertion, source: 'minigame' };
+                pendingMinigameAssertion = null;
+            }
             if (rebuttalPromptActive) {
                 console.log('[Dangan][Trial] Clearing stale rebuttal prompt.');
                 const ctx = window.SillyTavern?.getContext?.();
@@ -8289,6 +8305,13 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         }
 
         console.log(`[Dangan][Trial] Processing rebuttal explanation... (Perjury: ${lastHitWasPerjury})`);
+        pendingMinigameAssertion = null;
+        // A debate's conclusion can be doubted (a Rebuttal Showdown); a
+        // showdown's own Truth Blade isn't, so showdowns don't chain.
+        const opensWindow = explanationSource === 'debate' && !!extensionSettings?.[extensionName]?.aiMinigamesEnabled;
+        assertionWindow = opensWindow
+            ? { text: `Using "${lastHitBullet?.title || ''}" against "${lastHitWeakPoint}": ${String(text || '').trim().slice(0, 400)}`, source: 'debate' }
+            : null;
         const notif = document.getElementById('dangan-trial-rebuttal-notif');
         if (notif) notif.remove();
 
@@ -8309,7 +8332,7 @@ ${perjuryNote}
 
 ${lastHitConfirmed ? `THIS REBUTTAL IS CORRECT: it is the debate's intended answer${lastHitReason ? ` (${lastHitReason})` : ''}.
 RULES:
-1. Do not doubt or reject it. React to the player's explanation with the characters accepting the point.
+1. ${opensWindow ? 'The trial accepts the point, though one stubborn character may still refuse to (see REBUTTAL SHOWDOWN). Otherwise react' : 'Do not doubt or reject it. React'} to the player's explanation with the characters accepting the point.
 2. If the player's wording is vague, characters may fill in the missing logic themselves.
 3. Move the trial forward from this contradiction, in character, with Danganronpa trial momentum.
 ` : `JUDGMENT RULES:
@@ -9593,6 +9616,8 @@ RULES:
         applyStanding(false);
         persistentDebateHistory = [];
         trialActive      = false;
+        assertionWindow = null;
+        pendingMinigameAssertion = null;
         debateSeatingPlan = null;
         currentDebateSolution = null;
         lastHitConfirmed = false;
@@ -9637,6 +9662,8 @@ RULES:
         console.log(`[Dangan][Trial] Suspending trial for ${key} at ${entry.currentTrialState}.`);
 
         trialActive = false;
+        assertionWindow = null;
+        pendingMinigameAssertion = null;
         debateSeatingPlan = null;
         applyStanding(false);
         unmountTrialAesthetic();
@@ -9680,6 +9707,8 @@ RULES:
 
         // Always reset — prevents stale trialActive from a previous chat leaking in
         trialActive = false;
+        assertionWindow = null;
+        pendingMinigameAssertion = null;
         unmountTrialAesthetic();
         currentState = TrialPhases.IDLE;
         persistentDebateHistory = [];
@@ -10355,6 +10384,89 @@ RULES:
         }
     }
 
+    // ── AI-started minigames ─────────────────────────────────────────────
+    // Before a minigame the AI started: the camera goes to the player's
+    // character and their thought shows in the text box (nothing is sent
+    // to the chat), as the games do ("...The murder weapon. If I can just
+    // point that out..."). Generic or AI-written (aiMinigameThoughtLines).
+    async function writeMinigameThought({ id, focus }) {
+        if (lineSource('aiMinigameThoughtLines') === 'ai') {
+            const recent = getContextMessagesForTrial()
+                .slice(-6)
+                .map(m => `${m.isUser ? playerDisplayName() : m.name}: ${m.text}`)
+                .join('\n');
+            const prompt = buildThoughtLinePrompt({ id, focus, player: playerDisplayName(), recent });
+            try {
+                const out = await Promise.race([
+                    generateDebateWithConfiguredSource(getNsdLineSource(), prompt, { maxTokens: 80, temperature: 0.85 }, 'nsdLineSource'),
+                    new Promise(r => setTimeout(() => r(null), 7000)),
+                ]);
+                const line = cleanThoughtLine(out);
+                if (line) return line;
+            } catch (err) {
+                console.warn('[Dangan][Trial] minigame thought failed:', err);
+            }
+        }
+        return pickThoughtLine(id, focus);
+    }
+
+    async function playMinigameLeadIn({ id, focus = '' } = {}) {
+        if (!trialActive) return;
+        const line = await writeMinigameThought({ id, focus });
+        beginCutscene();
+        try {
+            cutToPlayer();
+            if (!gcp3d) void setCastExpression(getPlayerName(), thinkingLabels());
+            await sayLine(playerDisplayName(), asThought(line));
+        } finally {
+            restoreCastExpressions();
+            endCutscene();
+        }
+    }
+
+    // The cut into an AI-started Rebuttal Showdown: after the objector's
+    // interjection, the screen shatters (no word on it).
+    async function playRebuttalInterruptShatter() {
+        try {
+            await playShatterWord({
+                text: '',
+                tint: 'green',
+                snapshot: gcp3d ? () => gcp3d.snapshot?.() ?? null : null,
+                playSfx: (key) => playSfx?.(key),
+            });
+        } catch (err) {
+            console.warn('[Dangan][Trial] rebuttal shatter failed:', err);
+        }
+    }
+
+    // Starts a trial activity as its Trial Panel button would.
+    function launchActivity(kind, params = {}) {
+        document.getElementById('dangan-trial-pre-debate-notif')?.remove();
+        const fn = {
+            question_time: onStartQuestionTime,
+            question_truth: onStartQuestionTruth,
+            mind_mine: onStartMindMine,
+            hangmans_gambit: onStartHangmansGambit,
+            rebuttal: onStartRebuttalShowdown,
+        }[kind];
+        if (typeof fn !== 'function') return null;
+        if (kind === 'rebuttal') return fn({ playerName: getPlayerName(), ...params });
+        return fn(params);
+    }
+
+    // The assertion window (see assertionWindow above).
+    function noteMinigameAnswer(assertion) {
+        if (!trialActive || !assertion) return;
+        pendingMinigameAssertion = String(assertion);
+    }
+
+    // The AI may write a showdown in: dead, silenced and missing characters
+    // can't object, and neither can the player or the hosts.
+    function getObjectorPool() {
+        const me = String(getPlayerName() || '').trim().toLowerCase();
+        return getDebateSpeakerPool().filter(n => String(n).trim().toLowerCase() !== me && !isMonokuma(n));
+    }
+
     // The AI writes the opponent's two rounds from the trial so far. null on failure.
     async function buildRebuttalScenario({ opponentName } = {}) {
         if (
@@ -10434,6 +10546,7 @@ RULES:
         lastHitWasPerjury = false;
         lastHitConfirmed = !!confirmed;
         lastHitReason = confirmed ? String(reason || '') : '';
+        explanationSource = 'rebuttal';
         setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
         // The showdown's split screen is still up: the pull-in plays once
         // resumeAfterActivity() brings the courtroom back.
@@ -11611,6 +11724,8 @@ RULES:
         onTalkLine,
         start: () => {
             trialActive = true;
+            assertionWindow = null;
+            pendingMinigameAssertion = null;
             clearSegments();
             mountTrialAesthetic();
             setState(TrialPhases.PRE_DEBATE);
@@ -11686,6 +11801,13 @@ RULES:
         playRefuteForMinigame,
         buildRebuttalScenario,
         beginTruthBladeExplanation,
+        playMinigameLeadIn,
+        playRebuttalInterruptShatter,
+        launchActivity,
+        noteMinigameAnswer,
+        getObjectorPool,
+        getAssertionWindow: () => (trialActive && assertionWindow ? { ...assertionWindow } : null),
+        closeAssertionWindow: () => { assertionWindow = null; },
         resolveRebuttalAnswer,
         playPullInToPlayer,
         playRebuttalSilenceScene: ({ opponentName, statement, weakText, onHurt, focus } = {}) =>

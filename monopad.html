@@ -1991,6 +1991,47 @@
                             <option value="v3">Danganronpa V3</option>
                         </select>
                     </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">AI starts minigames</span>
+                            <div class="settings-note">During Class Trials, the AI can start Question Time, Question Truth, Mind Mine and Hangman's Gambit when the story calls for it: the camera goes to your character, you hear their thought, and the minigame begins. Right after you assert something (explaining a debate's contradiction, or the message after a minigame's answer), someone who doubts you can cut in: their interjection, the screen shatters, and a Rebuttal Showdown begins.</div>
+                        </div>
+                        <button type="button" class="settings-toggle" data-setting="aiMinigamesEnabled"></button>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_ai_minigame_cooldown">AI replies between minigames</label>
+                            <div class="settings-note">The AI can start a minigame only after at least this many of its replies since the last one (1–20). Rebuttal Showdowns don't wait for this; they only follow your assertions.</div>
+                        </div>
+                        <input id="dangan_ai_minigame_cooldown" class="settings-select" type="number" min="1" max="20" step="1" />
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_ai_minigame_thought_lines">Your thought before a minigame</label>
+                            <div class="settings-note">What your character thinks in the text box just before an AI-started minigame ("...The murder weapon. If I can just point that out..."). Nothing is sent to the chat.</div>
+                        </div>
+                        <select id="dangan_ai_minigame_thought_lines" class="settings-select">
+                            <option value="generic">Generic lines</option>
+                            <option value="ai">AI-written</option>
+                        </select>
+                    </div>
+                    <div class="settings-item">
+                        <details class="settings-prompt-editor">
+                            <summary class="settings-prompt-summary">EDIT AI MINIGAME INSTRUCTIONS</summary>
+                            <div class="settings-prompt-body">
+                                <div class="settings-prompt-help">MINIGAMES (sent during Class Trials, once the cooldown has passed). <code>{{player}}</code> is your character</div>
+                                <textarea class="settings-prompt-textarea" data-setting="aiMinigamePromptTemplate" data-template-key="aiMinigames" rows="8" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="aiMinigamePromptTemplate" data-template-key="aiMinigames">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">REBUTTAL SHOWDOWN (sent for the one reply after you assert something). <code>{{player}}</code>, <code>{{assertion}}</code>, <code>{{cast}}</code> (who can object)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="aiRebuttalPromptTemplate" data-template-key="aiRebuttal" rows="6" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="aiRebuttalPromptTemplate" data-template-key="aiRebuttal">RESET TO DEFAULT</button>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
                 </div>
                 <div class="settings-group">
                     <div class="settings-group-title">Debates</div>

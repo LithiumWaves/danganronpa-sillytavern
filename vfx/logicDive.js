@@ -11,16 +11,15 @@
 //   squares spinning with the speed; bottom-right the LIFE heart in magenta
 //   pixels; the question on a plate under the timer while it's asked;
 // - at the end DIVE RESULTS (each question and its answer), the player's eyes
-//   on a blue speed-line band, a burst of light, then the screen shatters
-//   and "Complete!" is painted on in the Non-Stop Debate's brush lettering.
+//   on a blue speed-line band, a burst of light, then the GOT IT banner the
+//   other minigames end on.
 //
 // Controls: ←/→ (A/D) steer round the tube, Space (or ↑/W) jumps, Shift (or
 // ↓/S) brakes. Touch: ◀ ▶ JUMP BRAKE. Escape backs out.
 
 import { promptMinigameTutorial, destroyMinigameGuideUi } from "../core/onboarding/minigameGuides.js";
 import { beginMinigame } from "../core/skip/skipRegistry.js";
-import { HG_EFFECTS_CSS } from "./hangmansGambit.js";
-import { playShatterWord, ensureBrushFont } from "./nsdRefute.js";
+import { HG_EFFECTS_CSS, showHangmanGotItBanner } from "./hangmansGambit.js";
 import { createLogicDiveScene } from "./logicDiveScene.js";
 import {
     buildCourse, createRider, stepRider, respawn, respawnPoint, sectorOf, fmtDiveTime, hazardAt, sectionAt, edgeLimit,
@@ -206,6 +205,8 @@ export function createLogicDiveController({
         document.getElementById(LD_ID)?.remove();
         document.getElementById(LD_STYLE)?.remove();
         document.getElementById("hg-damage-flash")?.remove();
+        document.getElementById("dangan-hg-banner")?.remove();
+        document.getElementById("dangan-hg-prefill")?.remove();
         destroyMinigameGuideUi();
         document.body.classList.remove("hg-shaking");
     }
@@ -216,7 +217,6 @@ export function createLogicDiveController({
     async function run({ questions = [], time = DEFAULT_TIME_S, life = DEFAULT_LIFE, physics = {}, seed = null, tutorial = true } = {}) {
         destroy();
         pauseDynamicAudio?.();
-        ensureBrushFont(); // for "Complete!" at the end
         const qs = (questions && questions.length ? questions : SAMPLE_QUESTIONS).slice(0, 3);
         const course = buildCourse({ questions: qs, seed: seed ?? ((Date.now() & 0xffff) + 1) });
         const time0 = Math.max(20, Number(time) || DEFAULT_TIME_S) * 1000;
@@ -495,7 +495,7 @@ export function createLogicDiveController({
                 stopLoop();
                 fadeBgm(900);
                 await showEyes();
-                await showComplete();
+                await showGotIt();
                 awardMonocoins?.(Math.max(5, 5 + lifeLeft * 2), "logic dive complete");
                 resumeDynamicAudio?.();
                 overlay.style.transition = "opacity 380ms ease";
@@ -549,20 +549,12 @@ export function createLogicDiveController({
                 setTimeout(() => burst.remove(), 500);
             }
 
-            // COMPLETE!: the Non-Stop Debate's ending. The tube shatters
-            // into glass pieces carrying the frame, then "Complete!" is
-            // painted on in the same brush lettering as the debate's "Break".
-            async function showComplete() {
-                const playSfx = (name) => {
-                    if (name === "screenbreak") new Audio(`${extensionFolderPath}/assets/sfx/trial/screenbreak.mp3`).play().catch(() => {});
-                };
-                const done = playShatterWord({ text: "Complete!", size: "min(17vw,30vh)", snapshot: () => scene.snapshot(), playSfx, hold: 400 });
-                // The shatter layer now shows the frozen frame; behind it, go black
-                // so nothing of the tube shows as it fades out.
-                await wait(50);
+            // GOT IT, as every other minigame ends. The tube goes black
+            // behind the band so nothing of it shows as it fades out.
+            async function showGotIt() {
                 overlay.style.background = "#000";
                 overlay.querySelector(".ld-stage")?.style.setProperty("visibility", "hidden");
-                await done;
+                await showHangmanGotItBanner({ extensionFolderPath, getPlayerSpriteUrl });
             }
 
             function onAbort() {
