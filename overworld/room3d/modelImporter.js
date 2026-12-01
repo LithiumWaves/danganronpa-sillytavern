@@ -16,11 +16,15 @@
 //   - thousands of small objects are merged into one mesh per material and
 //     part (floor / furniture / walls / ceiling), tagged userData.part so the scene can
 //     play the game's "room assembles" entrance and raycasts stay cheap
+//   - the drop-shadow cards behind signs (nameplates, chimes) become dark
+//     see-through silhouettes, as the game draws them, instead of a second
+//     copy of the sign (dropShadows.js)
 
 import { loadThreeImport, loadThree } from '../../vfx/threeLoader.js';
 import { openZip, baseName } from './zipReader.js';
 import { detectUpAxis, estimateScale, estimateUnitsPerMeter, guessIsHallway, modelNameFromFile } from './modelMeta.js';
 import { putModel, getModel, newModelId, deleteWalkGrids } from './modelStore.js';
+import { findDropShadows } from './dropShadows.js';
 
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', gif: 'image/gif', webp: 'image/webp', tga: 'image/x-tga', dds: 'image/vnd-ms.dds' };
 const extOf = (n) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] || '').toLowerCase();
@@ -30,7 +34,7 @@ const extOf = (n) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] || '').toLowerCase();
 // convention, washes the game's deep shading out. Kept as a knob.
 export const COLOR_GAIN = 1.0;
 // Bump when processing changes, so the settings can offer to re-process.
-export const PROCESS_VERSION = 3;
+export const PROCESS_VERSION = 4;
 
 // Does this image have any meaningfully transparent pixels? Sampled small.
 function hasAlpha(image) {
@@ -187,8 +191,26 @@ function piecesOf(THREE, mesh, gain) {
     return out;
 }
 
+const SHADOW_SUFFIX = '_shadow';
+function shadowMaterial(THREE, name, map) {
+    return new THREE.MeshBasicMaterial({
+        name: name.endsWith(SHADOW_SUFFIX) ? name : `${name}${SHADOW_SUFFIX}`,
+        map,
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+    });
+}
+
 function unlitMaterial(THREE, m, alphaCache) {
     const map = m?.map || null;
+    // Already a drop shadow (a stored model being re-processed): keep it one.
+    if (String(m?.name || '').endsWith(SHADOW_SUFFIX)) {
+        if (map) map.colorSpace = THREE.SRGBColorSpace;
+        return shadowMaterial(THREE, m.name, map);
+    }
     let cut = !!m?.alphaMap || (m?.opacity ?? 1) < 1 || !!m?.transparent || (m?.alphaTest || 0) > 0;
     if (map?.image) {
         if (!alphaCache.has(map.image)) alphaCache.set(map.image, hasAlpha(map.image));
@@ -285,17 +307,30 @@ export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) 
     const out = new THREE.Group();
     out.name = 'room';
     let meshes = 0;
-    for (const { material, part, geoms } of buckets.values()) {
-        const merged = geoms.length === 1 ? geoms[0] : mergeGeometries(geoms, false);
-        if (!merged) continue;
-        geoms.forEach(g => { if (g !== merged) g.dispose(); });
-        merged.computeBoundingBox();
-        merged.computeBoundingSphere();
-        const mesh = new THREE.Mesh(merged, material);
+    let shadows = 0;
+    const shadowMats = new Map();
+    const addMesh = (geometry, material, part) => {
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geometry, material);
         mesh.name = `${material.name || 'mat'}_${part}`;
         mesh.userData.part = part;
         out.add(mesh);
         meshes++;
+    };
+    for (const { material, part, geoms } of buckets.values()) {
+        const merged = geoms.length === 1 ? geoms[0] : mergeGeometries(geoms, false);
+        if (!merged) continue;
+        geoms.forEach(g => { if (g !== merged) g.dispose(); });
+        const mask = material.name?.endsWith(SHADOW_SUFFIX) ? null : findDropShadows(merged.attributes.position.array, u);
+        const nShadow = mask ? mask.reduce((a, b) => a + b, 0) : 0;
+        if (!nShadow) { addMesh(merged, material, part); continue; }
+        const [solid, shade] = splitByMask(THREE, merged, mask);
+        merged.dispose();
+        if (solid) addMesh(solid, material, part);
+        if (!shadowMats.has(material)) shadowMats.set(material, shadowMaterial(THREE, material.name || 'mat', material.map));
+        addMesh(shade, shadowMats.get(material), part);
+        shadows += nShadow;
     }
     const outBox = new THREE.Box3().setFromObject(out);
     return {
@@ -308,9 +343,30 @@ export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) 
             unitsPerMeter: u,
             upAxis,
             meshes,
+            shadowTris: shadows,
             processVersion: PROCESS_VERSION,
         },
     };
+}
+
+// Two non-indexed geometries from one: triangles where mask is 0, and where
+// it is 1 (either can be null when empty).
+function splitByMask(THREE, geo, mask) {
+    const out = [new THREE.BufferGeometry(), new THREE.BufferGeometry()];
+    const counts = [0, 0];
+    for (const m of mask) counts[m]++;
+    for (const [k, attr] of Object.entries(geo.attributes)) {
+        const size = attr.itemSize * 3;
+        const arrays = counts.map(c => new Float32Array(c * size));
+        const at = [0, 0];
+        for (let t = 0; t < mask.length; t++) {
+            const w = mask[t];
+            arrays[w].set(attr.array.subarray(t * size, (t + 1) * size), at[w]);
+            at[w] += size;
+        }
+        arrays.forEach((a, i) => out[i].setAttribute(k, new THREE.Float32BufferAttribute(a, attr.itemSize)));
+    }
+    return out.map((g, i) => (counts[i] ? g : null));
 }
 
 async function exportGlb(THREE, GLTFExporter, group) {
