@@ -808,3 +808,102 @@ body.dangan-r3d-talk .dangan-r3d-chev { display: none !important; }
 .dangan-dio-block label { display: inline-flex; gap: 3px; align-items: center; font-size: 0.8em; }
 .dangan-dio-block input[type="color"] { width: 26px; height: 20px; padding: 0; border: 1px solid #555; background: none; }
 .dangan-dio-block input[type="number"] { width: 54px; }
+
+/* ── 3D diorama (Map tab › 3D DIORAMA) ───────────────────────────────── */
+#dangan-diorama {
+    position: fixed;
+    inset: 0;
+    z-index: 10050;
+    display: flex;
+    background: #0b0b0e;
+    color: #f2f2f2;
+    font-size: 14px;
+}
+.dangan-dio-side {
+    width: 320px;
+    max-width: 42vw;
+    padding: 14px;
+    box-sizing: border-box;
+    overflow-y: auto;
+    border-right: 2px solid var(--r3d-gold);
+    background: #15151a;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.dangan-dio-title { font-weight: 900; letter-spacing: 0.12em; color: var(--r3d-gold); font-size: 1.15em; }
+.dangan-dio-title span { display: block; color: #fff; font-size: 0.8em; letter-spacing: 0.06em; margin-top: 2px; }
+.dangan-dio-field { display: flex; flex-direction: column; gap: 4px; }
+.dangan-dio-field > span { font-size: 0.8em; letter-spacing: 0.08em; opacity: 0.75; }
+.dangan-dio-field select { width: 100%; }
+.dangan-dio-kind, .dangan-dio-note { font-size: 0.82em; opacity: 0.7; }
+.dangan-dio-head { font-weight: 800; letter-spacing: 0.12em; font-size: 0.82em; color: var(--r3d-gold); margin-bottom: 6px; }
+.dangan-dio-sub { font-size: 0.75em; letter-spacing: 0.1em; opacity: 0.6; margin: 8px 0 4px; text-transform: uppercase; }
+.dangan-dio-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dangan-dio-row.is-off { opacity: 0.4; pointer-events: none; }
+.dangan-dio-row label { display: inline-flex; gap: 4px; align-items: center; font-size: 0.9em; }
+.dangan-dio-check { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 0.9em; }
+.dangan-dio-door {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 3px 4px;
+    border-radius: 3px;
+}
+.dangan-dio-door.is-active { background: rgba(255, 79, 168, 0.18); }
+.dangan-dio-door.is-sub { padding-left: 22px; opacity: 0.85; }
+.dangan-dio-door.is-sub.is-selected { background: rgba(69, 224, 255, 0.15); }
+.dangan-dio-dot { width: 9px; height: 9px; border-radius: 50%; border: 2px solid #777; flex: none; }
+.dangan-dio-door.is-placed .dangan-dio-dot { background: var(--r3d-gold); border-color: var(--r3d-gold); }
+.dangan-dio-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dangan-dio-name small { margin-left: 6px; opacity: 0.6; }
+.dangan-dio-btn {
+    padding: 2px 9px;
+    border: 1px solid var(--r3d-gold);
+    border-radius: 3px;
+    background: transparent;
+    color: #fff;
+    font-size: 0.85em;
+    cursor: pointer;
+}
+.dangan-dio-btn:hover, .dangan-dio-btn:focus-visible { background: var(--r3d-gold); color: #1a1400; outline: none; }
+.dangan-dio-btn.is-primary { background: var(--r3d-gold); color: #1a1400; font-weight: 800; padding: 6px 18px; }
+.dangan-dio-foot { margin-top: auto; display: flex; justify-content: flex-end; }
+.dangan-dio-stage { position: relative; flex: 1; min-width: 0; }
+.dangan-dio-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.dangan-dio-stage.is-placing canvas { cursor: crosshair; }
+.dangan-dio-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.dangan-dio-label {
+    position: absolute;
+    left: 0;
+    top: 0;
+    padding: 2px 8px;
+    border: 1px solid var(--r3d-gold);
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.75);
+    color: var(--r3d-gold);
+    font-size: 0.8em;
+    font-weight: 700;
+    white-space: nowrap;
+    pointer-events: auto;
+    cursor: pointer;
+}
+.dangan-dio-label.is-start { border-color: #45e0ff; color: #45e0ff; pointer-events: none; }
+.dangan-dio-hint {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    padding: 5px 12px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.7);
+    font-size: 0.85em;
+    pointer-events: none;
+    max-width: calc(100% - 32px);
+    text-align: center;
+}
+.dangan-dio-hint.is-warn { color: #ff8fc6; }
+@media (max-width: 640px) {
+    #dangan-diorama { flex-direction: column-reverse; }
+    .dangan-dio-side { width: auto; max-width: none; max-height: 45vh; border-right: 0; border-top: 2px solid var(--r3d-gold); }
+}

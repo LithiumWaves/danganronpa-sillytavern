@@ -125,6 +125,11 @@ export async function openDiorama(opts) {
     let drag = null;
     let raf = 0;
     let closed = false;
+    // Drawn only when something changed, not every frame.
+    let needsDraw = true;
+    const touch = () => { needsDraw = true; };
+    for (const t of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'input', 'change', 'click', 'keydown']) root.addEventListener(t, touch, true);
+    window.addEventListener('resize', touch);
     let selectedDoor = null;
 
     // ── Model ───────────────────────────────────────────────────────────
@@ -164,7 +169,8 @@ export async function openDiorama(opts) {
         syncSide();
         rebuildMarks();
         hint.textContent = 'Drag to orbit · right-drag to pan · wheel to zoom';
-        frame();
+        touch();
+        if (!raf) frame();
     }
 
     function applyCut() {
@@ -619,11 +625,14 @@ export async function openDiorama(opts) {
         const r = stage.getBoundingClientRect();
         const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
         if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio())) {
+            needsDraw = true;
             renderer.setSize(w, h, false);
             camera.aspect = w / h;
             camera.updateProjectionMatrix();
         }
         if (!st) return;
+        if (!needsDraw) return;
+        needsDraw = false;
         const { theta, phi, r: rad, target } = orbit;
         camera.position.set(target.x + rad * Math.sin(phi) * Math.sin(theta), target.y + rad * Math.cos(phi), target.z + rad * Math.sin(phi) * Math.cos(theta));
         camera.lookAt(target);
@@ -637,6 +646,7 @@ export async function openDiorama(opts) {
     function close() {
         if (closed) return;
         closed = true;
+        window.removeEventListener('resize', touch);
         cancelAnimationFrame(raf);
         window.removeEventListener('keydown', onKey, true);
         renderer.dispose();
