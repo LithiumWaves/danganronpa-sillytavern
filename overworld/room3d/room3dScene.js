@@ -118,7 +118,6 @@ export function createRoom3d(deps) {
     let looking = null;                 // { x, y } while dragging to look
     let dragging = null;                // edit-mode group drag
     let editing = false;                // the 3D toolbar's edit state
-    let placingDoor = null;             // target pin id while placing a door
     let panLimits = { left: ROOM_PAN_YAW, right: ROOM_PAN_YAW, up: ROOM_PAN_UP, down: ROOM_PAN_DOWN };
     let baseYaw = 0;                    // a room's fixed view, which panning
     let basePitch = 0;                  //   stays near
@@ -904,7 +903,7 @@ export function createRoom3d(deps) {
     }
 
     function capture(at) {
-        if (!layer || isLocked() || editing || placingDoor || !current) return;
+        if (!layer || isLocked() || editing || !current) return;
         if (blockers()) return;
         if (!current.hallway) {
             vcur = at ? { x: at.x, y: at.y } : (vcur || { x: window.innerWidth / 2, y: window.innerHeight / 2 });
@@ -937,7 +936,6 @@ export function createRoom3d(deps) {
 
     function onPointerDown(e) {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
-        if (placingDoor && current?.hallway) { placeDoorAt(e); return; }
         if (editing) {
             looking = { x: e.clientX, y: e.clientY };
             layer.classList.add('is-looking');
@@ -1255,7 +1253,7 @@ export function createRoom3d(deps) {
     }
 
     function toggleEditing() {
-        editing = !editing; placingDoor = null;
+        editing = !editing;
         if (editing) release();
         renderUi(); wake();
     }
@@ -1400,22 +1398,19 @@ export function createRoom3d(deps) {
         const { pin, hallway, cfg } = current;
         if (editing) bar.appendChild(btn('Done', 'Stop editing the 3D view', () => toggleEditing(), 'is-on'));
         if (editing) {
-            if (hallway) {
-                bar.appendChild(btn('Start here', 'Players arriving from the map start here, facing this way', () => {
-                    cfg.spawn = { pos: player.pos.toArray(), yaw };
-                    deps.saveSettings?.();
-                    deps.toast?.('success', 'Hallway start point saved.');
+            // Doors, the start point and the ceiling are set up in the
+            // floor's 3D diorama (Map tab), not here.
+            if (deps.openDiorama) {
+                bar.appendChild(btn('Diorama…', 'Doors, start point and ceiling for this model', () => {
+                    toggleEditing();
+                    deps.openDiorama(pin);
                 }));
-                const sel = document.createElement('select');
-                sel.className = 'settings-select dangan-r3d-door-target';
-                sel.innerHTML = `<option value="">Add a door to…</option>` + (deps.getFloorPins?.(pin) || [])
-                    .map(p => `<option value="${escapeAttr(p.id)}">${escapeHtml(p.label)}</option>`).join('');
-                sel.value = placingDoor || '';
-                sel.addEventListener('change', () => {
-                    placingDoor = sel.value || null;
-                    renderUi();
-                });
-                bar.appendChild(sel);
+            }
+            if (hallway) {
+                const tip = document.createElement('span');
+                tip.className = 'dangan-r3d-edit-tip';
+                tip.textContent = 'Drag people to move them';
+                bar.appendChild(tip);
             } else {
                 bar.appendChild(btn('Save view', 'Always start this room from this spot and angle', () => {
                     cfg.camera = { pos: camera.position.toArray(), yaw, pitch };
@@ -1480,15 +1475,12 @@ export function createRoom3d(deps) {
                     spark.textContent = '?';
                     el.appendChild(spark);
                 }
-                if (editing) el.appendChild(document.createTextNode(`✕ ${door.label || target?.label || '?'}`));
-                el.title = editing ? 'Remove this door' : `Enter ${target?.label || 'room'}`;
+                if (editing) el.appendChild(document.createTextNode(door.label || target?.label || '?'));
+                el.title = editing ? 'Move or remove doors in the diorama' : `Enter ${target?.label || 'room'}`;
                 el.addEventListener('click', (e) => {
                     e.stopPropagation();
                     if (editing) {
-                        cfg.doors = cfg.doors.filter(d => d.id !== door.id);
-                        deps.saveSettings?.();
-                        renderUi();
-                        wake();
+                        if (deps.openDiorama) { toggleEditing(); deps.openDiorama(pin); }
                         return;
                     }
                     if (activeDoor?.id === door.id) enterDoor(door);
@@ -1497,42 +1489,12 @@ export function createRoom3d(deps) {
             }
             const hint = document.createElement('div');
             hint.className = 'dangan-r3d-hint';
-            hint.textContent = placingDoor ? 'Click a wall to place the door.'
-                : 'WASD walk · Mouse look · E talk / enter · Tab map · H help';
+            hint.textContent = 'WASD walk · Mouse look · E talk / enter · Tab map · H help';
             ui.appendChild(hint);
-            if (!placingDoor) showHint();
+            showHint();
         }
         updateDoorLabels();
         updateCursorUi();
-    }
-
-    function placeDoorAt(e) {
-        const ndc = new THREE.Vector2(e.clientX / window.innerWidth * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
-        const r = ray();
-        r.setFromCamera(ndc, camera);
-        const hit = r.intersectObject(current.model, true)[0];
-        if (!hit) return;
-        // The door's normal is the wall's, turned to face the player (into
-        // the hallway), so leaving the room puts you a step out from it.
-        const fn = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3();
-        const n = new THREE.Vector2(fn.x, fn.z);
-        const toCam = new THREE.Vector2(camera.position.x - hit.point.x, camera.position.z - hit.point.z);
-        if (n.lengthSq() < 1e-4) n.copy(toCam);
-        if (n.dot(toCam) < 0) n.negate();
-        n.normalize();
-        const c = nearestCell(current.grid, hit.point.x, hit.point.z);
-        const target = deps.getPinById?.(placingDoor);
-        current.cfg.doors.push({
-            id: `door${Date.now().toString(36)}`,
-            pos: [hit.point.x, c ? c[1] : player.pos.y, hit.point.z],
-            normal: [n.x, n.y],
-            targetPinId: placingDoor,
-            label: target?.label || '',
-        });
-        deps.saveSettings?.();
-        placingDoor = null;
-        renderUi();
-        wake();
     }
 
     // The door you can go through: close, and roughly in front of you.
@@ -1873,4 +1835,3 @@ export function createRoom3d(deps) {
 function escapeHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-const escapeAttr = escapeHtml;

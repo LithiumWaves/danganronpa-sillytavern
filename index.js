@@ -675,8 +675,8 @@ function getRoom3dLayer() {
         saveSettings: saveSettingsDebounced,
         getPinById: (id) => everyPin().find(p => p.id === id) || null,
         // Rooms on the hallway's floor: where its doors can lead.
-        getFloorPins: (hub) => everyPin().filter(p => p.type === "room" && p.id !== hub.id
-            && p.areaKey === hub.areaKey && p.floorKey === hub.floorKey && !p._generated),
+        getFloorPins: (hub) => room3dDoorTargets(hub).map(t => t.pin),
+        openDiorama: (pin) => openFloorDiorama(pin.areaKey, pin.floorKey, pin.id),
         onEnterDoor: (pin) => {
             if (isMovementBlocked()) return;
             if (mapPanelController.isPinLocked?.(pin)) {
@@ -721,6 +721,57 @@ function getRoom3dLayer() {
         toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 6000 }),
     });
     return room3dLayer;
+}
+
+// Where a hallway's doors may lead: every room on its floor (dorm rooms
+// included), with the ways off the floor (stairs, the Inn's door) apart and
+// named by where they go.
+function room3dDoorTargets(hall) {
+    const all = mapPanelController?.getEveryPin?.() || [];
+    const areas = mapPanelController?.getAllAreas?.() || [];
+    const floorLabel = (p) => {
+        const area = (Array.isArray(areas) ? areas : Object.values(areas)).find(a => (a.key || a.areaKey) === p.areaKey);
+        return area?.floors?.find(f => f.key === p.floorKey)?.label || p.floorKey;
+    };
+    return all
+        .filter(p => p.type === "room" && p.id !== hall.id && !p.hidden && p.areaKey === hall.areaKey && p.floorKey === hall.floorKey)
+        .map(p => {
+            const partner = mapPanelController.getTransitionPartner?.(p);
+            if (partner) return { pin: p, group: "exit", note: `→ ${floorLabel(partner)}` };
+            return { pin: p, group: "room", note: "" };
+        })
+        .sort((a, b) => String(a.pin.label || "").localeCompare(String(b.pin.label || "")));
+}
+
+// The Map tab's 3D diorama for a floor (overworld/room3d/diorama.js).
+async function openFloorDiorama(areaKey, floorKey, pinId = null) {
+    if (!mapPanelController) return;
+    const all = mapPanelController.getEveryPin?.() || [];
+    const onFloor = all.filter(p => p.areaKey === areaKey && p.floorKey === floorKey && p.type === "room" && !p.hidden);
+    const modelPins = onFloor.filter(p => p.model);
+    // Open on the floor's 3D hallway: what its rooms open onto.
+    let hall = null;
+    for (const p of onFloor) {
+        hall = mapPanelController.getHallwayFor?.(p) || null;
+        if (hall && hall.areaKey === areaKey && hall.floorKey === floorKey) break;
+        hall = null;
+    }
+    const areas = mapPanelController.getAllAreas?.() || [];
+    const area = (Array.isArray(areas) ? areas : Object.values(areas)).find(a => (a.key || a.areaKey) === areaKey);
+    const floorLabel = area?.floors?.find(f => f.key === floorKey)?.label || floorKey;
+    const { openDiorama } = await import("./overworld/room3d/diorama.js");
+    await openDiorama({
+        extensionFolderPath,
+        getSettingsRoot: () => (extension_settings[extensionName] ??= {}),
+        saveSettings: saveSettingsDebounced,
+        floorLabel,
+        modelPins,
+        initialPinId: pinId || hall?.id || modelPins[0]?.id,
+        doorTargets: room3dDoorTargets,
+        onChanged: () => { room3dLayer?.refreshUi?.(); },
+        onClose: () => { if (room3dLayer?.isActive?.()) room3dLayer.refresh?.(); },
+        toast: (type, msg) => toastr[type]?.(msg, "3D diorama", { timeOut: 6000 }),
+    });
 }
 
 // ── Group events ─────────────────────────────────────────────────────────────
@@ -15628,6 +15679,7 @@ jQuery(async () => {
                 saveSettings: saveSettingsDebounced,
                 getDormResidents,
                 isNight: () => ensureTimeTrackerState().phase === TIME_PHASE_NIGHT,
+                onOpenDiorama: ({ areaKey, floorKey }) => openFloorDiorama(areaKey, floorKey),
                 uploadImage: async (dataUrl, options) => {
                     await sillyTavernReady;
                     return uploadDataUrlImage(dataUrl, options);

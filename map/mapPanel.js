@@ -70,7 +70,7 @@ function getFloorByKey(areaKey, floorKey) {
     return area.floors.find(floor => floor.key === floorKey) || null;
 }
 
-export function createMapPanelController({ extensionFolderPath, getItemsPanelController, playSfx, getSfx, getSetting, onWalkStep, onTrialStartRequest, getTruthBulletByLocationId, navigateToTruth, onMachineOpen, onMachineClose, onReshuffleCharacters, playShopTrack, stopShopTrack, fetchBgmPaths, playBgmPath, getSettingsRoot, saveSettings, uploadImage, getDormResidents, isNight }) {
+export function createMapPanelController({ extensionFolderPath, getItemsPanelController, playSfx, getSfx, getSetting, onWalkStep, onTrialStartRequest, getTruthBulletByLocationId, navigateToTruth, onMachineOpen, onMachineClose, onReshuffleCharacters, playShopTrack, stopShopTrack, fetchBgmPaths, playBgmPath, getSettingsRoot, saveSettings, uploadImage, getDormResidents, isNight, onOpenDiorama }) {
     const state = {
         area: "hopes_peak",
         floor: "floor_1",
@@ -1699,6 +1699,10 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
             // Select first by default
             $grid.find(".map-pins-icon-btn").first().addClass("selected");
         }
+
+        $panel.off("click.pinsDiorama").on("click.pinsDiorama", ".map-pins-3d-diorama", () => {
+            onOpenDiorama?.({ areaKey: state.area, floorKey: state.floor });
+        });
 
         $panel.off("click.pinsIconBtn").on("click.pinsIconBtn", ".map-pins-icon-btn", function () {
             $panel.find(".map-pins-icon-btn.selected").removeClass("selected");
