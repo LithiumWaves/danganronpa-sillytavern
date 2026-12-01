@@ -1,5 +1,5 @@
 import { DEFAULT_HUB_PIN_IDS, DEFAULT_PINS } from "./defaultPins.js";
-import { INN_DORM_SLOTS, assignDormSlots, findDormCorridor, buildDormPins, describeFloorExit, diffDormEdits, findFloorHub, findRedundantDefaultHubs, getAutoLinkedPins } from "./mapLinks.js";
+import { INN_DORM_SLOTS, isTransitionPin, findTransitionPartner, findPinParent, findHallwayFor, assignDormSlots, findDormCorridor, buildDormPins, describeFloorExit, diffDormEdits, findFloorHub, findRedundantDefaultHubs, getAutoLinkedPins } from "./mapLinks.js";
 import { mergePins, splitPins } from "./mapStorage.js";
 
 function assert(cond, msg) {
@@ -123,6 +123,32 @@ function run() {
         { areaKey: "jabberwock_island", floorKey: "floor_1" },
         { areaKey: "jabberwock_island", floorKey: "pier_cottages" }, areas);
     assert(islandExit?.direction === "door" && islandExit.text === "JABBERWOCK ISLAND · PIER COTTAGES", "unnumbered floors are doors");
+
+    // Transition pins sit inside their floor's corridor; the Inn's Door (its
+    // floor's hub) sits in the Dorm Corridor.
+    {
+        const s12 = byId("hopes_peak", "floor_1", "1f_to_2f");
+        const s21 = byId("hopes_peak", "floor_2", "2f_to_1f");
+        const c1 = byId("hopes_peak", "floor_1", "corridor_f1");
+        const c2 = byId("hopes_peak", "floor_2", "corridor_f2");
+        const toInn = byId("hopes_peak", "floor_1", "1f_to_inn");
+        const dormHall = byId("hopes_peak", "inn_floor_1", "dorm_hallway");
+        const cafe = byId("hopes_peak", "inn_floor_1", "cafeteria");
+        assert(isTransitionPin(s12) && isTransitionPin(door) && !isTransitionPin(c1) && !isTransitionPin(cafe), "transition pins recognised");
+        assert(findTransitionPartner(s12, pins) === s21 && findTransitionPartner(s21, pins) === s12, "stairs pair up");
+        assert(findTransitionPartner(toInn, pins) === door && findTransitionPartner(door, pins) === toInn, "Inn door pairs with 1F to INN");
+        assert(findTransitionPartner(c1, pins) === null, "a corridor has no partner");
+        assert(findPinParent(s12, pins) === c1 && findPinParent(s21, pins) === c2, "stairs sit in their corridor");
+        assert(findPinParent(door, pins) === dormHall, "the Inn's Door sits in the Dorm Corridor");
+        assert(findPinParent(cafe, pins) === null, "an ordinary room has no parent");
+        assert(findPinParent({ ...cafe, parentId: c1.id }, pins) === c1, "an explicit parentId wins");
+        // 3D hallways: the first room on the way out that has a model.
+        const has = (set) => (p) => set.includes(p);
+        assert(findHallwayFor(cafe, pins, has([dormHall])) === dormHall, "Inn rooms exit through the Door to the Dorm Corridor's model");
+        assert(findHallwayFor(cafe, pins, has([door])) === door, "a hub with its own model is used as is");
+        assert(findHallwayFor(cafe, pins, has([])) === null, "no model, no hallway");
+        assert(findHallwayFor(s12, pins, has([c1])) === c1, "stairs open onto their corridor");
+    }
 
     console.log("mapLinks tests passed");
 }

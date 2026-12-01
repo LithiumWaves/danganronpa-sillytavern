@@ -1,5 +1,5 @@
 import { DEFAULT_HUB_PIN_IDS, DEFAULT_PINS, isClosedAtNight } from "./defaultPins.js";
-import { DORM_AREA_KEY, DORM_FLOOR_KEY, DORM_HUB_ID, assignDormSlots, findDormCorridor, findFloorHub, buildDormPins, describeFloorExit, diffDormEdits, findDefaultPinHubs, findPinHubs, findRedundantDefaultHubs, getAutoLinkedPins } from "./mapLinks.js";
+import { DORM_AREA_KEY, DORM_FLOOR_KEY, DORM_HUB_ID, assignDormSlots, findDormCorridor, findFloorHub, buildDormPins, describeFloorExit, diffDormEdits, findDefaultPinHubs, findPinHubs, findRedundantDefaultHubs, getAutoLinkedPins, isTransitionPin, findTransitionPartner, findPinParent, findHallwayFor } from "./mapLinks.js";
 import { getFloorUnlockChapter, isFloorLocked, isStoryPin, listCustomFloors, mergePins, migrateLegacyMapStorage, pinInScope, resolveFloorImageSrc, scopeAreaKeys, scopeAreas, setFloorUnlockChapter, splitPins } from "./mapStorage.js";
 import { buildCustomArea } from "../core/title/titleMapSetup.js";
 import { findBackgroundElement } from "../core/media/findBackground.js";
@@ -459,6 +459,20 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         if (!pin?.areaKey || !pin?.floorKey) return null;
         const hub = findFloorHub(getAllPins(), pin.areaKey, pin.floorKey);
         return hub && hub.id !== pin.id ? hub : null;
+    }
+
+    // Transition pins (stairs, the Inn's door): the other end, and the pin
+    // they sit inside (3D shows them as a door in that pin's hallway).
+    function getTransitionPartner(pin) {
+        return isTransitionPin(pin) ? findTransitionPartner(pin, getAllPins()) : null;
+    }
+    function getPinParent(pin) {
+        return findPinParent(pin, getAllPins());
+    }
+    // The 3D hallway a room opens onto (the first pin on its way out with a
+    // model), or null.
+    function getHallwayFor(pin) {
+        return findHallwayFor(pin, getAllPins());
     }
 
     // Every chapter-gated floor in this save's scope, with its chapter.
@@ -1984,6 +1998,14 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                 return `<label class="map-pin-edit-conn-row"><input type="checkbox" class="map-pin-edit-via" value="${escapeHtml(p.locationId)}"${chk}> ${escapeHtml(label)}</label>`;
             }).join('');
 
+            // "Inside of": the pin this one is a doorway in, for 3D. Stairs and
+            // the Inn's door default to their floor's corridor.
+            const autoParent = isRoom ? findPinParent({ ...pin, parentId: undefined }, getAllPins()) : null;
+            const parentOptions = isRoom ? [
+                `<option value="">${escapeHtml(autoParent ? `Automatic (${autoParent.label || autoParent.locationId})` : 'Nothing (its own room)')}</option>`,
+                ...floorRooms.map(p => `<option value="${escapeHtml(p.id)}"${pin.parentId === p.id ? ' selected' : ''}>${escapeHtml(p.label || p.locationId)}</option>`),
+            ].join('') : '';
+
             const autoLinked = getAutoLinkedLabels(pin);
             const autoLinkedHtml = autoLinked.length
                 ? `Automatic: ${autoLinked.map(escapeHtml).join(', ')}`
@@ -2046,6 +2068,12 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                             <label class="map-pin-edit-conn-row"><input type="checkbox" class="map-pin-edit-hub"${pin.hub === true ? ' checked' : ''}> Floor hub (every room on this floor connects here)</label>
                             <label class="map-pin-edit-conn-row"><input type="checkbox" class="map-pin-edit-closed-night"${isClosedAtNight(pin) ? ' checked' : ''}> Closed at night (nobody can go in at night; anyone inside is sent out at the night announcement)</label>
                         </div>
+                        ${parentOptions ? `
+                        <div class="map-pin-edit-field">
+                            <div class="map-pin-edit-label">INSIDE OF (3D)</div>
+                            <select class="map-pin-edit-input map-pin-edit-parent">${parentOptions}</select>
+                            <div class="map-pin-edit-hint">In 3D, this pin is a door in that room's model rather than a place of its own. Stairs and doors to other floors default to their floor's corridor, so walking through them takes you straight to the other floor's corridor. 2D maps are unchanged.</div>
+                        </div>` : ''}
                         ${viaOptions ? `
                         <div class="map-pin-edit-field">
                             <div class="map-pin-edit-label">REACHED THROUGH</div>
@@ -2160,6 +2188,11 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                 else pin.autoConnect = false;
                 if ($modal.find(".map-pin-edit-hub").is(":checked")) pin.hub = true;
                 else delete pin.hub;
+                {
+                    const parentId = String($modal.find(".map-pin-edit-parent").val() || '');
+                    if (parentId) pin.parentId = parentId;
+                    else delete pin.parentId;
+                }
                 {
                     // Stored only when it differs from the default for this pin.
                     const closed = $modal.find(".map-pin-edit-closed-night").is(":checked");
@@ -2991,6 +3024,10 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         listNightClosedPins,
         listFloorUnlocks,
         getFloorHubFor,
+        isTransitionPin,
+        getTransitionPartner,
+        getPinParent,
+        getHallwayFor,
         isFloorLocked: isFloorLockedNow,
         applyNewGameMap,
         switchChatBackground,

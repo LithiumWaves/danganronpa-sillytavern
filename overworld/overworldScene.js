@@ -1471,9 +1471,17 @@ export function createOverworldSceneController({
         const room3d = getRoom3d?.() || null;
         let is3d = false;
         if (room3d) {
-            const pin = isRoom3dEnabled?.() ? getMapPanelController?.()?.getPinByLocationId?.(playerRoom) : null;
+            const ctrl = getMapPanelController?.();
+            let pin = isRoom3dEnabled?.() ? ctrl?.getPinByLocationId?.(playerRoom) : null;
+            // A pin inside another (stairs in a corridor) has no room of its
+            // own in 3D: show the parent's hallway, standing at its door.
+            let spawnFrom = null;
+            if (pin && !pin.model) {
+                const parent = ctrl?.getPinParent?.(pin);
+                if (parent?.model) { spawnFrom = pin.id; pin = parent; }
+            }
             if (pin?.model) {
-                is3d = await room3d.show(pin);
+                is3d = await room3d.show(pin, spawnFrom ? { spawnFrom } : undefined);
                 if (myToken !== renderToken) return;
             } else {
                 room3d.hide();

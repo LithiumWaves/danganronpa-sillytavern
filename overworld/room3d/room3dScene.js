@@ -112,6 +112,8 @@ export function createRoom3d(deps) {
     const player = { pos: null };       // hallway feet position (Vector3)
     const hallwayMemory = new Map();    // hub pin id -> { pos: [x,y,z], yaw }
     let pendingSpawnFrom = null;        // room pin id we exited from
+    let pendingSpawnOut = false;
+    let appliedSpawnKey = null;         // the last show()'s spawnFrom, already used        //   true: we came *out* of that door (stairs), so face away
     const keys = new Set();
     let looking = null;                 // { x, y } while dragging to look
     let dragging = null;                // edit-mode group drag
@@ -304,10 +306,28 @@ export function createRoom3d(deps) {
 
     // Load and show the model for `pin`. Resolves true when the 3D view is up,
     // false if it isn't (no model, WebGL or load failure; 2D stays).
-    async function show(pin, { quiet = false } = {}) {
+    //   spawnFrom   a pin id whose door in this hallway you appear at, having
+    //               just come out of it (stairs from another floor, or a
+    //               transition pin shown inside its parent's hallway)
+    async function show(pin, { quiet = false, spawnFrom = null } = {}) {
         const ref = String(pin?.model || '').trim();
         if (!pin || !ref) { hide(); return false; }
-        if (current?.pin?.id === pin.id && current.ref === ref && !disposed) return true;
+        // The overworld re-renders often; place you at the door only on the
+        // render that arrives there, not on every one after.
+        const spawnKey = spawnFrom ? `${pin.id}|${spawnFrom}` : null;
+        const freshSpawn = !!spawnKey && spawnKey !== appliedSpawnKey;
+        if (freshSpawn) spawnAtDoor(spawnFrom);
+        appliedSpawnKey = spawnKey;
+        if (current?.pin?.id === pin.id && current.ref === ref && !disposed) {
+            // Same hallway, new door to stand at (this call's spawnFrom). A
+            // spawn set by a door on the way to another floor is left for
+            // that floor's hallway.
+            if (freshSpawn && pendingSpawnFrom) {
+                if (current.hallway && current.cfg.doors.some(d => d.targetPinId === pendingSpawnFrom)) { placeCamera(); wake(); }
+                else spawnAtDoor(null);
+            }
+            return true;
+        }
         const token = ++showToken;
         // A new room: cover the screen (black, a small spinner bottom right,
         // as the game does between areas) before the heavy work starts, and
@@ -405,6 +425,7 @@ export function createRoom3d(deps) {
     function hide() {
         hideCover();
         ++showToken;
+        appliedSpawnKey = null;
         rememberHallway();
         dispose();
     }
@@ -429,13 +450,16 @@ export function createRoom3d(deps) {
             if (pendingSpawnFrom) {
                 const door = cfg.doors.find(d => d.targetPinId === pendingSpawnFrom);
                 if (door) {
-                    // Just outside the door, facing it, as the game leaves you.
+                    // Just outside the door, facing it, as the game leaves you
+                    // out of a room; coming up or down stairs you face away.
                     const nx = door.normal[0] || 0, nz = door.normal[1] || 0;
-                    pos = [door.pos[0] + nx * 1.4 * u, door.pos[1], door.pos[2] + nz * 1.4 * u];
-                    face = Math.atan2(nx, nz);
+                    const out = pendingSpawnOut ? 1.0 : 1.4;
+                    pos = [door.pos[0] + nx * out * u, door.pos[1], door.pos[2] + nz * out * u];
+                    face = pendingSpawnOut ? Math.atan2(-nx, -nz) : Math.atan2(nx, nz);
                 }
             }
             pendingSpawnFrom = null;
+            pendingSpawnOut = false;
             const mem = hallwayMemory.get(pin.id);
             if (!pos && mem) { pos = mem.pos; face = mem.yaw; }
             if (!pos && cfg.spawn) { pos = cfg.spawn.pos; face = cfg.spawn.yaw; }
@@ -1728,11 +1752,18 @@ export function createRoom3d(deps) {
         ui?.querySelector('.dangan-r3d-leave')?.remove();
     }
 
+    // The next hallway shown puts you at the door leading to `pinId`, as if
+    // you had just come out of it.
+    function spawnAtDoor(pinId, { out = true } = {}) {
+        pendingSpawnFrom = pinId || null;
+        pendingSpawnOut = !!pinId && out;
+    }
+
     function leaveRoom() {
         const pin = current?.pin;
         if (!pin) return;
         if (deps.canExitToHallway?.(pin)) {
-            pendingSpawnFrom = pin.id;
+            spawnAtDoor(pin.id, { out: false });
             deps.onExitToHallway?.(pin);
         } else {
             deps.onLeaveRoom?.(pin);
@@ -1803,6 +1834,7 @@ export function createRoom3d(deps) {
     return {
         show,
         hide,
+        spawnAtDoor,
         examineView,
         isActive,
         isHallway: () => !!current?.hallway,

@@ -687,12 +687,30 @@ function getRoom3dLayer() {
                 toastr.info(`${pin.label || "That room"} is closed at night.`, "Danganronpa");
                 return;
             }
+            // Stairs and doors to other floors pass straight through: you come
+            // out of the other end's door in that floor's 3D hallway. Without
+            // a hallway there, you arrive at the other end's pin (2D).
+            const partner = mapPanelController.getTransitionPartner?.(pin);
+            if (partner) {
+                if (mapPanelController.isPinLocked?.(partner)) {
+                    toastr.info(`${pin.label || "That way"} is closed off for now.`, "Danganronpa");
+                    return;
+                }
+                const parent = mapPanelController.getPinParent?.(partner);
+                if (parent?.model) {
+                    room3dLayer?.spawnAtDoor?.(partner.id);
+                    performPinArrivalWithFade(parent);
+                } else {
+                    performPinArrivalWithFade(partner);
+                }
+                return;
+            }
             performPinArrivalWithFade(pin);
         },
-        canExitToHallway: (pin) => !!mapPanelController.getFloorHubFor?.(pin)?.model,
+        canExitToHallway: (pin) => !!mapPanelController.getHallwayFor?.(pin),
         onExitToHallway: (pin) => {
-            const hub = mapPanelController.getFloorHubFor?.(pin);
-            if (hub && !isMovementBlocked()) performPinArrivalWithFade(hub);
+            const hall = mapPanelController.getHallwayFor?.(pin);
+            if (hall && !isMovementBlocked()) performPinArrivalWithFade(hall);
         },
         // No 3D hallway to step out into: open the map to pick where to go.
         onLeaveRoom: () => { setActiveMonopadTab("map"); },

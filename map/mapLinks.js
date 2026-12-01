@@ -156,6 +156,74 @@ export function getAutoLinkedPins(pin, pins = []) {
     return out;
 }
 
+// ── Transition pins (stairs, doors to other areas) ──────────────────────────
+// A transition pin is a way off its floor: stairs paired by id (`1f_to_2f`),
+// or one end of a built-in link (the Inn's door). In 2D it is an ordinary
+// pin you stand at. In 3D it is a doorway *inside* another pin, its parent
+// (the floor's corridor), so walking through it in the hallway takes you
+// straight to the other end's hallway.
+
+export function isTransitionPin(pin) {
+    if (!pin || pin.type !== "room") return false;
+    if (stairPartnerId(pin.locationId)) return true;
+    return BUILTIN_LINKS.some(([a, b]) => matchesEnd(pin, a) || matchesEnd(pin, b));
+}
+
+// The pin at the other end of a transition, or null.
+export function findTransitionPartner(pin, pins = []) {
+    if (!pin) return null;
+    const partnerId = stairPartnerId(pin.locationId);
+    if (partnerId) {
+        const hit = pins.find((p) => p !== pin && p.type === "room" && !p.hidden && p.areaKey === pin.areaKey && p.locationId === partnerId);
+        if (hit) return hit;
+    }
+    for (const [a, b] of BUILTIN_LINKS) {
+        const other = matchesEnd(pin, a) ? b : matchesEnd(pin, b) ? a : null;
+        if (other) {
+            const hit = pins.find((p) => p.type === "room" && !p.hidden && matchesEnd(p, other));
+            if (hit) return hit;
+        }
+    }
+    return null;
+}
+
+// The pin a pin sits inside: its own `parentId` (a pin id) when that pin
+// exists, else for a transition pin the floor's hub. A transition that *is*
+// its floor's hub (the Inn's door) sits in the floor's corridor instead.
+export function findPinParent(pin, pins = []) {
+    if (!pin) return null;
+    if (pin.parentId) {
+        const own = pins.find((p) => p.id === pin.parentId && p !== pin);
+        if (own) return own;
+    }
+    if (!isTransitionPin(pin)) return null;
+    const hub = findFloorHub(pins, pin.areaKey, pin.floorKey);
+    if (hub && hub !== pin) return hub;
+    const floorPins = pins.filter((p) => p !== pin && isLinkable(p) && onFloor(p, pin.areaKey, pin.floorKey));
+    for (const id of DORM_HUB_IDS) {
+        const hit = floorPins.find((p) => p.locationId === id);
+        if (hit) return hit;
+    }
+    return floorPins.find((p) => !p.hubId && looksLikeHub(p)) || null;
+}
+
+// The hallway a pin opens onto in 3D: of the rooms it hangs off (its own
+// route, else the floor hub), the first with a 3D model; a transition among
+// them stands for its parent. `hasModel(pin)` decides what counts. Null when
+// none has one.
+export function findHallwayFor(pin, pins = [], hasModel = (p) => !!p?.model) {
+    if (!pin) return null;
+    const cands = [...findPinHubs(pin, pins)];
+    const hub = findFloorHub(pins, pin.areaKey, pin.floorKey);
+    if (hub && hub !== pin && !cands.includes(hub)) cands.push(hub);
+    for (const c of cands) {
+        if (hasModel(c)) return c;
+        const parent = isTransitionPin(c) ? findPinParent(c, pins) : null;
+        if (parent && parent !== pin && hasModel(parent)) return parent;
+    }
+    return null;
+}
+
 // ── Floor exits ──────────────────────────────────────────────────────────────
 
 function floorNumber(floorKey) {
