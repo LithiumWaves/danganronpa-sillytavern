@@ -30,6 +30,11 @@ export function mountRoom3dSettings(container, deps) {
             <span class="settings-note">Model units per metre. 0 = worked out from your models (rips of one game share a scale). Raise it if people look too big.</span>
         </label>
         <label class="dangan-r3d-slider">
+            <span>Camera height <b class="dangan-r3d-cam-val"></b></span>
+            <input type="range" class="dangan-r3d-cam" min="0.6" max="2.2" step="0.05" />
+            <span class="settings-note">Eye height in metres. The game sits low, about 1.1 m.</span>
+        </label>
+        <label class="dangan-r3d-slider">
             <span>Character size <b class="dangan-r3d-char-val"></b></span>
             <input type="range" class="dangan-r3d-char" min="0.5" max="1.6" step="0.05" />
         </label>
@@ -40,6 +45,7 @@ export function mountRoom3dSettings(container, deps) {
     const $file = container.querySelector('.dangan-r3d-file');
     const $scale = container.querySelector('.dangan-r3d-scale');
     const $char = container.querySelector('.dangan-r3d-char');
+    const $cam = container.querySelector('.dangan-r3d-cam');
     let autoScale = null;
 
     function cfg() {
@@ -51,12 +57,15 @@ export function mountRoom3dSettings(container, deps) {
         container.querySelector('.dangan-r3d-scale-val').textContent = c.worldScale
             ? c.worldScale.toFixed(2)
             : `auto${autoScale ? ` (${autoScale.toFixed(2)})` : ''}`;
+        $cam.value = String(c.cameraHeight || 1.1);
+        container.querySelector('.dangan-r3d-cam-val').textContent = `${(c.cameraHeight || 1.1).toFixed(2)} m${c.cameraHeight ? '' : ' (default)'}`;
         $char.value = String(c.charScale || 1);
         container.querySelector('.dangan-r3d-char-val').textContent = `${Math.round((c.charScale || 1) * 100)}%`;
     }
     $scale.addEventListener('input', () => { cfg().worldScale = Number($scale.value) || 0; syncSliders(); });
     $char.addEventListener('input', () => { cfg().charScale = Number($char.value) || 1; syncSliders(); });
-    for (const el of [$scale, $char]) {
+    $cam.addEventListener('input', () => { const v = Number($cam.value) || 0; cfg().cameraHeight = Math.abs(v - 1.1) < 0.001 ? 0 : v; syncSliders(); });
+    for (const el of [$scale, $char, $cam]) {
         el.addEventListener('change', () => { deps.saveSettings?.(); deps.onChanged?.(); });
     }
 

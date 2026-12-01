@@ -15626,7 +15626,10 @@ jQuery(async () => {
                     describeArea: (pin) => areaLabels.get(`${pin.areaKey}/${pin.floorKey}`) || pin.areaKey || "Other",
                     getSettingsRoot: () => (extension_settings[extensionName] ??= {}),
                     saveSettings: saveSettingsDebounced,
-                    onChanged: () => { try { overworldSceneController?.render?.(); } catch { /* not built yet */ } },
+                    onChanged: () => {
+                        try { room3dLayer?.refresh?.(); } catch { /* not built yet */ }
+                        try { overworldSceneController?.render?.(); } catch { /* not built yet */ }
+                    },
                     toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 8000 }),
                 });
             } catch (err) {

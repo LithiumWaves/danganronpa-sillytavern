@@ -4,6 +4,7 @@
 //   {
 //     charScale: 1,             // global multiplier on character height
 //     worldScale: 0,            // model units per metre, 0 = from the models
+//     cameraHeight: 0,          // eye height in metres, 0 = default
 //     rooms: {
 //       [pinId]: {
 //         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
@@ -71,6 +72,8 @@ export function normalizeRoom3dSettings(raw) {
     }
     return {
         charScale: clamp(num(r.charScale, 1), 0.3, 3),
+        // Camera eye height in metres; 0 = the default (from the footage).
+        cameraHeight: num(r.cameraHeight, 0) > 0 ? clamp(num(r.cameraHeight, 0), 0.6, 2.5) : 0,
         // Model units per metre for every room; 0 = work it out from the models.
         worldScale: num(r.worldScale, 0) > 0 ? clamp(num(r.worldScale, 0), 0.01, 1000) : 0,
         rooms,

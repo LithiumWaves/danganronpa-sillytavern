@@ -1,10 +1,11 @@
 // overworld/room3d/floorMapOverlay.js
 //
-// The floor map shown while walking a 3D hallway (Tab hides/shows it): a
-// large see-through plan of the current floor with its rooms and where you
-// are, centre-left like the game's overlay. It draws the same data the HUD
-// minimap uses (mapPanelController.getMinimapState) but leaves that widget
-// alone.
+// The floor map shown while walking a 3D hallway (Tab hides/shows it), like
+// the game's: a large see-through plan over the middle of the view, the
+// rooms tinting the scene, and a cyan arrow for you. It draws the same data
+// the HUD minimap uses (mapPanelController.getMinimapState) but leaves that
+// widget alone. setPlayer({ x, y, heading }) moves the arrow (map
+// coordinates; heading in radians, 0 = up); null puts it on the current pin.
 
 const ID = 'dangan-r3d-floormap';
 
@@ -14,9 +15,11 @@ const ID = 'dangan-r3d-floormap';
 export function createFloorMapOverlay({ getState, getHere }) {
     let el = null;
     let sig = '';
+    let data = null;
+    let player = null;
 
     function show() {
-        const data = getState?.();
+        data = getState?.();
         if (!data?.imageSrc) { hide(); return; }
         const here = getHere?.() || '';
         const nextSig = `${data.imageSrc}|${here}|${data.pins.map(p => `${p.id}:${p.x}:${p.y}`).join(';')}`;
@@ -36,7 +39,7 @@ export function createFloorMapOverlay({ getState, getHere }) {
         frame.appendChild(img);
         for (const p of data.pins) {
             const pin = document.createElement('div');
-            pin.className = 'dangan-r3d-floormap-pin' + (p.locationId === here ? ' is-here' : '');
+            pin.className = 'dangan-r3d-floormap-pin';
             pin.style.left = `${(p.x / data.mapWidth) * 100}%`;
             pin.style.top = `${(p.y / data.mapHeight) * 100}%`;
             pin.title = p.label || '';
@@ -54,8 +57,36 @@ export function createFloorMapOverlay({ getState, getHere }) {
             cap.textContent = data.floorLabel;
             el.appendChild(cap);
         }
+        const arrow = document.createElement('div');
+        arrow.className = 'dangan-r3d-floormap-me';
+        frame.appendChild(arrow);
         el.appendChild(frame);
         document.body.appendChild(el);
+        placeArrow();
+    }
+
+    function setPlayer(p) {
+        player = p;
+        placeArrow();
+    }
+
+    function placeArrow() {
+        const arrow = el?.querySelector('.dangan-r3d-floormap-me');
+        if (!arrow || !data) return;
+        let x, y, heading = 0;
+        if (player && Number.isFinite(player.x) && Number.isFinite(player.y)) {
+            ({ x, y } = player);
+            heading = player.heading || 0;
+        } else {
+            const here = getHere?.();
+            const pin = data.pins.find(p => p.locationId === here);
+            if (!pin) { arrow.hidden = true; return; }
+            x = pin.x; y = pin.y;
+        }
+        arrow.hidden = false;
+        arrow.style.left = `${Math.max(0, Math.min(100, (x / data.mapWidth) * 100))}%`;
+        arrow.style.top = `${Math.max(0, Math.min(100, (y / data.mapHeight) * 100))}%`;
+        arrow.style.transform = `translate(-50%, -50%) rotate(${heading}rad)`;
     }
 
     function hide() {
@@ -68,5 +99,5 @@ export function createFloorMapOverlay({ getState, getHere }) {
         sig = '';
     }
 
-    return { show, hide, destroy };
+    return { show, hide, destroy, setPlayer };
 }
