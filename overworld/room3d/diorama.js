@@ -8,6 +8,10 @@
 //     in) in the list, then click a wall: a door frame previews where it goes
 //   - click a door's label to move it; Flip turns it to face the other way;
 //     ✕ removes it
+//   - doors can stand on the floor too (an open archway, the Inn's doors)
+//   - Walls & floors: drag on the floor to add a wall (invisible by default:
+//     it just stops people walking through) or a floor patch (visible,
+//     black by default: covers a square the rip left white)
 //   - Start point: click the floor; you'll face the way the camera looks
 //   - Ceiling: cap on/off and colour (black like the game, or the model's own)
 // Drag to orbit, right-drag (or Shift-drag) to pan, wheel to zoom. Everything
@@ -19,6 +23,7 @@ import { getModel, idFromRef } from './modelStore.js';
 import { estimateUnitsPerMeter } from './modelMeta.js';
 import { createProbe } from './walkGrid.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
+import { buildBlockMeshes, disposeBlockMeshes, BLOCK_DEFAULTS } from './blocks.js';
 
 const ROOT_ID = 'dangan-diorama';
 const DOOR_W_M = 1.1;
@@ -65,6 +70,15 @@ export async function openDiorama(opts) {
                     <button type="button" class="dangan-dio-btn" data-a="spawn-clear" title="Forget the start point">✕</button>
                 </div>
                 <div class="dangan-dio-note">Where you appear when you arrive from the map.</div>
+            </div>
+            <div class="dangan-dio-section">
+                <div class="dangan-dio-head">WALLS &amp; FLOORS</div>
+                <div class="dangan-dio-row">
+                    <button type="button" class="dangan-dio-btn" data-a="add-wall" title="Drag along the floor where the wall goes">+ Wall</button>
+                    <button type="button" class="dangan-dio-btn" data-a="add-floor" title="Drag a rectangle on the floor">+ Floor</button>
+                </div>
+                <div class="dangan-dio-blocks"></div>
+                <div class="dangan-dio-note">Solid either way; only visible ones are drawn in the game. An invisible wall across a doorway makes people use its door instead of walking through.</div>
             </div>
             <div class="dangan-dio-section">
                 <div class="dangan-dio-head">CEILING</div>
@@ -141,7 +155,9 @@ export async function openDiorama(opts) {
         const cfg = roomCfg(store(), pin.id);
         const u = (store().worldScale || meta.unitsPerMeter || estimateUnitsPerMeter(size)) * (cfg.scale || 1);
         const floorY = Number.isFinite(meta.floorY) ? meta.floorY : box.min.y;
-        st = { pin, cfg, model, box, size, u, floorY, probe: createProbe(THREE, model), hallway: !!meta.hallway || !!cfg.doors.length };
+        disposeBlockMeshes(st?.blocks);
+        st = { pin, cfg, model, box, size, u, floorY, probe: createProbe(THREE, model), hallway: !!meta.hallway || !!cfg.doors.length, blocks: null };
+        rebuildBlocks();
         const c = box.getCenter(new THREE.Vector3());
         orbit = { theta: 0.6, phi: 0.95, r: Math.max(size.x, size.z) * 0.9, target: new THREE.Vector3(c.x, floorY, c.z) };
         applyCut();
@@ -215,6 +231,7 @@ export async function openDiorama(opts) {
         if (!targets.length) box.innerHTML = '<div class="dangan-dio-note">No other rooms on this floor.</div>';
         $('.dangan-dio-doors-sec').hidden = !st.hallway;
         $('.dangan-dio-start-sec').hidden = !st.hallway;
+        syncBlockList();
         // Ceiling
         const c = cfg.ceiling || { cap: true, color: '#050505' };
         $('.dangan-dio-cap').checked = c.cap !== false;
@@ -222,6 +239,69 @@ export async function openDiorama(opts) {
         root.querySelector(`input[name="dangan-dio-capc"][value="${kind}"]`).checked = true;
         if (kind === 'custom') $('.dangan-dio-capcolor').value = c.color;
         $('.dangan-dio-caprow').classList.toggle('is-off', c.cap === false);
+    }
+
+    // ── Walls & floors ──────────────────────────────────────────────────
+    function rebuildBlocks() {
+        disposeBlockMeshes(st.blocks);
+        st.blocks = buildBlockMeshes(THREE, st.cfg.blocks || [], { editor: true });
+        scene.add(st.blocks);
+        st.probe.setExtra(st.blocks.children);
+    }
+
+    function syncBlockList() {
+        const box = $('.dangan-dio-blocks');
+        box.innerHTML = '';
+        const list = st.cfg.blocks || [];
+        list.forEach((b, i) => {
+            const row = document.createElement('div');
+            row.className = 'dangan-dio-door dangan-dio-block';
+            const n = list.slice(0, i + 1).filter(x => x.kind === b.kind).length;
+            row.innerHTML = `<span class="dangan-dio-name">${b.kind === 'wall' ? 'Wall' : 'Floor'} ${n}</span>
+                <label title="Drawn in the game"><input type="checkbox" data-k="visible"${b.visible ? ' checked' : ''}> show</label>
+                <input type="color" data-k="color" value="${esc(b.color)}" title="Colour when shown">
+                ${b.kind === 'wall' ? `<input type="number" data-k="height" min="0.2" max="20" step="0.1" value="${(b.size[1] / st.u).toFixed(1)}" title="Height (m)">` : ''}
+                <button type="button" class="dangan-dio-btn" data-k="del" title="Remove">✕</button>`;
+            row.addEventListener('input', (e) => {
+                const k = e.target.dataset.k;
+                if (k === 'visible') b.visible = e.target.checked;
+                else if (k === 'color') { b.color = e.target.value; b.visible = true; row.querySelector('[data-k="visible"]').checked = true; }
+                else if (k === 'height') { const m = Number(e.target.value); if (m > 0) b.size[1] = m * st.u; }
+                else return;
+                save(); rebuildBlocks();
+            });
+            row.querySelector('[data-k="del"]').addEventListener('click', () => {
+                st.cfg.blocks = list.filter(x => x !== b);
+                save(); rebuildBlocks(); syncBlockList();
+            });
+            box.appendChild(row);
+        });
+    }
+
+    // A block from a drag on the floor, from a to b (world points).
+    function blockFrom(kind, a, b) {
+        const u = st.u;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (kind === 'wall') {
+            let yaw, l = len, mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+            if (len < 0.25 * u) {
+                // A click: 2 m across the way the camera looks.
+                yaw = orbit.theta; l = 2 * u; mx = a.x; mz = a.z;
+            } else yaw = Math.atan2(-dz, dx);
+            return { id: `block${Date.now().toString(36)}`, kind, pos: [mx, a.y, mz], size: [l, BLOCK_DEFAULTS.wallHeightM * u, BLOCK_DEFAULTS.wallThickM * u], yaw, visible: false, color: '#000000' };
+        }
+        const w = Math.max(Math.abs(dx), len < 0.25 * u ? u : 0.05 * u), d = Math.max(Math.abs(dz), len < 0.25 * u ? u : 0.05 * u);
+        const mx = len < 0.25 * u ? a.x : (a.x + b.x) / 2, mz = len < 0.25 * u ? a.z : (a.z + b.z) / 2;
+        return { id: `block${Date.now().toString(36)}`, kind, pos: [mx, a.y + BLOCK_DEFAULTS.floorLiftM * u, mz], size: [w, BLOCK_DEFAULTS.floorThickM * u, d], yaw: 0, visible: true, color: '#000000' };
+    }
+
+    // Where a ray through the pointer meets the level plane at y.
+    function onLevel(e, y) {
+        const r = canvas.getBoundingClientRect();
+        raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+        const p = new THREE.Vector3();
+        return raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), p) ? p : null;
     }
 
     function setCeiling() {
@@ -246,9 +326,12 @@ export async function openDiorama(opts) {
         else if (a === 'spawn') setMode({ kind: 'spawn' });
         else if (a === 'spawn-rot' && st.cfg.spawn) { st.cfg.spawn.yaw += Math.PI / 4; save(); rebuildMarks(); }
         else if (a === 'spawn-clear') { st.cfg.spawn = null; save(); rebuildMarks(); }
+        else if (a === 'add-wall') setMode({ kind: 'wall' });
+        else if (a === 'add-floor') setMode({ kind: 'floor' });
     });
 
     function setMode(m) {
+        if (mode?.preview) disposeBlockMeshes(mode.preview);
         mode = m;
         if (ghost) { marks.remove(ghost); ghost = null; }
         if (m?.kind === 'place') {
@@ -256,12 +339,16 @@ export async function openDiorama(opts) {
             ghost.visible = false;
             marks.add(ghost);
             const t = (opts.doorTargets?.(st.pin) || []).find(x => x.pin.id === m.targetPinId);
-            hint.textContent = `Click a wall for the door to ${t?.pin.label || 'the room'} · Esc to cancel`;
+            hint.textContent = `Click a wall, or the floor of an open doorway, for the door to ${t?.pin.label || 'the room'} · Esc to cancel`;
         } else if (m?.kind === 'spawn') {
             ghost = startArrow(PINK);
             ghost.visible = false;
             marks.add(ghost);
             hint.textContent = 'Click the floor where you start · you face the way the camera looks · Esc to cancel';
+        } else if (m?.kind === 'wall') {
+            hint.textContent = 'Drag along the floor where the wall goes (a click makes a 2 m wall) · Esc to cancel';
+        } else if (m?.kind === 'floor') {
+            hint.textContent = 'Drag a rectangle on the floor (a click makes 1 m square) · Esc to cancel';
         } else if (st) {
             hint.textContent = 'Drag to orbit · right-drag to pan · wheel to zoom';
         }
@@ -375,9 +462,9 @@ export async function openDiorama(opts) {
         const r = canvas.getBoundingClientRect();
         const ndc = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
         raycaster.setFromCamera(ndc, camera);
-        const hits = raycaster.intersectObject(st.model, true);
+        const hits = raycaster.intersectObjects(st.blocks ? [st.model, st.blocks] : [st.model], true);
         for (const h of hits) {
-            if (!h.object.visible || h.point.y > cut.constant) continue;   // cut away
+            if (!h.object.visible || !h.object.material?.visible || h.point.y > cut.constant) continue;   // cut away
             const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
             return { point: h.point, normal: n };
         }
@@ -391,7 +478,15 @@ export async function openDiorama(opts) {
     }
 
     function doorFromHit(hit) {
-        if (!hit || Math.abs(hit.normal.y) > 0.5) return null;
+        if (!hit) return null;
+        // On the floor (an open doorway): stand there, facing the camera's side.
+        if (hit.normal.y > 0.7) {
+            const t = new THREE.Vector2(camera.position.x - hit.point.x, camera.position.z - hit.point.z);
+            if (t.lengthSq() < 1e-9) return null;
+            t.normalize();
+            return { pos: [hit.point.x, hit.point.y, hit.point.z], normal: [t.x, t.y] };
+        }
+        if (Math.abs(hit.normal.y) > 0.5) return null;
         const n = new THREE.Vector2(hit.normal.x, hit.normal.z);
         if (n.lengthSq() < 1e-6) return null;
         n.normalize();
@@ -413,11 +508,19 @@ export async function openDiorama(opts) {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
         if (!st) return;
+        if ((mode?.kind === 'wall' || mode?.kind === 'floor') && e.button === 0 && !e.shiftKey) {
+            const hit = pick(e);
+            const a = hit && hit.normal.y > 0.7 ? hit.point.clone() : onLevel(e, st.floorY);
+            if (!a) { flashHint('Click the floor.'); return; }
+            mode.a = a;
+            canvas.setPointerCapture?.(e.pointerId);
+            return;
+        }
         if (mode && e.button === 0 && !e.shiftKey) {
             const hit = pick(e);
             if (mode.kind === 'place') {
                 const d = doorFromHit(hit);
-                if (!d) { flashHint('That is not a wall. Click the side of a wall.'); return; }
+                if (!d) { flashHint('Click a wall or the floor.'); return; }
                 if (mode.doorId) {
                     const door = st.cfg.doors.find(x => x.id === mode.doorId);
                     if (door) { door.pos = d.pos; door.normal = d.normal; }
@@ -454,6 +557,14 @@ export async function openDiorama(opts) {
             }
             return;
         }
+        if ((mode?.kind === 'wall' || mode?.kind === 'floor') && mode.a) {
+            const b = onLevel(e, mode.a.y);
+            if (!b) return;
+            disposeBlockMeshes(mode.preview);
+            mode.preview = buildBlockMeshes(THREE, [blockFrom(mode.kind, mode.a, b)], { editor: true });
+            scene.add(mode.preview);
+            return;
+        }
         if (!mode || !ghost) return;
         const hit = pick(e);
         if (mode.kind === 'place') {
@@ -467,7 +578,18 @@ export async function openDiorama(opts) {
         }
     });
     const endDrag = () => { drag = null; };
-    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointerup', (e) => {
+        if ((mode?.kind === 'wall' || mode?.kind === 'floor') && mode.a) {
+            const b = onLevel(e, mode.a.y) || mode.a;
+            disposeBlockMeshes(mode.preview);
+            st.cfg.blocks = [...(st.cfg.blocks || []), blockFrom(mode.kind, mode.a, b)];
+            save();
+            rebuildBlocks();
+            setMode(null);
+            return;
+        }
+        endDrag();
+    });
     canvas.addEventListener('pointercancel', endDrag);
     canvas.addEventListener('wheel', (e) => {
         e.preventDefault();

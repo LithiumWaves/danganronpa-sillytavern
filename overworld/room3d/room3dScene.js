@@ -39,6 +39,7 @@ import { figureBounds, fitSprite } from './spriteFit.js';
 import { fitSimilarity, mapHeading } from './mapFit.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 import { createReticle } from './reticle.js';
+import { buildBlockMeshes, disposeBlockMeshes } from './blocks.js';
 import { keysWithinEarshot } from '../roomPresence.js';
 
 const LAYER_ID = 'dangan-room3d';
@@ -53,9 +54,9 @@ const RUN_MPS = 3.6;
 const LOOK_SPEED = 0.0045;
 // Turning, from the THH footage: about a second for a quarter turn, eased
 // in and out rather than snapping. The Turn speed setting scales both.
-const MOUSE_TURN = 0.0018;       // rad per pixel of mouse movement (hallways)
-const KEY_TURN = 1.4;            // rad/s with the arrow keys (hallways)
-const TURN_TAU = 0.09;           // s: how quickly the view catches up with a turn
+const MOUSE_TURN = 0.0022;       // rad per pixel of mouse movement (hallways)
+const KEY_TURN = 1.7;            // rad/s with the arrow keys (hallways)
+const TURN_TAU = 0.028;          // s: just enough easing to take the edge off, no felt delay
 // The game never lets the camera near a wall; keep this much room.
 const WALL_GAP_M = 0.45;
 const KEY_PAN = 0.7;             // rad/s with WASD/arrows (rooms)
@@ -135,6 +136,7 @@ export function createRoom3d(deps) {
     let talkLock = false;               // a conversation holds the view still
     let talk = null;                    // { key, onEnd, el, observer } while talking
     let aim = null;                     // hallways: what the centre cursor is on
+    let blockMeshes = null;             // the player's walls and floor patches
     let unlockedAt = 0;
     let lockWatch = 0;
     const floorMap = createFloorMapOverlay({ getState: () => deps.getFloorMap?.(), getHere: () => deps.getLocationId?.() });
@@ -206,6 +208,8 @@ export function createRoom3d(deps) {
         document.removeEventListener('visibilitychange', wake);
         for (const a of actors.values()) a.mesh?.material?.dispose();
         actors.clear();
+        disposeBlockMeshes(blockMeshes);
+        blockMeshes = null;
         lastActorSig = '';
         planeGeo?.dispose();
         renderer?.dispose();
@@ -359,6 +363,7 @@ export function createRoom3d(deps) {
             setBodyMode(info.hallway ? 'hallway' : 'room');
             resetParts(model);
             probe = createProbe(THREE, model);
+            syncBlocks();
             // People stand only where nothing is (not in chairs or tables).
             if (!info.hallway) {
                 const clear = clearCells(probe, THREE, grid, floorY, u);
@@ -572,6 +577,20 @@ export function createRoom3d(deps) {
         const p = capMesh.geometry.parameters;
         const x = pos[0] + dx * t - capMesh.position.x, z = pos[2] + dz * t - capMesh.position.z;
         return Math.abs(x) <= p.width / 2 && Math.abs(z) <= p.height / 2;
+    }
+
+    // The player's walls and floor patches (set in the diorama): drawn when
+    // visible, solid to walk into either way.
+    function syncBlocks() {
+        disposeBlockMeshes(blockMeshes);
+        blockMeshes = null;
+        if (!current || !scene || !THREE) return;
+        const list = current.cfg.blocks || [];
+        if (list.length) {
+            blockMeshes = buildBlockMeshes(THREE, list);
+            scene.add(blockMeshes);
+        }
+        probe?.setExtra?.(blockMeshes ? blockMeshes.children : []);
     }
 
     // ── Ceiling cap ──────────────────────────────────────────────────────
@@ -820,6 +839,9 @@ export function createRoom3d(deps) {
                 }
                 if (!behind && maxX > 0 && minX < w && maxY > 0 && minY < h) rect = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
             }
+            // Kept for aiming, so it never has to ask the page for layout.
+            a.rect = rect;
+            a.el = el;
             if (rect) placeProxy(el, rect);
             if (groupEl) groupsSeen.set(groupEl, (groupsSeen.get(groupEl) || false) || !!rect);
             el.style.visibility = rect ? '' : 'hidden';
@@ -1629,11 +1651,10 @@ export function createRoom3d(deps) {
             if (!a.mesh.visible) continue;
             const d = Math.hypot(a.mesh.position.x - player.pos.x, a.mesh.position.z - player.pos.z);
             if (d > AIM_PERSON_M * u || (best && d >= best.d)) continue;
-            const el = document.querySelector(`#dangan-overworld .dangan-ow-sprite[data-key="${CSS.escape(a.key)}"]`);
-            const r = el?.style.visibility === 'hidden' ? null : el?.getBoundingClientRect();
+            const r = a.rect;
             // The figure, not the whole image box: the middle 60% across.
-            if (!r || !r.width || x < r.left + r.width * 0.2 || x > r.right - r.width * 0.2 || y < r.top || y > r.bottom) continue;
-            best = { kind: 'person', key: a.key, el, d };
+            if (!r || !r.w || x < r.x + r.w * 0.2 || x > r.x + r.w * 0.8 || y < r.y || y > r.y + r.h) continue;
+            best = { kind: 'person', key: a.key, el: a.el, d };
         }
         for (const door of current.cfg.doors) {
             const d = Math.hypot(door.pos[0] - player.pos.x, door.pos[2] - player.pos.z);
@@ -1946,7 +1967,7 @@ export function createRoom3d(deps) {
         activePinId: () => current?.pin?.id || null,
         setActors,
         beginGroupDrag,
-        refreshUi: () => { renderUi(); wake(); },
+        refreshUi: () => { syncBlocks(); renderUi(); wake(); },
         // Settings changed (scale, camera height, character size): re-place
         // the camera and the people now.
         refresh: async () => {

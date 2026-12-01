@@ -299,7 +299,7 @@ body.dangan-r3d-room .dangan-r3d-exit { right: calc(max(12px, 1.8vh) + max(110px
 
 @media (prefers-reduced-motion: reduce) {
     .dangan-r3d-ring, .dangan-r3d-door-spark,
-    .r3d-idle, .dangan-r3d-reticle .r3d-frame, .r3d-tag-box, .r3d-tag-name { animation: none !important; }
+    .dangan-r3d-reticle .r3d-frame, .r3d-tag-box, .r3d-tag-name { animation: none !important; }
     .dangan-r3d-reticle.is-target .r3d-lead polyline { animation: none; stroke-dashoffset: 0; }
 }
 
@@ -401,13 +401,12 @@ body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
     --s: max(36px, 8.8vh);
     left: calc(var(--s) / -2); top: calc(var(--s) / -2);
     width: var(--s); height: var(--s);
-    filter: drop-shadow(0 0 0.35vh #fff3b0) drop-shadow(0 0 1.1vh rgba(255, 170, 0, 0.95)) drop-shadow(0 0 2.2vh rgba(255, 120, 0, 0.55));
+    /* One glow, not animated: an animated filter repaints every frame. */
+    filter: drop-shadow(0 0 1.1vh rgba(255, 160, 0, 0.95));
     transition: opacity 90ms ease, transform 120ms ease;
-    animation: r3d-idle-breathe 1.6s ease-in-out infinite;
 }
 .r3d-idle-arcs path { fill: none; stroke: var(--r3d-cur-gold); stroke-width: 9; stroke-linecap: round; }
 .r3d-idle-ring { fill: none; stroke: #fffbe6; stroke-width: 5; }
-@keyframes r3d-idle-breathe { 50% { filter: drop-shadow(0 0 0.35vh #fff3b0) drop-shadow(0 0 1.5vh rgba(255, 170, 0, 1)) drop-shadow(0 0 3vh rgba(255, 120, 0, 0.7)); } }
 
 /* On something: the cursor becomes a gold magnifier. */
 .r3d-lens {
@@ -416,7 +415,7 @@ body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
     width: var(--s); height: var(--s);
     opacity: 0;
     transform: scale(0.5);
-    filter: drop-shadow(0 0 0.3vh #fff6c2) drop-shadow(0 0 1vh rgba(255, 170, 0, 0.95));
+    filter: drop-shadow(0 0 1vh rgba(255, 170, 0, 0.95));
     transition: opacity 90ms ease, transform 140ms cubic-bezier(.3, 1.6, .5, 1);
 }
 .r3d-cur.is-flip .r3d-lens svg { transform: scaleX(-1); }
@@ -468,7 +467,7 @@ body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
     stroke-linejoin: miter;
     stroke-dasharray: 1;
     stroke-dashoffset: 1;
-    filter: drop-shadow(0 0 0.3vh var(--r3d-cur-gold)) drop-shadow(0 0 0.8vh rgba(255, 160, 0, 0.9));
+    filter: drop-shadow(0 0 0.7vh rgba(255, 160, 0, 0.9));
 }
 .dangan-r3d-reticle.is-target .r3d-lead { display: block; }
 .dangan-r3d-reticle.is-target .r3d-lead polyline { animation: r3d-draw 0.2s 0.05s ease-out forwards; }
@@ -900,3 +899,7 @@ body.dangan-r3d-talk .dangan-r3d-chev { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
     .dangan-r3d-burst::before, .dangan-r3d-burst::after, .dangan-r3d-talk-cast img, #dangan-r3d-talkmenu { animation: none; }
 }
+.dangan-dio-block { flex-wrap: wrap; }
+.dangan-dio-block label { display: inline-flex; gap: 3px; align-items: center; font-size: 0.8em; }
+.dangan-dio-block input[type="color"] { width: 26px; height: 20px; padding: 0; border: 1px solid #555; background: none; }
+.dangan-dio-block input[type="number"] { width: 54px; }

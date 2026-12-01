@@ -50,3 +50,18 @@ console.log('room3dConfig: all tests passed');
     assert(normalizeRoomCfg({ ceiling: { color: 'red' } }).ceiling.color === '#050505', 'bad colour falls back to black');
     console.log('room3dConfig: turn speed and ceiling ok');
 }
+
+// Walls and floor patches.
+{
+    const c = normalizeRoomCfg({ blocks: [
+        { kind: 'wall', pos: [1, 0, 2], size: [2, 3, 0.15], yaw: 0.5 },
+        { kind: 'floor', pos: [0, 0.01, 0], size: [2, 0.02, 2], visible: true, color: '#101010' },
+        { kind: 'wall', pos: [1, 0, 2], size: [0, 3, 0.1] },
+        { pos: 'x' },
+    ] });
+    assert(c.blocks.length === 2, 'bad blocks dropped');
+    assert(c.blocks[0].visible === false && c.blocks[0].color === '#000000' && c.blocks[0].id === 'block0', 'walls default invisible');
+    assert(c.blocks[1].kind === 'floor' && c.blocks[1].visible && c.blocks[1].color === '#101010', 'floor patch kept');
+    assert(normalizeRoomCfg({}).blocks.length === 0, 'none by default');
+    console.log('room3dConfig: blocks ok');
+}

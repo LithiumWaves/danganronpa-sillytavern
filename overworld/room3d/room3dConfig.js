@@ -15,6 +15,11 @@
 //         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label }],
 //         examine: { [labelLower]: [x,y,z] },             // examine spots in 3D
 //         ceiling: { cap: true, color: '#050505' | 'auto' } | null, // ceiling cap
+//         blocks:  [{ id, kind: 'wall' | 'floor', pos: [x,y,z], size: [w,h,d],
+//                     yaw, visible, color }],  // walls and floor patches you add:
+//                     solid to walk into, drawn only when visible. A wall
+//                     stands on pos (w long, h high, d thick); a floor patch's
+//                     top is at pos (w by d, h thick).
 //       }
 //     }
 //   }
@@ -58,6 +63,21 @@ export function normalizeRoomCfg(raw) {
             if (p) examine[String(k).toLowerCase()] = p;
         }
     }
+    const blocks = Array.isArray(r.blocks) ? r.blocks.map((b, i) => {
+        const pos = vec3(b?.pos);
+        const size = vec3(b?.size);
+        if (!pos || !size || !size.every(v => v > 0)) return null;
+        const c = String(b.color || '');
+        return {
+            id: String(b.id || `block${i}`),
+            kind: b.kind === 'floor' ? 'floor' : 'wall',
+            pos,
+            size,
+            yaw: num(b.yaw, 0),
+            visible: b.visible === true,
+            color: /^#[0-9a-f]{6}$/i.test(c) ? c : '#000000',
+        };
+    }).filter(Boolean) : [];
     let ceiling = null;
     if (r.ceiling && typeof r.ceiling === 'object') {
         const c = String(r.ceiling.color || '');
@@ -73,6 +93,7 @@ export function normalizeRoomCfg(raw) {
         doors,
         examine,
         ceiling,
+        blocks,
     };
 }
 

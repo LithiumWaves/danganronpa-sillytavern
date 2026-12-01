@@ -64,7 +64,7 @@ function makeProbe(THREE, root) {
         ray.set(o, d);
         ray.near = 0;
         ray.far = far;
-        const hits = ray.intersectObjects(meshes, false);
+        const hits = ray.intersectObjects(all, false);
         // Skip alpha-cut faces? They are real geometry for collision (fences),
         // so keep them.
         const h = hits[0];
@@ -77,7 +77,16 @@ function makeProbe(THREE, root) {
         }
         return { distance: h.distance, point: h.point.clone(), ny, normal: n.clone() };
     }
-    return { cast, meshes };
+    // Extra solid meshes on top of the model (walls and floor patches the
+    // player added); replaced as a whole.
+    let all = meshes;
+    function setExtra(list = []) {
+        const extra = list.filter(m => m?.isMesh);
+        extra.forEach(m => m.updateMatrixWorld(true));
+        accelerate(extra);
+        all = extra.length ? meshes.concat(extra) : meshes;
+    }
+    return { cast, meshes, setExtra };
 }
 
 // Floor height under (x, z) for someone whose feet are near `fromY`, or null.
