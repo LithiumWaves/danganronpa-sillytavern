@@ -61,9 +61,9 @@ const WALL_GAP_M = 0.45;
 const KEY_PAN = 0.7;             // rad/s with WASD/arrows (rooms)
 const HALL_PITCH = -0.06;        // hallways look level, a touch down
 const ROOM_PITCH = -0.08;        // and nearly level
-const TALK_REACH_M = 2.6;
 const PITCH_LIMIT = 35 * Math.PI / 180;
-const DOOR_REACH_M = 3.5;
+const DOOR_REACH_M = 4.5;
+const AIM_PERSON_M = 6;          // hallways: how far away you can point at someone
 const MEMBER_GAP_M = 0.7;
 // Rooms pan a short way around their fixed view, like the game.
 // Most a room pans from its fixed view; each room's own limits are tighter
@@ -73,7 +73,6 @@ const ROOM_PAN_DOWN = 0.12;
 const ROOM_PAN_UP = 0.25;        // enough to see the ceiling and its lamps
 const EDGE_ZONE = 0.06;          // share of the screen at each edge that pans
 const EDGE_PAN_SPEED = 0.9;      // rad/s at the very edge
-const DOOR_FACING = Math.cos(55 * Math.PI / 180);
 const NOTICE_MS = 2000;
 
 const isTyping = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
@@ -135,6 +134,7 @@ export function createRoom3d(deps) {
     let reticle = null;                 // the gear cursor (both modes)
     let talkLock = false;               // a conversation holds the view still
     let talk = null;                    // { key, onEnd, el, observer } while talking
+    let aim = null;                     // hallways: what the centre cursor is on
     let unlockedAt = 0;
     let lockWatch = 0;
     const floorMap = createFloorMapOverlay({ getState: () => deps.getFloorMap?.(), getHere: () => deps.getLocationId?.() });
@@ -405,7 +405,7 @@ export function createRoom3d(deps) {
         if (!coverEl || !coverEl.isConnected) {
             coverEl = document.createElement('div');
             coverEl.id = 'dangan-r3d-cover';
-            coverEl.innerHTML = '<div class="dangan-r3d-spinner" aria-hidden="true"></div>';
+            coverEl.innerHTML = neonQuestion('dangan-r3d-cover-q');
             coverEl.setAttribute('role', 'status');
             coverEl.setAttribute('aria-label', 'Loading');
             document.body.appendChild(coverEl);
@@ -1015,12 +1015,9 @@ export function createRoom3d(deps) {
         else fire(el, 'click', vcur.x, vcur.y);
     }
 
-    // A sprite proxy's on-screen point for the ring (upper body) and name.
-    function spriteTarget(el) {
-        const r = el?.getBoundingClientRect?.();
-        if (!r || !r.width || el.style.visibility === 'hidden') return null;
-        const img = el.querySelector('.dangan-ow-sprite-img');
-        return { x: r.left + r.width / 2, y: r.top + r.height * 0.42, kind: 'person', label: img?.alt || '' };
+    // A sprite proxy's shown name (masked until introduced).
+    function spriteName(el) {
+        return el?.querySelector?.('.dangan-ow-sprite-img')?.alt || el?.dataset?.name || '';
     }
 
     function updateReticle() {
@@ -1030,21 +1027,17 @@ export function createRoom3d(deps) {
         if (current.hallway) {
             const w = window.innerWidth, h = window.innerHeight;
             let target = null;
-            const who = personAhead();
-            if (who) {
-                target = spriteTarget(document.querySelector(`#dangan-overworld .dangan-ow-sprite[data-key="${CSS.escape(who.key)}"]`));
-            }
-            if (!target && activeDoor) {
-                const p = toScreenPct([activeDoor.pos[0], activeDoor.pos[1] + 1.0 * current.u, activeDoor.pos[2]]);
-                const pin = deps.getPinById?.(activeDoor.targetPinId);
-                if (p) target = { x: p.x / 100 * w, y: p.y / 100 * h, kind: 'door', label: activeDoor.label || pin?.label || 'Door' };
+            if (aim?.kind === 'person') target = { kind: 'person', id: aim.key, label: spriteName(aim.el) };
+            else if (aim?.kind === 'door') {
+                const pin = deps.getPinById?.(aim.door.targetPinId);
+                target = { kind: 'door', id: aim.door.id, label: aim.door.label || pin?.label || 'Door' };
             }
             reticle.update({ visible: true, dim: !locked, x: w / 2, y: h / 2, target });
             return;
         }
         if (!locked || !vcur) { reticle.update({ visible: false }); return; }
         const sprite = vHover?.closest?.('.dangan-ow-sprite');
-        const target = sprite ? spriteTarget(sprite) : null;
+        const target = sprite ? { kind: 'person', id: sprite.dataset.key, label: spriteName(sprite) } : null;
         reticle.update({ visible: true, x: vcur.x, y: vcur.y, target, hot: !!vHover?.closest?.('button, [role="button"]') });
     }
 
@@ -1113,36 +1106,15 @@ export function createRoom3d(deps) {
         layer?.classList.remove('is-looking');
     }
 
-    // E / Enter / click in a hallway: talk to whoever is right in front of
-    // you (their sprite's own click, so talking works as usual), else go
-    // through the door you're facing.
-    function personAhead() {
-        if (!current?.hallway || !player.pos) return null;
-        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-        let best = null, bd = Infinity;
-        for (const a of actors.values()) {
-            if (!a.mesh.visible) continue;
-            const dx = a.mesh.position.x - player.pos.x, dz = a.mesh.position.z - player.pos.z;
-            const dist = Math.hypot(dx, dz);
-            if (dist > TALK_REACH_M * current.u || dist < 1e-3) continue;
-            if ((dx * fx + dz * fz) / dist < Math.cos(25 * Math.PI / 180)) continue;
-            if (dist < bd) { bd = dist; best = a; }
-        }
-        return best;
-    }
-
     function interact() {
-        if (entering || build) return;
-        const who = personAhead();
-        if (who) {
-            const el = document.querySelector(`#dangan-overworld .dangan-ow-sprite[data-key="${CSS.escape(who.key)}"]`);
-            if (el) {
-                if (document.pointerLockElement) document.exitPointerLock?.();
-                el.click();
-                return;
-            }
+        if (entering || build || talk) return;
+        const a = aimAt(window.innerWidth / 2, window.innerHeight / 2);
+        if (a?.kind === 'person' && a.el) {
+            if (document.pointerLockElement) document.exitPointerLock?.();
+            a.el.click();
+            return;
         }
-        if (activeDoor) enterDoor(activeDoor);
+        if (a?.kind === 'door') enterDoor(a.door);
     }
 
     const WALK_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'r', 'f']);
@@ -1326,6 +1298,18 @@ export function createRoom3d(deps) {
             turnLag = d;
         }
         const byKey = new Map(cast.map(c => [c.key, c]));
+        // The neon "?" pops over their head before the talk cuts in.
+        const proxy = document.querySelector(`#dangan-overworld .dangan-ow-sprite[data-key="${CSS.escape(key)}"]`);
+        const pr = proxy?.getBoundingClientRect?.();
+        if (pr?.width) {
+            const q = document.createElement('div');
+            q.className = 'dangan-r3d-talk-q';
+            q.innerHTML = neonQuestion();
+            q.style.left = `${pr.left + pr.width / 2}px`;
+            q.style.top = `${Math.max(window.innerHeight * 0.12, pr.top)}px`;
+            document.body.appendChild(q);
+            setTimeout(() => q.remove(), 900);
+        }
         const el = document.createElement('div');
         el.id = 'dangan-r3d-talk';
         const main = byKey.get(key);
@@ -1554,7 +1538,9 @@ export function createRoom3d(deps) {
         reticle = createReticle(ui);
         // HELP, bottom right as in the game: the keys, and every action the
         // lean 3D screen tucks away (MENU, EXAMINE, View conversation...).
-        ui.appendChild(btn('HELP', 'Controls and actions (H)', () => openHelp(), 'dangan-r3d-help-btn'));
+        const help = btn('HELP', 'Controls and actions (H)', () => openHelp(), 'dangan-r3d-help-btn');
+        help.dataset.key = 'H';
+        ui.appendChild(help);
         const free = document.createElement('div');
         free.className = 'dangan-r3d-free';
         free.textContent = 'Click the scene or press a movement key to look around · Esc frees the cursor';
@@ -1565,6 +1551,7 @@ export function createRoom3d(deps) {
             // as in the game's room view. The overworld's own cursor names
             // whoever you point at.
             const exit = btn('EXIT', 'Leave this room (Esc)', () => askLeave(), 'dangan-r3d-exit');
+            exit.dataset.key = 'Esc';
             ui.appendChild(exit);
             const badge = btn('NOTICE', 'Show everything you can look at or talk to (Q)', () => notice(), 'dangan-r3d-notice-btn');
             ui.appendChild(badge);
@@ -1614,24 +1601,56 @@ export function createRoom3d(deps) {
         updateCursorUi();
     }
 
-    // The door you can go through: close, and roughly in front of you.
-    function findActiveDoor() {
-        if (!current?.hallway || !player.pos || editing || entering) return null;
-        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-        let best = null, bd = Infinity;
+    // Hallways, as in THH: what the cursor is actually on. A person whose
+    // sprite it covers, or a door whose frame it covers, within reach; the
+    // nearer wins.
+    function doorScreenRect(door) {
+        const u = current.u;
+        const tx = -door.normal[1], tz = door.normal[0];        // along the wall
+        const hw = 0.6 * u, top = 2.15 * u;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        const v = new THREE.Vector3();
+        const w = window.innerWidth, h = window.innerHeight;
+        for (const [a, y] of [[-1, 0], [1, 0], [-1, top], [1, top]]) {
+            v.set(door.pos[0] + tx * hw * a, door.pos[1] + y, door.pos[2] + tz * hw * a);
+            if (v.clone().applyMatrix4(camera.matrixWorldInverse).z > -camera.near) return null;
+            v.project(camera);
+            const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h;
+            minX = Math.min(minX, sx); maxX = Math.max(maxX, sx); minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+        }
+        return { minX, minY, maxX, maxY };
+    }
+
+    function aimAt(x, y) {
+        if (!current?.hallway || !player.pos) return null;
+        const u = current.u;
+        let best = null;
+        for (const a of actors.values()) {
+            if (!a.mesh.visible) continue;
+            const d = Math.hypot(a.mesh.position.x - player.pos.x, a.mesh.position.z - player.pos.z);
+            if (d > AIM_PERSON_M * u || (best && d >= best.d)) continue;
+            const el = document.querySelector(`#dangan-overworld .dangan-ow-sprite[data-key="${CSS.escape(a.key)}"]`);
+            const r = el?.style.visibility === 'hidden' ? null : el?.getBoundingClientRect();
+            // The figure, not the whole image box: the middle 60% across.
+            if (!r || !r.width || x < r.left + r.width * 0.2 || x > r.right - r.width * 0.2 || y < r.top || y > r.bottom) continue;
+            best = { kind: 'person', key: a.key, el, d };
+        }
         for (const door of current.cfg.doors) {
-            const dx = door.pos[0] - player.pos.x, dz = door.pos[2] - player.pos.z;
-            const dist = Math.hypot(dx, dz);
-            if (dist > DOOR_REACH_M * current.u) continue;
-            if (dist > 0.3 * current.u && (dx * fx + dz * fz) / dist < DOOR_FACING) continue;
-            if (dist < bd) { bd = dist; best = door; }
+            const d = Math.hypot(door.pos[0] - player.pos.x, door.pos[2] - player.pos.z);
+            if (d > DOOR_REACH_M * u || (best && d >= best.d)) continue;
+            // Only from the side it opens onto.
+            if ((player.pos.x - door.pos[0]) * door.normal[0] + (player.pos.z - door.pos[2]) * door.normal[1] < 0) continue;
+            const r = doorScreenRect(door);
+            if (!r || x < r.minX || x > r.maxX || y < r.minY || y > r.maxY) continue;
+            best = { kind: 'door', door, d };
         }
         return best;
     }
 
     function updateDoorLabels() {
         if (!ui || !current?.hallway) return;
-        activeDoor = findActiveDoor();
+        aim = (editing || entering || build || talk) ? null : aimAt(window.innerWidth / 2, window.innerHeight / 2);
+        activeDoor = aim?.door || null;
         const w = window.innerWidth, h = window.innerHeight;
         for (const door of current.cfg.doors) {
             const el = ui.querySelector(`.dangan-r3d-door[data-door-id="${CSS.escape(door.id)}"]`);
@@ -1656,6 +1675,8 @@ export function createRoom3d(deps) {
     function enterDoor(door) {
         const target = deps.getPinById?.(door.targetPinId);
         if (!target || entering) return;
+        // The game's pink starburst where you clicked, as the door opens.
+        burstAt(window.innerWidth / 2, window.innerHeight / 2);
         const toYaw = Math.atan2(-(door.pos[0] - player.pos.x), -(door.pos[2] - player.pos.z));
         entering = {
             t0: performance.now(), dur: reducedMotion() ? 0 : 650,
@@ -1952,6 +1973,25 @@ export function createRoom3d(deps) {
         _state: () => ({ build: !!build, entering: !!entering, activeDoor: activeDoor?.id || null, notice: performance.now() < noticeUntil, mapOpen, baseYaw, basePitch, edge }),
         _player: () => player,
     };
+}
+
+// THH's pink neon "?" (loading between areas, and as a talk starts): a
+// glowing tube outline of a question mark.
+let neonSeq = 0;
+function neonQuestion(cls = '') {
+    const d = 'M -24 -30 C -24 -62 30 -66 32 -34 C 34 -10 6 -8 6 14 L 6 22';
+    const id = `dangan-neon-${++neonSeq}`;
+    // A tube: the thick stroke with its middle cut out, so the scene shows
+    // through, plus a soft glow.
+    return `<svg class="dangan-r3d-neon ${cls}" viewBox="-60 -80 120 140" aria-hidden="true">
+        <defs><mask id="${id}" maskUnits="userSpaceOnUse" x="-60" y="-80" width="120" height="140">
+            <rect x="-60" y="-80" width="120" height="140" fill="#000"/>
+            <path d="${d}" fill="none" stroke="#fff" stroke-width="17" stroke-linecap="round"/><circle cx="6" cy="44" r="10.5" fill="#fff"/>
+            <path d="${d}" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/><circle cx="6" cy="44" r="5" fill="#000"/>
+        </mask></defs>
+        <path class="n-glow" d="${d}"/><circle class="n-glow" cx="6" cy="44" r="7"/>
+        <rect class="n-tube" x="-60" y="-80" width="120" height="140" mask="url(#${id})"/>
+    </svg>`;
 }
 
 function escapeHtml(s) {

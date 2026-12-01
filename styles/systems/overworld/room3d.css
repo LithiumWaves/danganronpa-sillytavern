@@ -101,53 +101,156 @@
     --r3d-person: #ff5fb4;
     --r3d-thing: #4fb3ff;
 }
-/* Chevrons at the edges where the view can still pan */
+/* Chevrons where the view can still pan: THH's thick white rounded "v",
+   with a dark halo so it reads on any wall. */
 .dangan-r3d-chev {
     position: fixed;
-    width: 18px;
-    height: 18px;
-    border: solid rgba(255, 255, 255, 0.85);
-    border-width: 0 3px 3px 0;
-    filter: drop-shadow(0 0 2px #000);
+    width: max(22px, 4.6vh);
+    height: max(14px, 2.8vh);
     opacity: 0;
     transition: opacity 0.2s;
     pointer-events: none;
+    filter: drop-shadow(0 0 0.35vh rgba(0, 0, 0, 0.9)) drop-shadow(0 0 0.9vh rgba(0, 0, 0, 0.55));
 }
-.dangan-r3d-chev.is-on { opacity: 0.85; }
-.dangan-r3d-chev.is-left { left: 14px; top: 50%; transform: translateY(-50%) rotate(135deg); }
-.dangan-r3d-chev.is-right { right: 14px; top: 50%; transform: translateY(-50%) rotate(-45deg); }
-.dangan-r3d-chev.is-up { top: calc(var(--topBarBlockSize, 40px) + 14px); left: 50%; transform: translateX(-50%) rotate(-135deg); }
-.dangan-r3d-chev.is-down { bottom: 14px; left: 50%; transform: translateX(-50%) rotate(45deg); }
+.dangan-r3d-chev::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 36'%3E%3Cpath d='M6 6 L30 28 L54 6' fill='none' stroke='%23000' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 36'%3E%3Cpath d='M6 6 L30 28 L54 6' fill='none' stroke='%23000' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.dangan-r3d-chev.is-on { opacity: 1; }
+.dangan-r3d-chev.is-down { bottom: max(14px, 3vh); left: 50%; transform: translateX(-50%); }
+.dangan-r3d-chev.is-up { top: calc(var(--topBarBlockSize, 40px) + max(10px, 1.5vh)); left: 50%; transform: translateX(-50%) rotate(180deg); }
+.dangan-r3d-chev.is-left { left: max(10px, 1.6vh); top: 50%; transform: translateY(-50%) rotate(90deg); }
+.dangan-r3d-chev.is-right { right: max(10px, 1.6vh); top: 50%; transform: translateY(-50%) rotate(-90deg); }
 
-/* NOTICE rings: pink on people, blue on things */
+/* NOTICE: electric neon rings on everything you can look at (blue) or talk
+   to (pink), about a quarter of the screen's height, flickering in. */
 .dangan-r3d-rings { position: fixed; inset: 0; pointer-events: none; }
 .dangan-r3d-ring {
+    --c: #3d8bff;
+    --s: max(70px, 22vh);
     position: absolute;
-    width: 90px;
-    height: 90px;
-    margin: -45px 0 0 -45px;
+    width: var(--s);
+    height: var(--s);
+    margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
     border-radius: 50%;
-    border: 3px solid var(--r3d-thing);
-    box-shadow: 0 0 12px var(--r3d-thing), inset 0 0 10px var(--r3d-thing);
-    animation: dangan-r3d-ring 1s ease-out infinite;
+    animation: dangan-r3d-ring 2s ease-out both;
 }
-.dangan-r3d-ring.is-person { border-color: var(--r3d-person); box-shadow: 0 0 12px var(--r3d-person), inset 0 0 10px var(--r3d-person); }
+.dangan-r3d-ring.is-person { --c: #ff3fa4; }
+.dangan-r3d-ring::before,
+.dangan-r3d-ring::after {
+    content: "";
+    position: absolute;
+    border-radius: 50%;
+    border: max(2px, 0.35vh) dashed color-mix(in srgb, var(--c) 35%, #fff);
+    box-shadow: 0 0 1.2vh 0.2vh var(--c), inset 0 0 1.2vh 0.2vh var(--c);
+}
+.dangan-r3d-ring::before { inset: 0; animation: dangan-r3d-ring-spin 1.8s linear infinite; }
+.dangan-r3d-ring::after { inset: 9%; border-style: solid; border-width: max(1px, 0.25vh); opacity: 0.8; animation: dangan-r3d-ring-spin 2.6s linear infinite reverse; }
+@keyframes dangan-r3d-ring-spin { to { transform: rotate(360deg); } }
 @keyframes dangan-r3d-ring {
-    0% { transform: scale(0.4); opacity: 0; }
+    0% { transform: scale(0.3); opacity: 0; }
+    12% { opacity: 1; }
+    20% { transform: scale(1); }
+    25%, 35% { opacity: 0.7; }
     30% { opacity: 1; }
-    100% { transform: scale(1.15); opacity: 0.15; }
+    80% { opacity: 1; }
+    100% { opacity: 0; }
 }
 
-/* NOTICE badge (bottom left) and EXIT (bottom right) */
-.dangan-r3d-notice-btn,
-.dangan-r3d-exit {
-    position: fixed;
-    bottom: 14px;
+/* NOTICE / OBSERVING badge (bottom left), as THH's. */
+.dangan-r3d-notice-btn {
+    position: fixed !important;
+    left: max(12px, 1.5vh);
+    bottom: max(12px, 1.5vh);
     pointer-events: auto;
+    padding: 0 !important;
+    border: max(1px, 0.25vh) solid #fff !important;
+    border-radius: 0 !important;
+    background: #111 !important;
+    transform: none !important;
+    box-shadow: 0 0 0.6vh rgba(0, 0, 0, 0.7) !important;
+    opacity: 0.55;
+    transition: opacity 0.2s;
 }
-.dangan-r3d-notice-btn { left: 14px; }
-.dangan-r3d-exit { right: 14px; }
-.dangan-r3d-notice-btn.is-on { outline: 2px solid var(--r3d-gold); }
+.dangan-r3d-notice-btn.is-on, .dangan-r3d-notice-btn:hover { opacity: 1; }
+.dangan-r3d-notice-btn .dangan-ow-room-btn-label {
+    display: block;
+    transform: none !important;
+    padding: 0.4vh 1.4vh 0.1vh;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: max(14px, 3vh);
+    font-weight: 400;
+    letter-spacing: 0.02em;
+    color: #fff;
+    text-transform: uppercase;
+}
+.dangan-r3d-notice-btn::after {
+    content: "OBSERVING";
+    display: block;
+    padding: 0.1vh 0;
+    background: #fff;
+    color: #111;
+    font-size: max(8px, 1.15vh);
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    text-align: center;
+}
+
+/* EXIT and HELP, bottom right: THH's gold bars with a black key cap. */
+.dangan-r3d-exit,
+.dangan-r3d-help-btn {
+    position: fixed !important;
+    bottom: max(12px, 1.8vh);
+    z-index: 27;
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.2vh;
+    width: max(110px, 27vh);
+    height: max(26px, 5.4vh);
+    padding: 0 0.6vh 0 2.2vh !important;
+    border: 0 !important;
+    border-radius: 0.9vh !important;
+    background: linear-gradient(#ffd21f, #f2b800) !important;
+    color: #1a1400 !important;
+    transform: none !important;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0.3vh 0.8vh rgba(0, 0, 0, 0.45) !important;
+    pointer-events: auto;
+    cursor: pointer;
+}
+.dangan-r3d-exit .dangan-ow-room-btn-label,
+.dangan-r3d-help-btn .dangan-ow-room-btn-label {
+    transform: none !important;
+    font-family: "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+    font-size: max(13px, 3vh);
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: #1a1400 !important;
+}
+.dangan-r3d-exit .dangan-ow-room-btn-label { font-weight: 400; transform: scaleY(1.15) !important; letter-spacing: 0.12em; }
+.dangan-r3d-exit::after,
+.dangan-r3d-help-btn::after {
+    content: attr(data-key);
+    display: grid;
+    place-items: center;
+    min-width: max(20px, 4.2vh);
+    height: max(20px, 4.2vh);
+    padding: 0 0.5vh;
+    box-sizing: border-box;
+    border-radius: 0.6vh;
+    background: #0c0c0c;
+    color: #fff;
+    font: 700 max(10px, 1.8vh) / 1 Arial, sans-serif;
+    box-shadow: inset 0 -0.3vh 0 #333;
+}
+.dangan-r3d-help-btn { right: max(12px, 1.8vh); }
+body.dangan-r3d-room .dangan-r3d-exit { right: calc(max(12px, 1.8vh) + max(110px, 27vh) + 0.8vh) !important; }
+.dangan-r3d-exit:hover, .dangan-r3d-help-btn:hover,
+.dangan-r3d-exit:focus-visible, .dangan-r3d-help-btn:focus-visible { filter: brightness(1.12); outline: none; }
 
 /* "Leave the area?" */
 .dangan-r3d-leave {
@@ -193,20 +296,11 @@
     animation: dangan-r3d-spark 0.9s ease-in-out infinite alternate;
 }
 @keyframes dangan-r3d-spark { from { transform: scale(0.85); } to { transform: scale(1.2); } }
-/* Playing, a door is just the game's pink "?" sparkle at its handle; the
-   reticle's tag names it. Editing keeps the labelled box. */
-.dangan-r3d-door:not(.is-editing) {
-    padding: 0;
-    border: 0;
-    background: none;
-    transform: translate(-50%, -50%);
-    font-size: 1.6em;
-}
-.dangan-r3d-door:not(.is-editing) .dangan-r3d-door-spark { margin: 0; }
 
 @media (prefers-reduced-motion: reduce) {
     .dangan-r3d-ring, .dangan-r3d-door-spark,
-    .dangan-r3d-gear svg, .dangan-r3d-target-ring::before { animation: none; }
+    .r3d-idle, .dangan-r3d-reticle .r3d-frame, .r3d-tag-box, .r3d-tag-name { animation: none !important; }
+    .dangan-r3d-reticle.is-target .r3d-lead polyline { animation: none; stroke-dashoffset: 0; }
 }
 
 /* Settings sliders */
@@ -281,122 +375,140 @@ body.dangan-r3d-hallway #dangan-minimap,
 body.dangan-r3d-room #dangan-minimap-move-pop,
 body.dangan-r3d-hallway #dangan-minimap-move-pop { display: none !important; }
 
-/* The game's exploration cursor (reticle.js): a turning gold gear; over
-   something usable a magnifier, a pink ring on it and a leader line to a
-   named icon box. Screen centre in hallways, the captured cursor in rooms.
-   The overworld's own hover cursor steps aside in 3D. */
+/* The game's exploration cursor (reticle.js), from THH's PC footage.
+   Sizes are shares of the viewport height, as the game's scale with the
+   screen. The overworld's own hover cursor steps aside in 3D. */
 body.dangan-r3d-room #dangan-ow-cursor,
 body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
 .dangan-r3d-reticle {
+    --r3d-pink: #ff3fa4;
+    --r3d-blue: #3d7dff;
+    --r3d-cur-gold: #ffc21a;
     position: fixed;
     inset: 0;
     pointer-events: none;
     z-index: 60;
     display: none;
-    --r3d-pink: #ff4fa8;
 }
 .dangan-r3d-reticle.is-on { display: block; }
-.dangan-r3d-reticle.is-dim .dangan-r3d-cursor { opacity: 0.45; }
-.dangan-r3d-cursor {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 0;
-    height: 0;
-    will-change: transform;
-}
-.dangan-r3d-gear,
-.dangan-r3d-lens {
-    position: absolute;
-    /* About 5% of the screen's width, as in THH. */
-    --r3d-cur: clamp(40px, 4.6vw, 96px);
-    left: calc(var(--r3d-cur) / -2);
-    top: calc(var(--r3d-cur) / -2);
-    width: var(--r3d-cur);
-    height: var(--r3d-cur);
-    filter: drop-shadow(0 0 4px rgba(255, 196, 0, 0.75)) drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
-    transition: opacity 120ms ease, transform 160ms ease;
-}
-.dangan-r3d-gear svg,
-.dangan-r3d-lens svg { width: 100%; height: 100%; overflow: visible; }
-.dangan-r3d-gear svg { animation: dangan-r3d-gear-spin 3.2s linear infinite; }
-.dangan-r3d-gear-teeth rect { fill: var(--r3d-gold, #f6c81f); }
-.dangan-r3d-gear-rim { fill: none; stroke: var(--r3d-gold, #f6c81f); stroke-width: 5; }
-.dangan-r3d-gear-hole { fill: #fff6c8; }
-.dangan-r3d-lens { opacity: 0; transform: scale(0.6); }
-.dangan-r3d-lens-rim { fill: rgba(255, 246, 200, 0.18); stroke: var(--r3d-gold, #f6c81f); stroke-width: 4; }
-.dangan-r3d-lens-handle { stroke: var(--r3d-gold, #f6c81f); stroke-width: 5; stroke-linecap: round; }
-.dangan-r3d-reticle.is-hot .dangan-r3d-gear { opacity: 0; transform: scale(1.3); }
-.dangan-r3d-reticle.is-hot .dangan-r3d-lens { opacity: 1; transform: scale(1); }
-@keyframes dangan-r3d-gear-spin { to { transform: rotate(360deg); } }
+.dangan-r3d-reticle.is-dim .r3d-cur { opacity: 0.5; }
+.r3d-cur { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
+.r3d-idle, .r3d-lens { position: absolute; }
+.r3d-idle svg, .r3d-lens svg { display: block; width: 100%; height: 100%; overflow: visible; }
 
-.dangan-r3d-target-ring,
-.dangan-r3d-tag,
-.dangan-r3d-lead { display: none; }
-.dangan-r3d-reticle.is-target .dangan-r3d-target-ring,
-.dangan-r3d-reticle.is-target .dangan-r3d-tag,
-.dangan-r3d-reticle.is-target .dangan-r3d-lead { display: block; }
-.dangan-r3d-target-ring {
-    position: absolute;
-    --r3d-ring: clamp(48px, 5.2vw, 110px);
-    left: calc(var(--r3d-ring) / -2);
-    top: calc(var(--r3d-ring) / -2);
-    width: var(--r3d-ring);
-    height: var(--r3d-ring);
+/* Idle: white-hot ring inside four gold arcs, a soft gold bloom. */
+.r3d-idle {
+    --s: max(36px, 8.8vh);
+    left: calc(var(--s) / -2); top: calc(var(--s) / -2);
+    width: var(--s); height: var(--s);
+    filter: drop-shadow(0 0 0.35vh #fff3b0) drop-shadow(0 0 1.1vh rgba(255, 170, 0, 0.95)) drop-shadow(0 0 2.2vh rgba(255, 120, 0, 0.55));
+    transition: opacity 90ms ease, transform 120ms ease;
+    animation: r3d-idle-breathe 1.6s ease-in-out infinite;
 }
-.dangan-r3d-target-ring::before {
+.r3d-idle-arcs path { fill: none; stroke: var(--r3d-cur-gold); stroke-width: 9; stroke-linecap: round; }
+.r3d-idle-ring { fill: none; stroke: #fffbe6; stroke-width: 5; }
+@keyframes r3d-idle-breathe { 50% { filter: drop-shadow(0 0 0.35vh #fff3b0) drop-shadow(0 0 1.5vh rgba(255, 170, 0, 1)) drop-shadow(0 0 3vh rgba(255, 120, 0, 0.7)); } }
+
+/* On something: the cursor becomes a gold magnifier. */
+.r3d-lens {
+    --s: max(26px, 6.2vh);
+    left: calc(var(--s) / -2); top: calc(var(--s) / -2);
+    width: var(--s); height: var(--s);
+    opacity: 0;
+    transform: scale(0.5);
+    filter: drop-shadow(0 0 0.3vh #fff6c2) drop-shadow(0 0 1vh rgba(255, 170, 0, 0.95));
+    transition: opacity 90ms ease, transform 140ms cubic-bezier(.3, 1.6, .5, 1);
+}
+.r3d-cur.is-flip .r3d-lens svg { transform: scaleX(-1); }
+.r3d-lens-rim { fill: rgba(255, 220, 120, 0.12); stroke: var(--r3d-cur-gold); stroke-width: 7; }
+.r3d-lens-handle { stroke: var(--r3d-cur-gold); stroke-width: 8; stroke-linecap: round; }
+.dangan-r3d-reticle.is-hot .r3d-idle { opacity: 0; transform: scale(0.6); }
+.dangan-r3d-reticle.is-hot .r3d-lens { opacity: 1; transform: scale(1); }
+
+/* The frame around the cursor: a pink neon ring on people, a blue neon
+   square on doors and things. Springs out when it lands on something. */
+.r3d-frame { position: absolute; display: none; box-sizing: border-box; }
+.r3d-frame-ring {
+    --s: max(60px, 15.7vh);
+    left: calc(var(--s) / -2); top: calc(var(--s) / -2);
+    width: var(--s); height: var(--s);
+    border-radius: 50%;
+    border: max(2px, 0.28vh) solid #ffe3f3;
+    box-shadow: 0 0 0 max(1px, 0.18vh) var(--r3d-pink), 0 0 1.4vh 0.3vh var(--r3d-pink), inset 0 0 1.4vh 0.2vh var(--r3d-pink);
+}
+.r3d-frame-ring::after {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: -1.1vh;
     border-radius: 50%;
-    border: 3px solid var(--r3d-pink);
-    box-shadow: 0 0 10px var(--r3d-pink), inset 0 0 8px rgba(255, 79, 168, 0.6);
-    animation: dangan-r3d-ring-pulse 0.9s ease-in-out infinite;
+    border: max(1px, 0.15vh) solid rgba(255, 120, 200, 0.55);
+    box-shadow: 0 0 1vh rgba(255, 63, 164, 0.6);
 }
-@keyframes dangan-r3d-ring-pulse {
-    0%, 100% { transform: scale(0.82); opacity: 1; }
-    50% { transform: scale(1.08); opacity: 0.7; }
+.r3d-frame-square {
+    --s: max(64px, 17vh);
+    left: calc(var(--s) / -2); top: calc(var(--s) / -2);
+    width: var(--s); height: var(--s);
+    border-radius: 0.6vh;
+    border: max(2px, 0.28vh) solid #eef4ff;
+    box-shadow: 0 0 0 max(1px, 0.22vh) var(--r3d-blue), 0 0 1.3vh 0.25vh var(--r3d-blue), inset 0 0 1.1vh 0.15vh var(--r3d-blue);
 }
-.dangan-r3d-lead { position: absolute; inset: 0; overflow: visible; }
-.dangan-r3d-lead polyline {
+.dangan-r3d-reticle.is-person .r3d-frame-ring,
+.dangan-r3d-reticle.is-thing .r3d-frame-square { display: block; animation: r3d-frame-in 0.2s cubic-bezier(.25, 1.5, .5, 1) both; }
+.dangan-r3d-reticle.is-person .r3d-frame-ring { animation: r3d-frame-in 0.2s cubic-bezier(.25, 1.5, .5, 1) both, r3d-ring-throb 1.2s 0.2s ease-in-out infinite; }
+@keyframes r3d-frame-in { from { transform: scale(0.35); opacity: 0; } }
+@keyframes r3d-ring-throb { 50% { transform: scale(1.04); } }
+
+/* The gold line from the handle, drawn on, then the gold square and the
+   name. */
+.r3d-lead { position: absolute; inset: 0; overflow: visible; display: none; }
+.r3d-lead polyline {
     fill: none;
-    stroke: var(--r3d-gold, #f6c81f);
-    stroke-width: 3;
-    stroke-linejoin: round;
-    filter: drop-shadow(0 0 3px rgba(255, 196, 0, 0.7));
+    stroke: #fff2b3;
+    stroke-width: max(2px, 0.3vh);
+    stroke-linejoin: miter;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    filter: drop-shadow(0 0 0.3vh var(--r3d-cur-gold)) drop-shadow(0 0 0.8vh rgba(255, 160, 0, 0.9));
 }
-.dangan-r3d-tag {
+.dangan-r3d-reticle.is-target .r3d-lead { display: block; }
+.dangan-r3d-reticle.is-target .r3d-lead polyline { animation: r3d-draw 0.2s 0.05s ease-out forwards; }
+@keyframes r3d-draw { to { stroke-dashoffset: 0; } }
+.r3d-tag { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
+.dangan-r3d-reticle.is-target .r3d-tag { display: block; }
+.r3d-tag-box {
+    --s: max(30px, 8.6vh);
     position: absolute;
-    left: 0;
-    top: 0;
-    width: 0;
-    height: 0;
-}
-.dangan-r3d-tag-icon {
-    position: absolute;
-    left: 0;
-    bottom: 4px;
-    width: 30px;
-    height: 30px;
-    padding: 4px;
+    right: 0;
+    bottom: max(4px, 1.1vh);
+    width: var(--s);
+    height: var(--s);
+    padding: calc(var(--s) * 0.16);
     box-sizing: border-box;
-    background: var(--r3d-gold, #f6c81f);
-    border-radius: 3px;
-    box-shadow: 0 0 8px rgba(255, 196, 0, 0.6);
+    border-radius: calc(var(--s) * 0.08);
+    background: linear-gradient(#ffd23a, #f0b400);
+    box-shadow: 0 0 0.4vh #fff1a8, 0 0 1.6vh rgba(255, 170, 0, 0.9);
+    transform-origin: 100% 100%;
+    animation: r3d-box-in 0.16s 0.22s cubic-bezier(.3, 1.7, .5, 1) both;
 }
-.dangan-r3d-tag-icon svg { width: 100%; height: 100%; fill: #fff; filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.5)); }
-.dangan-r3d-tag-name {
+.r3d-tag-box svg { display: block; width: 100%; height: 100%; fill: #fff; filter: drop-shadow(0 0 0.15vh rgba(120, 70, 0, 0.6)); }
+.r3d-tag-name {
     position: absolute;
-    left: -40px;
-    top: 4px;
+    right: 0;
+    top: max(4px, 0.9vh);
     white-space: nowrap;
-    color: var(--r3d-gold, #f6c81f);
+    color: #ffc928;
+    font-family: "Helvetica Neue", Arial, sans-serif;
     font-weight: 700;
-    font-size: 1.05em;
-    text-shadow: 0 0 2px #000, 0 0 6px #000;
+    font-size: max(13px, 2.9vh);
+    letter-spacing: 0.01em;
+    text-shadow: 0 0 0.2vh #000, 0 0 0.6vh rgba(0, 0, 0, 0.9);
+    animation: r3d-fade 0.15s 0.25s ease-out both;
 }
-.dangan-r3d-tag.is-left .dangan-r3d-tag-icon { left: auto; right: 0; }
-.dangan-r3d-tag.is-left .dangan-r3d-tag-name { left: auto; right: -40px; }
+.r3d-tag.is-left .r3d-tag-box { right: auto; left: 0; transform-origin: 0 100%; }
+.r3d-tag.is-left .r3d-tag-name { right: auto; left: 0; }
+@keyframes r3d-box-in { from { transform: scale(0); opacity: 0; } }
+@keyframes r3d-fade { from { opacity: 0; } }
+
 /* "Click to look around" while the cursor is free */
 .dangan-r3d-free {
     position: fixed;
@@ -427,21 +539,50 @@ body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
 }
 #dangan-r3d-cover.is-on { opacity: 1; pointer-events: auto; cursor: progress; }
 #dangan-r3d-cover.is-fading { transition: opacity 0.4s ease; }
-.dangan-r3d-spinner {
+/* THH's pink neon "?" (loading between areas; and as a talk starts). */
+.dangan-r3d-neon { display: block; overflow: visible; }
+.dangan-r3d-neon .n-glow { fill: none; stroke: #ff2f9a; stroke-width: 24; stroke-linecap: round; opacity: 0.22; filter: blur(7px); }
+.dangan-r3d-neon circle.n-glow { fill: #ff2f9a; stroke: none; }
+.dangan-r3d-neon .n-tube { fill: #ff5cb4; filter: drop-shadow(0 0 2px #ff2f9a) drop-shadow(0 0 6px #ff2f9a); }
+.dangan-r3d-cover-q {
     position: absolute;
-    right: 28px;
-    bottom: 28px;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    border: 4px dotted var(--r3d-gold, #f6c81f);
-    box-shadow: 0 0 0 3px rgba(246, 200, 31, 0.25);
-    animation: dangan-r3d-spin 0.9s linear infinite;
+    left: 50%;
+    top: 40%;
+    width: max(70px, 22vh);
+    transform: translate(-50%, -50%);
+    animation: dangan-r3d-neon-flicker 1.4s steps(1) infinite;
 }
-@keyframes dangan-r3d-spin { to { transform: rotate(360deg); } }
+@keyframes dangan-r3d-neon-flicker {
+    0%, 100% { opacity: 1; }
+    8% { opacity: 0.35; }
+    10% { opacity: 1; }
+    56% { opacity: 0.6; }
+    58% { opacity: 1; }
+}
+.dangan-r3d-talk-q {
+    position: fixed;
+    z-index: 2440;
+    width: max(50px, 15vh);
+    transform: translate(-30%, -70%);
+    pointer-events: none;
+    animation: dangan-r3d-talk-q 0.9s ease-out forwards;
+}
+@keyframes dangan-r3d-talk-q {
+    0% { opacity: 0; transform: translate(-30%, -50%) scale(0.5); }
+    20% { opacity: 1; transform: translate(-30%, -70%) scale(1); }
+    70% { opacity: 1; }
+    100% { opacity: 0; }
+}
+/* The talk cuts in once the "?" has shown. */
+#dangan-r3d-talk { animation: dangan-r3d-talk-in 0.2s 0.45s ease-out both; }
+@keyframes dangan-r3d-talk-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-    .dangan-r3d-spinner { animation-duration: 2.5s; }
+    .dangan-r3d-cover-q, .dangan-r3d-talk-q, #dangan-r3d-talk, .dangan-r3d-ring, .dangan-r3d-ring::before, .dangan-r3d-ring::after { animation: none; }
 }
+
+/* Playing, doors show nothing of their own: as in THH, the cursor finds
+   them. Editing keeps their labels. */
+.dangan-r3d-door:not(.is-editing) { display: none !important; }
 
 /* ── Lean 3D screen ──────────────────────────────────────────────────────
    THH shows only the chapter/time, the BGM meter and HELP while you
@@ -458,18 +599,6 @@ body.dangan-r3d-hallway #trust-debug-controls { display: none !important; }
 body.dangan-r3d-locked #top-bar,
 body.dangan-r3d-locked #top-settings-holder { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.25s ease; }
 
-.dangan-r3d-help-btn {
-    position: fixed !important;
-    right: 14px;
-    bottom: 14px;
-    z-index: 27;
-    background: var(--r3d-gold) !important;
-    color: #1a1400 !important;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-}
-/* Rooms: HELP sits beside EXIT, as "EXIT R · HELP Esc" do in the game. */
-body.dangan-r3d-room .dangan-r3d-exit { right: 104px !important; }
 
 .dangan-r3d-help {
     position: fixed;
