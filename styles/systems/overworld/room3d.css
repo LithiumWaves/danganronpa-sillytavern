@@ -263,3 +263,11 @@ body.dangan-r3d-hallway #dangan-room3d.is-ready { cursor: none; }
 @media (max-width: 700px) {
     #dangan-r3d-floormap { left: 16px; width: calc(100vw - 32px); }
 }
+.dangan-r3d-edit-tip {
+    align-self: center;
+    padding: 3px 8px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    font-size: 0.8em;
+}

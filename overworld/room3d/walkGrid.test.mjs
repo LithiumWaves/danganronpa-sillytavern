@@ -101,7 +101,7 @@ const placed = placeGroups(grid, [{ gid: 'x', size: 1 }, { gid: 'y', size: 1 }, 
 for (const p of placed.values()) assert(mask[idx(nearestCell(grid, p[0], p[2]))], 'placed on main floor: ' + p);
 
 // Room view: near an edge, 2.2 m up, facing the middle, top of view below level.
-const rv = roomViewpoint(grid, mask, 1, { fovDeg: 45 });
+const rv = roomViewpoint(grid, mask, 1, { fovDeg: 45, heightM: 2.2 });
 assert(rv && Math.abs(rv.pos[1] - 2.2) < 0.25, 'camera 2.2 m up: ' + rv?.pos);
 assert(rv.pitch < -45 / 2 * Math.PI / 180, 'top of view below level: ' + rv.pitch);
 const topRay = probe.cast(rv.pos[0], rv.pos[1], rv.pos[2], -Math.sin(rv.yaw) * Math.cos(rv.pitch + 22.5 * Math.PI / 180), Math.sin(rv.pitch + 22.5 * Math.PI / 180), -Math.cos(rv.yaw) * Math.cos(rv.pitch + 22.5 * Math.PI / 180), 100);
@@ -109,5 +109,9 @@ assert(!topRay || topRay.point.y < 2.9, 'top of view never hits the 3 m ceiling:
 // Cache key changes with version, floor and scale.
 assert(gridCacheKey('m1', 0, 1.33) !== gridCacheKey('m1', 0, 1.5), 'key has scale');
 assert(gridCacheKey('m1', 0, 1.33).includes('v' + GRID_VERSION), 'key has version');
+
+// Eye-height variant with a fixed tilt, as the scene uses.
+const eye = roomViewpoint(grid, mask, 1, { fovDeg: 45, pitch: -0.08 });
+assert(eye && Math.abs(eye.pos[1] - 1.6) < 0.25 && eye.pitch === -0.08, 'eye-height room view: ' + eye?.pos);
 
 console.log('walkGrid: all tests passed');

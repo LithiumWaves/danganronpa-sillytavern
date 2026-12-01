@@ -241,7 +241,7 @@ export function placeGroups(grid, groups, { seed = '', view = null, u = 1, mask 
         if (!view) return true;
         const dx = c[0] - view.pos[0], dz = c[2] - view.pos[2];
         const dist = Math.hypot(dx, dz);
-        if (dist < 3 * u || dist > 9 * u) return false;
+        if (dist < 4 * u || dist > 10 * u) return false;
         // yaw 0 looks down -Z (Three.js camera convention). Keep people in
         // the middle of the view, not squeezed against its sides.
         const ang = Math.atan2(-dx, -dz);
@@ -317,7 +317,7 @@ export function bestViewpoint(THREE, probeOrRoot, grid, u, { eyeM = 1.5, samples
 
 // Bump when the grid or how it's built changes: cached grids from an older
 // version (or a different scale or floor) are then rebuilt.
-export const GRID_VERSION = 3;
+export const GRID_VERSION = 4;
 export function gridCacheKey(modelId, floorY, u) {
     const f = Number.isFinite(floorY) ? floorY.toFixed(2) : 'x';
     return `${modelId}|v${GRID_VERSION}|${f}|${Number(u).toFixed(3)}`;
@@ -342,11 +342,12 @@ export function mainFloorMask(grid, floorY, u, { levelM = 0.35 } = {}) {
     });
 }
 
-// The room view the game uses: standing back near the edge of the floor,
-// a bit above head height, looking across at the room, tilted down so the
-// top of the view is level (no ceiling). Picks the edge spot that sees the
-// most floor. Returns { pos: [x, y, z] (camera), yaw, pitch } or null.
-export function roomViewpoint(grid, mask, u, { heightM = 2.2, fovDeg = 45, aspect = 16 / 9, insetM = 0.8 } = {}) {
+// The room view the game uses: standing back at the edge of the floor at
+// eye height, looking across the room, tilted slightly down. Picks the edge
+// spot that sees the most floor (the long way across). Without `pitch`,
+// the view is tilted so its top edge is level. Returns
+// { pos: [x, y, z] (camera), yaw, pitch } or null.
+export function roomViewpoint(grid, mask, u, { heightM = 1.6, fovDeg = 45, aspect = 16 / 9, insetM = 0.8, pitch: fixedPitch = null, all = false } = {}) {
     const floor = grid.cells.filter((c, i) => mask[i]);
     if (floor.length < 4) return null;
     const o = grid.cells[0];
@@ -361,15 +362,15 @@ export function roomViewpoint(grid, mask, u, { heightM = 2.2, fovDeg = 45, aspec
         && inFloor.has(k(c[0], c[2] + d)) && inFloor.has(k(c[0], c[2] - d))));
     const vfov = fovDeg * Math.PI / 180;
     const hHalf = Math.atan(Math.tan(vfov / 2) * aspect);
-    const pitch = -vfov / 2 - 0.02;
+    const pitch = fixedPitch ?? -vfov / 2 - 0.02;
     const step = Math.max(1, Math.floor(edges.length / 120));
-    let best = null;
+    const cands = [];
     for (let i = 0; i < edges.length; i += step) {
         const e = edges[i];
         const len = Math.hypot(cx - e[0], cz - e[2]) || 1;
         const px = e[0] + (cx - e[0]) / len * insetM * u, pz = e[2] + (cz - e[2]) / len * insetM * u;
         const yaw = Math.atan2(-(cx - px), -(cz - pz));
-        let seen = 0;
+        let seen = 0, depth = 0;
         for (const c of floor) {
             const dx = c[0] - px, dz = c[2] - pz;
             const dist = Math.hypot(dx, dz);
@@ -378,9 +379,36 @@ export function roomViewpoint(grid, mask, u, { heightM = 2.2, fovDeg = 45, aspec
             diff = Math.abs(Math.atan2(Math.sin(diff), Math.cos(diff)));
             // In front, inside the horizontal view, and below the top edge.
             const down = Math.atan2(heightM * u, dist);
-            if (diff < hHalf && down >= -pitch - vfov / 2 && down <= -pitch + vfov / 2) seen++;
+            if (diff < hHalf && down >= -pitch - vfov / 2 && down <= -pitch + vfov / 2) {
+                seen++;
+                if (diff < hHalf * 0.3) depth = Math.max(depth, dist);
+            }
         }
-        if (!best || seen > best.seen) best = { seen, pos: [px, e[1] + heightM * u, pz], yaw };
+        // The game looks the long way across a room: floor seen, weighted
+        // by how deep the view goes straight ahead.
+        const score = seen * (0.6 + depth / (depth + 6 * u));
+        cands.push({ score, pos: [px, e[1] + heightM * u, pz], yaw, pitch });
     }
-    return best && { pos: best.pos, yaw: best.yaw, pitch };
+    cands.sort((a, b) => b.score - a.score);
+    if (all) return cands;
+    return cands[0] ? { pos: cands[0].pos, yaw: cands[0].yaw, pitch: cands[0].pitch } : null;
+}
+
+// A stand-in root holding only some of a model's meshes, for probes that
+// should ignore e.g. furniture (where a room's floor extends under tables).
+export function partsView(model, keep) {
+    return {
+        updateMatrixWorld: (f) => model.updateMatrixWorld(f),
+        traverse: (fn) => model.traverse((o) => { if (!o.isMesh || keep(o.userData?.part)) fn(o); }),
+    };
+}
+
+// Cells with nothing on them: straight down from just under head height
+// lands on the floor, not a chair, table or counter.
+export function clearCells(probeOrRoot, THREE, grid, floorY, u, { headM = 1.9 } = {}) {
+    const probe = probeOrRoot.cast ? probeOrRoot : makeProbe(THREE, probeOrRoot);
+    return grid.cells.map((c) => {
+        const h = probe.cast(c[0], floorY + headM * u, c[2], 0, -1, 0, (headM + 0.5) * u);
+        return !!h && Math.abs(h.point.y - c[1]) < 0.12 * u;
+    });
 }

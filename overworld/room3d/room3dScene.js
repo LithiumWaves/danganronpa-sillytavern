@@ -32,7 +32,7 @@ import { loadThree } from '../../vfx/threeLoader.js';
 import { resolveModelUrlAsync, loadModel, loadTexture, makeSpritePlane } from '../../vfx/three/modelUtils.js';
 import { getModel, idFromRef, getWalkGrid, putWalkGrid, listModels } from './modelStore.js';
 import { estimateUnitsPerMeter, sharedUnitsPerMeter } from './modelMeta.js';
-import { buildWalkGrid, findFloorAt, moveWithCollision, createProbe, placeGroups, nearestCell, bestViewpoint, mainFloorMask, roomViewpoint, gridCacheKey } from './walkGrid.js';
+import { buildWalkGrid, findFloorAt, moveWithCollision, createProbe, placeGroups, nearestCell, bestViewpoint, mainFloorMask, roomViewpoint, gridCacheKey, partsView, clearCells } from './walkGrid.js';
 import { createFloorMapOverlay } from './floorMapOverlay.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 
@@ -47,14 +47,16 @@ const MOUSE_TURN = 0.0028;       // rad per pixel of mouse movement (hallways)
 const KEY_TURN = 1.9;            // rad/s with the arrow keys (hallways)
 const KEY_PAN = 0.7;             // rad/s with WASD/arrows (rooms)
 const HALL_PITCH = -0.06;        // hallways look level, a touch down
-const ROOM_CAM_M = 2.2;          // room camera height above the floor
+const ROOM_CAM_M = 1.6;          // room camera: eye height, like the game
+const ROOM_PITCH = -0.08;        // and nearly level
 const TALK_REACH_M = 2.6;
 const PITCH_LIMIT = 35 * Math.PI / 180;
 const DOOR_REACH_M = 3.5;
 const MEMBER_GAP_M = 0.7;
 // Rooms pan a short way around their fixed view, like the game.
 const ROOM_PAN_YAW = 0.45;
-const ROOM_PAN_DOWN = 0.15;      // rooms pan down a little, never up
+const ROOM_PAN_DOWN = 0.15;      // rooms pan down a little
+const ROOM_PAN_UP = 0.08;        // and up a little
 const EDGE_ZONE = 0.06;          // share of the screen at each edge that pans
 const EDGE_PAN_SPEED = 0.9;      // rad/s at the very edge
 const DOOR_FACING = Math.cos(55 * Math.PI / 180);
@@ -226,7 +228,7 @@ export function createRoom3d(deps) {
     }
 
     const memGrids = new Map();
-    async function walkGridFor(id, ref, model, u, box, floorY) {
+    async function walkGridFor(id, ref, model, u, box, floorY, hallway) {
         const cacheKey = gridCacheKey(id || ref, floorY, u);
         if (memGrids.has(cacheKey)) return memGrids.get(cacheKey);
         let grid = id ? await getWalkGrid(cacheKey) : null;
@@ -248,7 +250,10 @@ export function createRoom3d(deps) {
                 // Already covered by a grid we built: same region.
                 const near = grid.cells.length ? nearestCell(grid, start.x, start.z) : null;
                 if (near && Math.hypot(near[0] - start.x, near[2] - start.z) < grid.cell) continue;
-                const g = await buildWalkGrid(THREE, model, { start, box, u });
+                // Rooms: the floor runs under tables and chairs (people are
+                // kept off furniture separately); hallways collide with all.
+                const root = hallway ? model : partsView(model, (part) => part !== 'furniture');
+                const g = await buildWalkGrid(THREE, root, { start, box, u });
                 if (g.cells.length > grid.cells.length) grid = g;
                 // Big enough to be the room's main floor: stop looking.
                 if (grid.cells.length * grid.cell * grid.cell > 0.35 * sx * sz) break;
@@ -276,17 +281,23 @@ export function createRoom3d(deps) {
             const box = model.userData.box.clone();
             const size = box.getSize(new THREE.Vector3());
             const u = (await worldUnitsPerMeter(info.unitsPerMeter || estimateUnitsPerMeter(size))) * cfg.scale;
-            const grid = await walkGridFor(info.id, ref, model, u, box, info.floorY);
+            const grid = await walkGridFor(info.id, ref, model, u, box, info.floorY, info.hallway);
             if (token !== showToken) return false;
 
             const arriving = current?.pin?.id !== pin.id;
             if (current?.model && current.model !== model) scene.remove(current.model);
             scene.add(model);
             const floorY = Number.isFinite(info.floorY) ? info.floorY : box.min.y;
-            current = { pin, ref, model, u, hallway: info.hallway, grid, box, cfg, floorY, mask: mainFloorMask(grid, floorY, u) };
+            const floorMask = mainFloorMask(grid, floorY, u);
+            current = { pin, ref, model, u, hallway: info.hallway, grid, box, cfg, floorY, floorMask, mask: floorMask };
             setBodyMode(info.hallway ? 'hallway' : 'room');
             resetParts(model);
             probe = createProbe(THREE, model);
+            // People stand only where nothing is (not in chairs or tables).
+            if (!info.hallway) {
+                const clear = clearCells(probe, THREE, grid, floorY, u);
+                current.mask = floorMask.map((m, i) => m && clear[i]);
+            }
             camera.fov = FOV;
             camera.near = Math.max(0.01, 0.05 * u);
             camera.far = Math.max(200, size.length() * 4);
@@ -364,45 +375,29 @@ export function createRoom3d(deps) {
             // Like the game's room views: standing back near the edge of the
             // floor, a bit above head height, looking across the room with
             // the top of the view level, so no ceiling shows.
-            const rv = roomViewpoint(grid, current.mask, u, { heightM: ROOM_CAM_M, fovDeg: FOV, aspect: camera.aspect || 16 / 9 });
+            // Best few views, then the first that ends on a wall rather than
+            // the empty space past the edge of the model.
+            const cands = roomViewpoint(grid, current.floorMask, u, { heightM: ROOM_CAM_M, fovDeg: FOV, aspect: camera.aspect || 16 / 9, pitch: ROOM_PITCH, all: true }) || [];
+            const endsOnWall = (c) => [-0.25, 0, 0.25].every((off) => {
+                const a = c.yaw + off;
+                return !!probe.cast(c.pos[0], c.pos[1], c.pos[2], -Math.sin(a), 0, -Math.cos(a), 80 * u);
+            });
+            const rv = cands.slice(0, 12).find(endsOnWall) || cands[0] || null;
             if (rv) {
                 camera.position.fromArray(rv.pos);
                 yaw = rv.yaw;
-                pitch = shallowestPitch(rv.pos, rv.yaw, rv.pitch);
+                pitch = rv.pitch;
             } else {
                 const vp = defaultView();
                 const c = vp ? vp.pos : (nearestCell(grid, cx, cz) || [cx, box.min.y, cz]);
                 camera.position.set(c[0], c[1] + ROOM_CAM_M * u, c[2]);
                 yaw = vp ? vp.yaw : 0;
-                pitch = -FOV / 2 * Math.PI / 180;
+                pitch = ROOM_PITCH;
             }
         }
         baseYaw = yaw;
         basePitch = pitch;
         applyCamera();
-    }
-
-    // The game's room views look only slightly down (~10 degrees) and show
-    // walls, not ceiling, along the top. Try shallow tilts first and take
-    // the first whose top edge (centre and corners) lands on walls or
-    // nothing rather than on a ceiling; `steepest` always works.
-    function shallowestPitch(pos, y, steepest) {
-        const vHalf = FOV / 2 * Math.PI / 180;
-        const hHalf = Math.atan(Math.tan(vHalf) * (camera.aspect || 16 / 9));
-        for (let p = -0.17; p > steepest; p -= 0.03) {
-            const top = p + vHalf;
-            let ok = true;
-            for (const side of [-hHalf * 0.9, 0, hHalf * 0.9]) {
-                const a = y + side;
-                const dx = -Math.sin(a) * Math.cos(top), dy = Math.sin(top), dz = -Math.cos(a) * Math.cos(top);
-                const h = probe.cast(pos[0], pos[1], pos[2], dx, dy, dz, 60 * current.u);
-                // A flat surface above the eye is ceiling, whichever way the
-                // rip's faces point.
-                if (h && Math.abs(h.ny) > 0.6 && h.point.y > pos[1]) { ok = false; break; }
-            }
-            if (ok) return p;
-        }
-        return steepest;
     }
 
     function defaultView() {
@@ -668,14 +663,13 @@ export function createRoom3d(deps) {
         wake();
     }
 
-    // Rooms only pan a little around their fixed view, and never up (the
-    // view's top edge stays level so no ceiling shows).
+    // Rooms only pan a little around their fixed view.
     function clampRoomView() {
         if (!current || current.hallway || editing) return;
         let d = yaw - baseYaw;
         d = Math.atan2(Math.sin(d), Math.cos(d));
         yaw = baseYaw + Math.max(-ROOM_PAN_YAW, Math.min(ROOM_PAN_YAW, d));
-        pitch = Math.max(basePitch - ROOM_PAN_DOWN, Math.min(basePitch, pitch));
+        pitch = Math.max(basePitch - ROOM_PAN_DOWN, Math.min(basePitch + ROOM_PAN_UP, pitch));
     }
 
     // Is the pointer over the room itself (the 3D view or a person in it),
@@ -734,7 +728,7 @@ export function createRoom3d(deps) {
         if (activeDoor) enterDoor(activeDoor);
     }
 
-    const WALK_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift']);
+    const WALK_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'r', 'f']);
     function onKeyDown(e) {
         if (!current || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
         // Don't steal keys from an open dialog, the Monopad or examine mode.
@@ -778,8 +772,22 @@ export function createRoom3d(deps) {
         moveWithCollision(THREE, probe, player.pos, (fx * f + rx * s) * speed, (fz * f + rz * s) * speed, current.u);
     }
 
-    // Rooms: WASD/arrows pan within the limits.
+    // Rooms: WASD/arrows pan within the limits. While editing, they fly the
+    // camera instead (R/F up and down, drag to look) so "Save view" can
+    // match the game's angle for that room exactly.
     function stepRoomKeys(dt) {
+        if (editing) {
+            const f = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+            const r = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0);
+            const up = (keys.has('r') ? 1 : 0) - (keys.has('f') ? 1 : 0);
+            if (keys.has('arrowleft')) yaw += KEY_TURN * 0.6 * dt;
+            if (keys.has('arrowright')) yaw -= KEY_TURN * 0.6 * dt;
+            const sp = (keys.has('shift') ? 4 : 1.5) * current.u * dt;
+            camera.position.x += (-Math.sin(yaw) * f + Math.cos(yaw) * r) * sp;
+            camera.position.z += (-Math.cos(yaw) * f - Math.sin(yaw) * r) * sp;
+            camera.position.y += up * sp;
+            return;
+        }
         const x = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
         const y = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
         if (!x && !y) return;
@@ -891,9 +899,15 @@ export function createRoom3d(deps) {
             } else {
                 bar.appendChild(btn('Save view', 'Always start this room from this spot and angle', () => {
                     cfg.camera = { pos: camera.position.toArray(), yaw, pitch };
+                    baseYaw = yaw;
+                    basePitch = pitch;
                     deps.saveSettings?.();
                     deps.toast?.('success', 'Room view saved.');
                 }));
+                const tip = document.createElement('span');
+                tip.className = 'dangan-r3d-edit-tip';
+                tip.textContent = 'WASD move · R/F up/down · drag to look';
+                bar.appendChild(tip);
                 bar.appendChild(btn('Reset view', 'Forget the saved view', () => {
                     cfg.camera = null;
                     deps.saveSettings?.();
@@ -1083,13 +1097,14 @@ export function createRoom3d(deps) {
             o.userData.restScaleY ??= o.scale.y;
             o.position.y = o.userData.restY;
             o.scale.y = o.userData.restScaleY;
-            o.visible = true;
+            // The game doesn't draw room ceilings: black above the walls.
+            o.visible = o.userData.part !== 'ceiling';
         });
     }
 
     function startBuild(model, floorY) {
         if (reducedMotion()) { build = null; return; }
-        const parts = { floor: [], furniture: [], walls: [] };
+        const parts = { floor: [], furniture: [], walls: [], ceiling: [] };
         model.traverse((o) => { if (o.isMesh) (parts[o.userData.part] || parts.furniture).push(o); });
         const order = (list) => list
             .map(m => ({ m, d: m.geometry.boundingSphere ? m.geometry.boundingSphere.center.distanceTo(camera.position) : 0 }))
@@ -1152,7 +1167,7 @@ export function createRoom3d(deps) {
         // Chevrons where the view can still pan.
         let d = yaw - baseYaw;
         d = Math.atan2(Math.sin(d), Math.cos(d));
-        const slack = { left: d < ROOM_PAN_YAW - 0.01, right: d > -ROOM_PAN_YAW + 0.01, up: pitch < basePitch - 0.01, down: pitch > basePitch - ROOM_PAN_DOWN + 0.01 };
+        const slack = { left: d < ROOM_PAN_YAW - 0.01, right: d > -ROOM_PAN_YAW + 0.01, up: pitch < basePitch + ROOM_PAN_UP - 0.01, down: pitch > basePitch - ROOM_PAN_DOWN + 0.01 };
         for (const [dir, on] of Object.entries(slack)) {
             ui.querySelector(`.dangan-r3d-chev.is-${dir}`)?.classList.toggle('is-on', on && !build && !editing);
         }
@@ -1303,6 +1318,7 @@ export function createRoom3d(deps) {
         _camera: () => camera,
         _floorY: () => current?.floorY,
         _probe: () => probe,
+        _grid: () => current && { grid: current.grid, mask: current.mask },
         _state: () => ({ build: !!build, entering: !!entering, activeDoor: activeDoor?.id || null, notice: performance.now() < noticeUntil, mapOpen, baseYaw, basePitch, edge }),
         _player: () => player,
     };

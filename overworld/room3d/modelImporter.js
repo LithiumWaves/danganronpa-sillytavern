@@ -14,7 +14,7 @@
 //   - every material becomes unlit; textures with transparent pixels become
 //     alpha cut-outs; faces are double-sided (rips often have mixed winding)
 //   - thousands of small objects are merged into one mesh per material and
-//     part (floor / furniture / walls), tagged userData.part so the scene can
+//     part (floor / furniture / walls / ceiling), tagged userData.part so the scene can
 //     play the game's "room assembles" entrance and raycasts stay cheap
 
 import { loadThreeImport, loadThree } from '../../vfx/threeLoader.js';
@@ -30,7 +30,7 @@ const extOf = (n) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] || '').toLowerCase();
 // convention, washes the game's deep shading out. Kept as a knob.
 export const COLOR_GAIN = 1.0;
 // Bump when processing changes, so the settings can offer to re-process.
-export const PROCESS_VERSION = 2;
+export const PROCESS_VERSION = 3;
 
 // Does this image have any meaningfully transparent pixels? Sampled small.
 function hasAlpha(image) {
@@ -229,9 +229,35 @@ export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) 
     const floorY = Number.isFinite(scale.floorY) ? scale.floorY : box.min.y;
 
     // Each original object goes to one part, by where it sits.
-    const partOf = (bb) => {
+    // Ceilings: high up, mostly flat faces, bigger than a light fixture.
+    // The game doesn't draw room ceilings (its views show black above the
+    // walls, with only the lights), so the scene hides this part.
+    const flatShare = (mesh) => {
+        const pos = mesh.geometry.attributes.position;
+        const idx = mesh.geometry.index;
+        const n = idx ? idx.count : pos.count;
+        const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+        const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), nn = new THREE.Vector3();
+        let flat = 0, total = 0;
+        for (let i = 0; i + 2 < n; i += 3) {
+            const g = (j) => (idx ? idx.getX(j) : j);
+            a.fromBufferAttribute(pos, g(i)).applyMatrix4(mesh.matrixWorld);
+            b.fromBufferAttribute(pos, g(i + 1)).applyMatrix4(mesh.matrixWorld);
+            c.fromBufferAttribute(pos, g(i + 2)).applyMatrix4(mesh.matrixWorld);
+            nn.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a));
+            const area = nn.length() / 2;
+            total += area;
+            if (area && Math.abs(nn.y) / (area * 2) > 0.9) flat += area;
+        }
+        return { flat, total };
+    };
+    const partOf = (bb, mesh) => {
         const top = bb.max.y - floorY, bottom = bb.min.y - floorY, h = bb.max.y - bb.min.y;
         if (top <= 0.15 * u) return 'floor';
+        if (bottom >= 2.0 * u) {
+            const { flat, total } = flatShare(mesh);
+            if (total > 1.5 * u * u && flat / total > 0.7) return 'ceiling';
+        }
         if (bottom >= 2.0 * u || h >= 2.2 * u) return 'walls';
         return 'furniture';
     };
@@ -243,7 +269,7 @@ export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) 
     root.traverse((o) => {
         if (!o.isMesh || !o.geometry?.attributes?.position) return;
         bb.setFromObject(o);
-        const part = partOf(bb);
+        const part = partOf(bb, o);
         for (const { geometry, material } of piecesOf(THREE, o, gain)) {
             if (!matCache.has(material)) matCache.set(material, unlitMaterial(THREE, material, alphaCache));
             const mat = matCache.get(material);
