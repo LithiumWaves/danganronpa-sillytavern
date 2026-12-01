@@ -294,6 +294,11 @@ export function createRoom3d(deps) {
         if (!pin || !ref) { hide(); return false; }
         if (current?.pin?.id === pin.id && current.ref === ref && !disposed) return true;
         const token = ++showToken;
+        // A new room: cover the screen (black, a small spinner bottom right,
+        // as the game does between areas) before the heavy work starts, and
+        // let it paint first so the load never shows as a stutter.
+        const covering = !quiet && current?.pin?.id !== pin.id;
+        if (covering) await showCover();
         try {
             ({ THREE } = await loadThree());
             const url = await resolveModelUrlAsync(ref, deps.extensionFolderPath);
@@ -334,8 +339,17 @@ export function createRoom3d(deps) {
             renderUi();
             layer.classList.add('is-ready');
             wake();
+            // Lift the cover once the room has been drawn; the entrance
+            // animation starts as it fades.
+            if (covering) requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (token !== showToken) return;
+                if (build) build.t0 = performance.now();
+                hideCover();
+                wake();
+            }));
             return true;
         } catch (err) {
+            hideCover();
             if (token === showToken) {
                 console.warn('[3D rooms] could not show', pin?.label, err);
                 deps.toast?.('warning', `3D model for ${pin?.label || 'this room'} didn't load, so it's shown in 2D. ${err?.message || ''}`);
@@ -345,7 +359,36 @@ export function createRoom3d(deps) {
         }
     }
 
+    // ── Loading cover ────────────────────────────────────────────────────
+    let coverEl = null;
+    let coverTimer = 0;
+    const nextPaint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    async function showCover() {
+        clearTimeout(coverTimer);
+        if (!coverEl || !coverEl.isConnected) {
+            coverEl = document.createElement('div');
+            coverEl.id = 'dangan-r3d-cover';
+            coverEl.innerHTML = '<div class="dangan-r3d-spinner" aria-hidden="true"></div>';
+            coverEl.setAttribute('role', 'status');
+            coverEl.setAttribute('aria-label', 'Loading');
+            document.body.appendChild(coverEl);
+        }
+        // Instant black: the room-change fade has already covered the swap.
+        coverEl.classList.remove('is-fading');
+        coverEl.classList.add('is-on');
+        await nextPaint();
+    }
+    function hideCover() {
+        if (!coverEl) return;
+        coverEl.classList.add('is-fading');
+        coverEl.classList.remove('is-on');
+        clearTimeout(coverTimer);
+        const el = coverEl;
+        coverTimer = setTimeout(() => { if (!el.classList.contains('is-on')) el.remove(); if (coverEl === el) coverEl = null; }, 500);
+    }
+
     function hide() {
+        hideCover();
         ++showToken;
         rememberHallway();
         dispose();

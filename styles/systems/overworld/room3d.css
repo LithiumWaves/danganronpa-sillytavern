@@ -329,3 +329,31 @@ body:not(.dangan-r3d-locked) .dangan-r3d-dot { opacity: 0.35; }
     text-align: center;
 }
 .dangan-r3d-free.is-on { display: block; }
+
+/* Loading cover between 3D areas: black, with a small spinner in the
+   bottom-right corner; fades out once the room has been drawn. */
+#dangan-r3d-cover {
+    position: fixed;
+    inset: 0;
+    z-index: 27;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
+}
+#dangan-r3d-cover.is-on { opacity: 1; pointer-events: auto; cursor: progress; }
+#dangan-r3d-cover.is-fading { transition: opacity 0.4s ease; }
+.dangan-r3d-spinner {
+    position: absolute;
+    right: 28px;
+    bottom: 28px;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 4px dotted var(--r3d-gold, #f6c81f);
+    box-shadow: 0 0 0 3px rgba(246, 200, 31, 0.25);
+    animation: dangan-r3d-spin 0.9s linear infinite;
+}
+@keyframes dangan-r3d-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .dangan-r3d-spinner { animation-duration: 2.5s; }
+}
