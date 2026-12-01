@@ -312,8 +312,9 @@ body.dangan-r3d-room .dangan-r3d-toolbar { bottom: 56px; }
 .dangan-r3d-hint.is-gone { opacity: 0; }
 
 /* Hallway floor map (Tab), like the game's: a large see-through plan over
-   the middle of the view. Multiply blending drops the map's white
-   background so the rooms tint the scene red/pink. The HUD minimap is
+   the middle of the view. The map is pre-tinted (floorMapOverlay.js) so
+   its white is see-through and the rooms tint the scene red/pink without
+   live blending. The HUD minimap is
    hidden in 3D instead (below). */
 #dangan-r3d-floormap {
     position: fixed;
@@ -325,7 +326,6 @@ body.dangan-r3d-room .dangan-r3d-toolbar { bottom: 56px; }
     max-width: calc(100vw - 32px);
     z-index: 26;
     pointer-events: none;
-    mix-blend-mode: multiply;
     opacity: 0.9;
 }
 #dangan-r3d-floormap[hidden] { display: none; }
@@ -334,7 +334,6 @@ body.dangan-r3d-room .dangan-r3d-toolbar { bottom: 56px; }
     width: 100%;
     max-height: 100%;
     margin: 0 auto;
-    filter: saturate(1.4) drop-shadow(0 0 6px rgba(255, 60, 60, 0.55));
 }
 .dangan-r3d-floormap-frame > img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .dangan-r3d-floormap-pin { display: none; }
@@ -347,8 +346,7 @@ body.dangan-r3d-room .dangan-r3d-toolbar { bottom: 56px; }
     border-left: 9px solid transparent;
     border-right: 9px solid transparent;
     border-bottom: 18px solid #35e0ff;
-    filter: drop-shadow(0 0 4px #35e0ff);
-    mix-blend-mode: normal;
+    will-change: transform;
 }
 .dangan-r3d-floormap-me[hidden] { display: none; }
 @media (max-width: 700px) {
@@ -907,3 +905,44 @@ body.dangan-r3d-talk .dangan-r3d-chev { display: none !important; }
     #dangan-diorama { flex-direction: column-reverse; }
     .dangan-dio-side { width: auto; max-width: none; max-height: 45vh; border-right: 0; border-top: 2px solid var(--r3d-gold); }
 }
+
+/* SillyTavern blurs what is behind its panels (backdrop-filter). Over the
+   3D view that means re-blurring the screen every frame you move, however
+   low the 3D resolution, even for panels that are only see-through. Off
+   while exploring in 3D. */
+body.dangan-r3d-room *,
+body.dangan-r3d-hallway *,
+body.dangan-r3d-room *::before,
+body.dangan-r3d-hallway *::before,
+body.dangan-r3d-room *::after,
+body.dangan-r3d-hallway *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+/* Performance check (3D edit toolbar): parts switched off one at a time. */
+body.dangan-r3d-perf-noui #dangan-room3d-ui { display: none !important; }
+body.dangan-r3d-perf-noow #dangan-overworld { display: none !important; }
+body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !important; }
+#dangan-r3d-perf {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 2147483000;
+    width: min(560px, calc(100vw - 32px));
+    padding: 16px 18px;
+    border: 2px solid var(--r3d-gold);
+    background: rgba(10, 10, 14, 0.96);
+    color: #fff;
+    font: 14px/1.4 "Helvetica Neue", Arial, sans-serif;
+}
+.dangan-r3d-perf-title { color: var(--r3d-gold); font-weight: 900; letter-spacing: 0.14em; margin-bottom: 8px; }
+#dangan-r3d-perf table { width: 100%; border-collapse: collapse; }
+#dangan-r3d-perf td { padding: 3px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+#dangan-r3d-perf td + td { text-align: right; white-space: nowrap; }
+#dangan-r3d-perf tr.is-big td { color: var(--r3d-gold); font-weight: 700; }
+.dangan-r3d-perf-note { margin-top: 8px; font-size: 0.85em; opacity: 0.75; }
+.dangan-r3d-perf-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.dangan-r3d-perf-btns button { padding: 5px 14px; border: 1px solid var(--r3d-gold); background: transparent; color: #fff; cursor: pointer; }
+.dangan-r3d-perf-btns button:hover { background: var(--r3d-gold); color: #1a1400; }

@@ -55,27 +55,32 @@ export function createReticle(parent) {
     const name = el.querySelector('.r3d-tag-name');
     let lastKey = null;
     let lastKind = '';
+    // What was last written, so an unchanged frame writes nothing.
+    const w = { on: null, dim: null, cur: '', hot: null, flip: null, pts: '', tag: '', left: null };
+    const cls = (k, name, v) => { if (w[k] !== v) { w[k] = v; el.classList.toggle(name, v); } };
     // state: { visible, x, y, dim, hot, target: { kind: 'person'|'door'|'thing', label, id } | null }
     function update(state) {
         const s = state || {};
-        el.classList.toggle('is-on', !!s.visible);
+        cls('on', 'is-on', !!s.visible);
         if (!s.visible) { lastKey = null; return; }
-        el.classList.toggle('is-dim', !!s.dim);
-        cur.style.transform = `translate(${s.x}px, ${s.y}px)`;
+        cls('dim', 'is-dim', !!s.dim);
+        const ct = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`;
+        if (w.cur !== ct) { w.cur = ct; cur.style.transform = ct; }
         const t = s.target;
         const key = t ? `${t.kind}|${t.id ?? t.label}` : null;
         if (key !== lastKey) {
             // A new target: the frame springs out and the line draws again.
             el.classList.remove('is-target', 'is-person', 'is-thing');
+            w.pts = '';
             void el.offsetWidth;
             if (t) el.classList.add('is-target', t.kind === 'person' ? 'is-person' : 'is-thing');
             lastKey = key;
         }
-        el.classList.toggle('is-hot', !!t || !!s.hot);
-        if (!t) { line.setAttribute('points', ''); return; }
+        cls('hot', 'is-hot', !!t || !!s.hot);
+        if (!t) { if (w.pts) { w.pts = ''; line.setAttribute('points', ''); } return; }
         const W = window.innerWidth, H = window.innerHeight;
         const dir = s.x > W * 0.6 ? -1 : 1;
-        cur.classList.toggle('is-flip', dir < 0);
+        if (w.flip !== (dir < 0)) { w.flip = dir < 0; cur.classList.toggle('is-flip', dir < 0); }
         const h0 = 0.034 * H;                 // end of the magnifier's handle
         const diag = 0.105 * H;               // the 45° run
         const room = dir > 0 ? W - 24 - (s.x + diag) : s.x - diag - 24;
@@ -83,9 +88,11 @@ export function createReticle(parent) {
         const sx = s.x + dir * h0, sy = s.y + h0;
         const bx = s.x + dir * diag, by = s.y + diag;
         const ex = bx + dir * run;
-        line.setAttribute('points', `${sx},${sy} ${bx},${by} ${ex},${by}`);
-        tag.classList.toggle('is-left', dir < 0);
-        tag.style.transform = `translate(${ex}px, ${by}px)`;
+        const pts = `${sx.toFixed(1)},${sy.toFixed(1)} ${bx.toFixed(1)},${by.toFixed(1)} ${ex.toFixed(1)},${by.toFixed(1)}`;
+        if (w.pts !== pts) { w.pts = pts; line.setAttribute('points', pts); }
+        if (w.left !== (dir < 0)) { w.left = dir < 0; tag.classList.toggle('is-left', dir < 0); }
+        const tt = `translate(${ex.toFixed(1)}px, ${by.toFixed(1)}px)`;
+        if (w.tag !== tt) { w.tag = tt; tag.style.transform = tt; }
         if (t.kind !== lastKind) { box.innerHTML = ICONS[t.kind] || ICONS.thing; lastKind = t.kind; }
         const label = t.label || '';
         if (name.textContent !== label) name.textContent = label;

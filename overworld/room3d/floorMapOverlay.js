@@ -9,6 +9,51 @@
 
 const ID = 'dangan-r3d-floormap';
 
+// The map, pre-tinted once so it can be laid over the 3D view with plain
+// transparency. Blending it live (multiply, plus a filter) made the browser
+// repaint and re-blend the whole map every frame the view moved. White goes
+// see-through; colours keep about what multiply over white would give.
+const baked = new Map();
+function bakeMap(src) {
+    if (baked.has(src)) return baked.get(src);
+    const p = new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            try {
+                const c = document.createElement('canvas');
+                c.width = img.naturalWidth; c.height = img.naturalHeight;
+                const g = c.getContext('2d', { willReadFrequently: true });
+                g.drawImage(img, 0, 0);
+                const d = g.getImageData(0, 0, c.width, c.height);
+                const px = d.data;
+                for (let i = 0; i < px.length; i += 4) {
+                    // Saturate a little (the old CSS saturate(1.4)).
+                    let r = px[i] / 255, gg = px[i + 1] / 255, b = px[i + 2] / 255;
+                    const l = 0.299 * r + 0.587 * gg + 0.114 * b;
+                    r = Math.min(1, Math.max(0, l + (r - l) * 1.4));
+                    gg = Math.min(1, Math.max(0, l + (gg - l) * 1.4));
+                    b = Math.min(1, Math.max(0, l + (b - l) * 1.4));
+                    // Multiply over white is the colour itself; over the
+                    // scene it darkens by how far from white it is.
+                    const a = (1 - Math.min(r, gg, b)) * (px[i + 3] / 255);
+                    if (a < 0.02) { px[i + 3] = 0; continue; }
+                    px[i] = Math.round(((r - 1 + a) / a) * 255);
+                    px[i + 1] = Math.round(((gg - 1 + a) / a) * 255);
+                    px[i + 2] = Math.round(((b - 1 + a) / a) * 255);
+                    px[i + 3] = Math.round(a * 255);
+                }
+                g.putImageData(d, 0, 0);
+                resolve(c.toDataURL('image/png'));
+            } catch { resolve(src); }
+        };
+        img.onerror = () => resolve(src);
+        img.src = src;
+    });
+    baked.set(src, p);
+    return p;
+}
+
 // getState() -> { imageSrc, pins: [{ id, label, x, y, iconUrl, locationId }],
 //                 mapWidth, mapHeight, floorLabel } | null
 // getHere() -> current locationId
@@ -33,7 +78,8 @@ export function createFloorMapOverlay({ getState, getHere }) {
         frame.className = 'dangan-r3d-floormap-frame';
         frame.style.aspectRatio = `${data.mapWidth} / ${data.mapHeight}`;
         const img = document.createElement('img');
-        img.src = data.imageSrc;
+        img.style.visibility = 'hidden';
+        bakeMap(data.imageSrc).then((url) => { img.src = url; img.style.visibility = ''; });
         img.alt = '';
         img.draggable = false;
         frame.appendChild(img);
@@ -83,10 +129,14 @@ export function createFloorMapOverlay({ getState, getHere }) {
             if (!pin) { arrow.hidden = true; return; }
             x = pin.x; y = pin.y;
         }
-        arrow.hidden = false;
-        arrow.style.left = `${Math.max(0, Math.min(100, (x / data.mapWidth) * 100))}%`;
-        arrow.style.top = `${Math.max(0, Math.min(100, (y / data.mapHeight) * 100))}%`;
-        arrow.style.transform = `translate(-50%, -50%) rotate(${heading}rad)`;
+        if (arrow.hidden) arrow.hidden = false;
+        // Only when it moved visibly: this runs every frame you walk.
+        const l = `${Math.max(0, Math.min(100, (x / data.mapWidth) * 100)).toFixed(2)}%`;
+        const t = `${Math.max(0, Math.min(100, (y / data.mapHeight) * 100)).toFixed(2)}%`;
+        const r = `translate(-50%, -50%) rotate(${heading.toFixed(3)}rad)`;
+        if (arrow.style.left !== l) arrow.style.left = l;
+        if (arrow.style.top !== t) arrow.style.top = t;
+        if (arrow.style.transform !== r) arrow.style.transform = r;
     }
 
     function hide() {

@@ -238,6 +238,67 @@ export function createRoom3d(deps) {
         keys.clear();
     }
 
+    // ── Performance check ────────────────────────────────────────────────
+    // Turns the view for a moment as it is, then with each part switched
+    // off in turn, and shows the frame times side by side: whatever makes
+    // the big difference is what slows walking down on this machine.
+    let perf = null;     // { samples: [], skipDraw }
+    async function perfCheck() {
+        if (!current || perf) return;
+        if (editing) toggleEditing();
+        release();
+        const body = document.body.classList;
+        const variants = [
+            ['As it is', () => {}, () => {}],
+            ['Without the cursor and room buttons', () => body.add('dangan-r3d-perf-noui'), () => body.remove('dangan-r3d-perf-noui')],
+            ['Without the floor map', () => floorMap.hide(), () => syncFloorMap()],
+            ['Without the overworld layer', () => body.add('dangan-r3d-perf-noow'), () => body.remove('dangan-r3d-perf-noow')],
+            ['With nothing over the 3D view', () => body.add('dangan-r3d-perf-bare'), () => body.remove('dangan-r3d-perf-bare')],
+            ['3D at very low resolution', () => { renderer.setPixelRatio(0.35); onResize(); }, () => { renderer.setPixelRatio(resScale); onResize(); }],
+            ['3D not drawn at all', () => { perf.skipDraw = true; }, () => { perf.skipDraw = false; }],
+        ];
+        const yaw0 = yaw;
+        const rows = [];
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        deps.toast?.('info', 'Checking 3D performance (about 15 seconds)…');
+        for (const [name, on, off] of variants) {
+            perf = { samples: [], skipDraw: false };
+            on();
+            wake();
+            await wait(350);
+            perf.samples = [];
+            await wait(1600);
+            const xs = perf.samples.slice().sort((a, b) => a - b);
+            off();
+            perf = null;
+            const med = xs.length ? xs[xs.length >> 1] : NaN;
+            const p90 = xs.length ? xs[Math.floor(xs.length * 0.9)] : NaN;
+            rows.push({ name, med, p90, fps: 1000 / med });
+            if (disposed || !current) return;
+        }
+        yaw = yaw0;
+        wake();
+        console.table(rows.map(r => ({ test: r.name, 'ms/frame': r.med.toFixed(1), 'slow frames (ms)': r.p90.toFixed(1), fps: r.fps.toFixed(0) })));
+        showPerf(rows);
+    }
+    function showPerf(rows) {
+        document.getElementById('dangan-r3d-perf')?.remove();
+        const base = rows[0]?.med || 1;
+        const box = document.createElement('div');
+        box.id = 'dangan-r3d-perf';
+        const text = rows.map(r => `${r.name}: ${r.med.toFixed(1)} ms/frame (${r.fps.toFixed(0)} fps), slow frames ${r.p90.toFixed(1)} ms`).join('\n');
+        box.innerHTML = `<div class="dangan-r3d-perf-title">3D PERFORMANCE</div>
+            <table>${rows.map(r => `<tr class="${r.med < base * 0.75 ? 'is-big' : ''}"><td>${escapeHtml(r.name)}</td><td>${r.med.toFixed(1)} ms</td><td>${r.fps.toFixed(0)} fps</td></tr>`).join('')}</table>
+            <div class="dangan-r3d-perf-note">Highlighted: switching that part off made frames much quicker. Copy this and send it over.</div>
+            <div class="dangan-r3d-perf-btns"><button type="button" data-a="copy">Copy results</button><button type="button" data-a="close">Close</button></div>`;
+        box.addEventListener('click', (e) => {
+            const a = e.target.closest('[data-a]')?.dataset.a;
+            if (a === 'copy') navigator.clipboard?.writeText(text).then(() => deps.toast?.('success', 'Copied.')).catch(() => {});
+            if (a === 'close') box.remove();
+        });
+        document.body.appendChild(box);
+    }
+
     // ── Resolution ───────────────────────────────────────────────────────
     // The 3D quality setting caps how many pixels a frame draws. Auto starts
     // at the screen's density (at most 1.5) and steps down while frames run
@@ -827,18 +888,28 @@ export function createRoom3d(deps) {
     // measured from the viewport. The overworld root is rebuilt on each
     // render, so none of this outlives 3D mode.
     const IMP = 'important';
+    // Pinned once, then moved with a transform, and only when it actually
+    // moved: these run every frame you walk, and style writes cost frames.
     function placeProxy(el, rect) {
         const st = el.style;
-        st.setProperty('position', 'fixed', IMP);
-        st.setProperty('left', `${rect.x}px`, IMP);
-        st.setProperty('top', `${rect.y}px`, IMP);
-        st.setProperty('width', `${rect.w}px`, IMP);
-        st.setProperty('height', `${rect.h}px`, IMP);
-        st.setProperty('right', 'auto', IMP);
-        st.setProperty('bottom', 'auto', IMP);
-        st.setProperty('margin', '0', IMP);
-        st.setProperty('transform', 'none', IMP);
-        st.setProperty('transition', 'none', IMP);
+        if (!el.dataset.r3dPinned) {
+            el.dataset.r3dPinned = '1';
+            st.setProperty('position', 'fixed', IMP);
+            st.setProperty('left', '0', IMP);
+            st.setProperty('top', '0', IMP);
+            st.setProperty('right', 'auto', IMP);
+            st.setProperty('bottom', 'auto', IMP);
+            st.setProperty('margin', '0', IMP);
+            st.setProperty('transition', 'none', IMP);
+        }
+        const x = Math.round(rect.x), y = Math.round(rect.y), w = Math.round(rect.w), h = Math.round(rect.h);
+        const k = `${x},${y},${w},${h}`;
+        if (el._r3dRect !== k) {
+            el._r3dRect = k;
+            st.setProperty('transform', `translate(${x}px, ${y}px)`, IMP);
+            st.setProperty('width', `${w}px`, IMP);
+            st.setProperty('height', `${h}px`, IMP);
+        }
         for (let p = el.parentElement; p && p.id !== 'dangan-overworld'; p = p.parentElement) {
             if (p.dataset.r3dFlat) continue;
             p.dataset.r3dFlat = '1';
@@ -884,9 +955,10 @@ export function createRoom3d(deps) {
             a.el = el;
             if (rect) placeProxy(el, rect);
             if (groupEl) groupsSeen.set(groupEl, (groupsSeen.get(groupEl) || false) || !!rect);
-            el.style.visibility = rect ? '' : 'hidden';
+            const vis = rect ? '' : 'hidden';
+            if (el.style.visibility !== vis) el.style.visibility = vis;
         }
-        for (const [g, any] of groupsSeen) g.classList.toggle('is-offscreen', !any);
+        for (const [g, any] of groupsSeen) if (g.classList.contains('is-offscreen') === any) g.classList.toggle('is-offscreen', !any);
         updateDoorLabels();
     }
 
@@ -896,7 +968,7 @@ export function createRoom3d(deps) {
         stepBuild(now);
         applyCamera();
         faceCamera();
-        renderer.render(scene, camera);
+        if (!perf?.skipDraw) renderer.render(scene, camera);
         updateProxies();
         updateRoomUi(now);
         updateReticle();
@@ -905,7 +977,7 @@ export function createRoom3d(deps) {
     }
 
     function animating() {
-        return !!looking || !!dragging || !!build || !!entering || !!turnLag
+        return !!perf || !!looking || !!dragging || !!build || !!entering || !!turnLag
             || (!!current && keys.size > 0)
             || (!current?.hallway && (edge.x || edge.y))
             || performance.now() < noticeUntil;
@@ -915,7 +987,10 @@ export function createRoom3d(deps) {
         rafId = 0;
         if (disposed) return;
         const dt = Math.min(100, lastNow ? now - lastNow : 16) / 1000;
-        if (lastNow) adaptResolution(now - lastNow);
+        if (perf) {
+            if (lastNow) perf.samples.push(now - lastNow);
+            yaw += 0.9 * dt;          // keep the view moving, like walking
+        } else if (lastNow) adaptResolution(now - lastNow);
         lastNow = now;
         if (entering) { stepEnter(now); turnLag = 0; }
         else if (current?.hallway && keys.size) stepWalk(dt);
@@ -1510,6 +1585,7 @@ export function createRoom3d(deps) {
         bar.className = 'dangan-r3d-toolbar';
         const { pin, hallway, cfg } = current;
         if (editing) bar.appendChild(btn('Done', 'Stop editing the 3D view', () => toggleEditing(), 'is-on'));
+        if (editing) bar.appendChild(btn('Performance check', 'Time the view turning with each part switched off in turn, to find what slows walking down', () => perfCheck()));
         if (editing) {
             // Doors, the start point and the ceiling are set up in the
             // floor's 3D diorama (Map tab), not here.
@@ -1984,6 +2060,7 @@ export function createRoom3d(deps) {
         _state: () => ({ build: !!build, entering: !!entering, activeDoor: activeDoor?.id || null, notice: performance.now() < noticeUntil, mapOpen, baseYaw, basePitch, edge }),
         _player: () => player,
         _res: () => ({ resScale, frameEma }),
+        perfCheck,
     };
 }
 
