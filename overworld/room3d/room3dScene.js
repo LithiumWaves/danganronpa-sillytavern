@@ -54,9 +54,11 @@ const PITCH_LIMIT = 35 * Math.PI / 180;
 const DOOR_REACH_M = 3.5;
 const MEMBER_GAP_M = 0.7;
 // Rooms pan a short way around their fixed view, like the game.
-const ROOM_PAN_YAW = 0.45;
-const ROOM_PAN_DOWN = 0.15;      // rooms pan down a little
-const ROOM_PAN_UP = 0.08;        // and up a little
+// Most a room pans from its fixed view; each room's own limits are tighter
+// where panning further would show past the edge of the model.
+const ROOM_PAN_YAW = 0.3;
+const ROOM_PAN_DOWN = 0.12;
+const ROOM_PAN_UP = 0.06;
 const EDGE_ZONE = 0.06;          // share of the screen at each edge that pans
 const EDGE_PAN_SPEED = 0.9;      // rad/s at the very edge
 const DOOR_FACING = Math.cos(55 * Math.PI / 180);
@@ -105,6 +107,7 @@ export function createRoom3d(deps) {
     let dragging = null;                // edit-mode group drag
     let editing = false;                // the 3D toolbar's edit state
     let placingDoor = null;             // target pin id while placing a door
+    let panLimits = { left: ROOM_PAN_YAW, right: ROOM_PAN_YAW, up: ROOM_PAN_UP, down: ROOM_PAN_DOWN };
     let baseYaw = 0;                    // a room's fixed view, which panning
     let basePitch = 0;                  //   stays near
     let edge = { x: 0, y: 0 };          // edge-pan direction (-1..1 each)
@@ -373,16 +376,26 @@ export function createRoom3d(deps) {
             pitch = cfg.camera.pitch;
         } else {
             // Like the game's room views: standing back near the edge of the
-            // floor, a bit above head height, looking across the room with
-            // the top of the view level, so no ceiling shows.
-            // Best few views, then the first that ends on a wall rather than
-            // the empty space past the edge of the model.
+            // floor at eye height, looking the long way across. Of the best
+            // few views, take the first that ends on a wall and shows
+            // nothing past the edge of the model.
             const cands = roomViewpoint(grid, current.floorMask, u, { heightM: ROOM_CAM_M, fovDeg: FOV, aspect: camera.aspect || 16 / 9, pitch: ROOM_PITCH, all: true }) || [];
             const endsOnWall = (c) => [-0.25, 0, 0.25].every((off) => {
                 const a = c.yaw + off;
                 return !!probe.cast(c.pos[0], c.pos[1], c.pos[2], -Math.sin(a), 0, -Math.cos(a), 80 * u);
             });
-            const rv = cands.slice(0, 12).find(endsOnWall) || cands[0] || null;
+            // Of the best views, the one showing the least empty space past
+            // the model (each tried turned a little either way too).
+            let rv = null;
+            for (const c of cands.slice(0, 40).filter(endsOnWall)) {
+                for (let off = -0.4; off <= 0.4 + 1e-9; off += 0.1) {
+                    const v = voidShare(c.pos, c.yaw + off, c.pitch);
+                    const score = v + Math.abs(off) * 2;
+                    if (!rv || score < rv.score) rv = { ...c, yaw: c.yaw + off, score };
+                }
+                if (rv && rv.score === 0) break;
+            }
+            rv ||= cands[0] || null;
             if (rv) {
                 camera.position.fromArray(rv.pos);
                 yaw = rv.yaw;
@@ -397,7 +410,51 @@ export function createRoom3d(deps) {
         }
         baseYaw = yaw;
         basePitch = pitch;
+        if (!hallway) computePanLimits();
         applyCamera();
+    }
+
+    // How much of a view looks out past where the model stops: rays on a
+    // 9x6 grid over the lower two-thirds of the screen (where walls and
+    // floor are; the black above the walls is the game's own look) that
+    // hit nothing. Returns the count.
+    function voidShare(pos, y, p) {
+        const vHalf = FOV / 2 * Math.PI / 180;
+        const hHalf = Math.atan(Math.tan(vHalf) * (camera.aspect || 16 / 9));
+        let n = 0;
+        for (let i = 0; i < 9; i++) {
+            const sx = -1 + (i / 8) * 2;
+            for (let j = 0; j < 6; j++) {
+                const sy = -1 + (j / 5) * 1.3;
+                const a = y - sx * hHalf * 0.98;
+                const e = p + sy * vHalf * 0.98;
+                const dx = -Math.sin(a) * Math.cos(e), dy = Math.sin(e), dz = -Math.cos(a) * Math.cos(e);
+                if (!probe.cast(pos[0], pos[1], pos[2], dx, dy, dz, 80 * current.u)) n++;
+            }
+        }
+        return n;
+    }
+
+    // How far a room can pan each way: until the view would show more empty
+    // space past the model than it does at rest, capped at the game-like
+    // maximums.
+    function computePanLimits() {
+        const pos = camera.position.toArray();
+        const base = voidShare(pos, baseYaw, basePitch);
+        const reach = (max, view) => {
+            let ok = 0;
+            for (let t = 0.02; t <= max + 1e-9; t += 0.02) {
+                if (voidShare(pos, ...view(t)) > base) break;
+                ok = t;
+            }
+            return ok;
+        };
+        panLimits = {
+            left: reach(ROOM_PAN_YAW, (t) => [baseYaw + t, basePitch]),
+            right: reach(ROOM_PAN_YAW, (t) => [baseYaw - t, basePitch]),
+            up: reach(ROOM_PAN_UP, (t) => [baseYaw, basePitch + t]),
+            down: reach(ROOM_PAN_DOWN, (t) => [baseYaw, basePitch - t]),
+        };
     }
 
     function defaultView() {
@@ -668,8 +725,8 @@ export function createRoom3d(deps) {
         if (!current || current.hallway || editing) return;
         let d = yaw - baseYaw;
         d = Math.atan2(Math.sin(d), Math.cos(d));
-        yaw = baseYaw + Math.max(-ROOM_PAN_YAW, Math.min(ROOM_PAN_YAW, d));
-        pitch = Math.max(basePitch - ROOM_PAN_DOWN, Math.min(basePitch + ROOM_PAN_UP, pitch));
+        yaw = baseYaw + Math.max(-panLimits.right, Math.min(panLimits.left, d));
+        pitch = Math.max(basePitch - panLimits.down, Math.min(basePitch + panLimits.up, pitch));
     }
 
     // Is the pointer over the room itself (the 3D view or a person in it),
@@ -901,6 +958,7 @@ export function createRoom3d(deps) {
                     cfg.camera = { pos: camera.position.toArray(), yaw, pitch };
                     baseYaw = yaw;
                     basePitch = pitch;
+                    computePanLimits();
                     deps.saveSettings?.();
                     deps.toast?.('success', 'Room view saved.');
                 }));
@@ -1167,7 +1225,7 @@ export function createRoom3d(deps) {
         // Chevrons where the view can still pan.
         let d = yaw - baseYaw;
         d = Math.atan2(Math.sin(d), Math.cos(d));
-        const slack = { left: d < ROOM_PAN_YAW - 0.01, right: d > -ROOM_PAN_YAW + 0.01, up: pitch < basePitch + ROOM_PAN_UP - 0.01, down: pitch > basePitch - ROOM_PAN_DOWN + 0.01 };
+        const slack = { left: d < panLimits.left - 0.01, right: d > -panLimits.right + 0.01, up: pitch < basePitch + panLimits.up - 0.01, down: pitch > basePitch - panLimits.down + 0.01 };
         for (const [dir, on] of Object.entries(slack)) {
             ui.querySelector(`.dangan-r3d-chev.is-${dir}`)?.classList.toggle('is-on', on && !build && !editing);
         }
@@ -1317,6 +1375,8 @@ export function createRoom3d(deps) {
         _setLook: (y, p) => { yaw = y; pitch = p; wake(); },
         _camera: () => camera,
         _floorY: () => current?.floorY,
+        _panLimits: () => ({ ...panLimits }),
+        _voidShare: (y, p) => voidShare(camera.position.toArray(), y, p),
         _probe: () => probe,
         _grid: () => current && { grid: current.grid, mask: current.mask },
         _state: () => ({ build: !!build, entering: !!entering, activeDoor: activeDoor?.id || null, notice: performance.now() < noticeUntil, mapOpen, baseYaw, basePitch, edge }),
