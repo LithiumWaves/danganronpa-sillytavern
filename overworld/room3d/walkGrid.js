@@ -205,6 +205,34 @@ export function moveWithCollision(THREE, probeOrRoot, pos, dx, dz, u, radiusM = 
     return pos;
 }
 
+// Push a walker at `pos` (feet) out of any wall closer than radiusM, testing
+// eight directions at knee and chest height. moveWithCollision only looks
+// along the way you move, so a corner or pillar beside you can still end up
+// inside the camera's near plane; this keeps the gap all round. Mutates pos.
+export function keepClear(probe, pos, u, radiusM = 0.3) {
+    if (!probe?.cast || !pos) return pos;
+    const r = radiusM * u;
+    // Step away from the closest wall each pass (summing every direction
+    // would overshoot: the diagonals see the same wall too).
+    for (let pass = 0; pass < 4; pass++) {
+        let best = null;
+        for (let i = 0; i < 8; i++) {
+            const a = i * Math.PI / 4;
+            const dx = Math.cos(a), dz = Math.sin(a);
+            for (const hM of [KNEE_M, CHEST_M]) {
+                const h = probe.cast(pos.x, pos.y + hM * u, pos.z, dx, 0, dz, r);
+                if (h && h.distance < r - 1e-4 && (!best || h.distance < best.d)) best = { d: h.distance, dx, dz };
+            }
+        }
+        if (!best) break;
+        const px = -best.dx * (r - best.d), pz = -best.dz * (r - best.d);
+        const ny = floorBelow(probe, pos.x + px, pos.y, pos.z + pz, u);
+        if (ny == null) break;
+        pos.x += px; pos.z += pz; pos.y = ny;
+    }
+    return pos;
+}
+
 export function createProbe(THREE, root) {
     return makeProbe(THREE, root);
 }

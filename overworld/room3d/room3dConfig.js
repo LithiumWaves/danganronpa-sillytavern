@@ -5,6 +5,7 @@
 //     charScale: 1,             // global multiplier on character height
 //     worldScale: 0,            // model units per metre, 0 = from the models
 //     cameraHeight: 0,          // eye height in metres, 0 = default
+//     turnSpeed: 1,             // hallway turning speed multiplier
 //     rooms: {
 //       [pinId]: {
 //         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
@@ -12,6 +13,7 @@
 //         scale:   1,           // multiplier on the model's units-per-metre
 //         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label }],
 //         examine: { [labelLower]: [x,y,z] },             // examine spots in 3D
+//         ceiling: { cap: true, color: '#050505' | 'auto' } | null, // ceiling cap
 //       }
 //     }
 //   }
@@ -55,12 +57,21 @@ export function normalizeRoomCfg(raw) {
             if (p) examine[String(k).toLowerCase()] = p;
         }
     }
+    let ceiling = null;
+    if (r.ceiling && typeof r.ceiling === 'object') {
+        const c = String(r.ceiling.color || '');
+        ceiling = {
+            cap: r.ceiling.cap !== false,
+            color: c === 'auto' || /^#[0-9a-f]{6}$/i.test(c) ? c : '#050505',
+        };
+    }
     return {
         camera: camPos ? { pos: camPos, yaw: num(r.camera.yaw, 0), pitch: clamp(num(r.camera.pitch, 0), -1.2, 1.2) } : null,
         spawn: spawnPos ? { pos: spawnPos, yaw: num(r.spawn.yaw, 0) } : null,
         scale: clamp(num(r.scale, 1), 0.05, 20),
         doors,
         examine,
+        ceiling,
     };
 }
 
@@ -72,6 +83,7 @@ export function normalizeRoom3dSettings(raw) {
     }
     return {
         charScale: clamp(num(r.charScale, 1), 0.3, 3),
+        turnSpeed: clamp(num(r.turnSpeed, 1), 0.3, 3),
         // Camera eye height in metres; 0 = the default (from the footage).
         cameraHeight: num(r.cameraHeight, 0) > 0 ? clamp(num(r.cameraHeight, 0), 0.6, 2.5) : 0,
         // Model units per metre for every room; 0 = work it out from the models.

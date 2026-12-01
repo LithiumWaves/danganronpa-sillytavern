@@ -230,8 +230,8 @@ export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) 
 
     // Each original object goes to one part, by where it sits.
     // Ceilings: high up, mostly flat faces, bigger than a light fixture.
-    // The game doesn't draw room ceilings (its views show black above the
-    // walls, with only the lights), so the scene hides this part.
+    // The scene draws this part and caps any gaps in black, as the game's
+    // ceilings read; the tag lets the entrance animation drop it in last.
     const flatShare = (mesh) => {
         const pos = mesh.geometry.attributes.position;
         const idx = mesh.geometry.index;

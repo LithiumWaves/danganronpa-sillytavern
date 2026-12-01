@@ -35,6 +35,11 @@ export function mountRoom3dSettings(container, deps) {
             <span class="settings-note">Eye height in metres. The game sits low, about 1.1 m.</span>
         </label>
         <label class="dangan-r3d-slider">
+            <span>Turn speed <b class="dangan-r3d-turn-val"></b></span>
+            <input type="range" class="dangan-r3d-turn" min="0.4" max="2.5" step="0.05" />
+            <span class="settings-note">How fast the mouse and arrow keys turn you in hallways.</span>
+        </label>
+        <label class="dangan-r3d-slider">
             <span>Character size <b class="dangan-r3d-char-val"></b></span>
             <input type="range" class="dangan-r3d-char" min="0.5" max="1.6" step="0.05" />
         </label>
@@ -46,6 +51,7 @@ export function mountRoom3dSettings(container, deps) {
     const $scale = container.querySelector('.dangan-r3d-scale');
     const $char = container.querySelector('.dangan-r3d-char');
     const $cam = container.querySelector('.dangan-r3d-cam');
+    const $turn = container.querySelector('.dangan-r3d-turn');
     let autoScale = null;
 
     function cfg() {
@@ -59,13 +65,16 @@ export function mountRoom3dSettings(container, deps) {
             : `auto${autoScale ? ` (${autoScale.toFixed(2)})` : ''}`;
         $cam.value = String(c.cameraHeight || 1.1);
         container.querySelector('.dangan-r3d-cam-val').textContent = `${(c.cameraHeight || 1.1).toFixed(2)} m${c.cameraHeight ? '' : ' (default)'}`;
+        $turn.value = String(c.turnSpeed || 1);
+        container.querySelector('.dangan-r3d-turn-val').textContent = `${Math.round((c.turnSpeed || 1) * 100)}%`;
         $char.value = String(c.charScale || 1);
         container.querySelector('.dangan-r3d-char-val').textContent = `${Math.round((c.charScale || 1) * 100)}%`;
     }
     $scale.addEventListener('input', () => { cfg().worldScale = Number($scale.value) || 0; syncSliders(); });
     $char.addEventListener('input', () => { cfg().charScale = Number($char.value) || 1; syncSliders(); });
     $cam.addEventListener('input', () => { const v = Number($cam.value) || 0; cfg().cameraHeight = Math.abs(v - 1.1) < 0.001 ? 0 : v; syncSliders(); });
-    for (const el of [$scale, $char, $cam]) {
+    $turn.addEventListener('input', () => { cfg().turnSpeed = Number($turn.value) || 1; syncSliders(); });
+    for (const el of [$scale, $char, $cam, $turn]) {
         el.addEventListener('change', () => { deps.saveSettings?.(); deps.onChanged?.(); });
     }
 

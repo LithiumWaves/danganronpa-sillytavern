@@ -37,3 +37,15 @@ console.log('room3dConfig: all tests passed');
     assert(r.room3d.rooms.hall.spawn.pos[2] === 3, 'mutation is visible in settings');
     console.log('room3dConfig: store identity ok');
 }
+
+// Turn speed and the ceiling cap.
+{
+    const st = normalizeRoom3dSettings({ turnSpeed: 9 });
+    assert(st.turnSpeed === 3, 'turnSpeed clamped');
+    assert(normalizeRoom3dSettings({}).turnSpeed === 1, 'turnSpeed default');
+    assert(normalizeRoomCfg({}).ceiling === null, 'no ceiling setting by default');
+    assert(normalizeRoomCfg({ ceiling: { cap: false } }).ceiling.cap === false, 'cap can be turned off');
+    assert(normalizeRoomCfg({ ceiling: { color: 'auto' } }).ceiling.color === 'auto', 'auto colour kept');
+    assert(normalizeRoomCfg({ ceiling: { color: 'red' } }).ceiling.color === '#050505', 'bad colour falls back to black');
+    console.log('room3dConfig: turn speed and ceiling ok');
+}

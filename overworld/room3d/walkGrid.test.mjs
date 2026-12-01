@@ -1,6 +1,6 @@
 // node overworld/room3d/walkGrid.test.mjs
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { buildWalkGrid, findFloorAt, moveWithCollision, createProbe, placeGroups, nearestCell, bestViewpoint, mainFloorMask, roomViewpoint, gridCacheKey, GRID_VERSION } from './walkGrid.js';
+import { buildWalkGrid, findFloorAt, moveWithCollision, keepClear, createProbe, placeGroups, nearestCell, bestViewpoint, mainFloorMask, roomViewpoint, gridCacheKey, GRID_VERSION } from './walkGrid.js';
 
 function assert(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); }
 
@@ -115,3 +115,16 @@ const eye = roomViewpoint(grid, mask, 1, { fovDeg: 45, pitch: -0.08 });
 assert(eye && Math.abs(eye.pos[1] - 1.6) < 0.25 && eye.pitch === -0.08, 'eye-height room view: ' + eye?.pos);
 
 console.log('walkGrid: all tests passed');
+
+// keepClear pushes a walker out of a wall beside them (not only ahead).
+{
+    const probe = createProbe(THREE, root);
+    const pos = new THREE.Vector3(0.15, 0, 4);           // 0.15 m from the x=0 wall
+    keepClear(probe, pos, 1, 0.45);
+    assert(pos.x > 0.4 && pos.x < 0.5, 'pushed off the side wall: ' + pos.x);
+    assert(Math.abs(pos.z - 4) < 0.05, 'not moved along the wall: ' + pos.z);
+    const free = new THREE.Vector3(3, 0, 3);
+    keepClear(probe, free, 1, 0.45);
+    assert(free.x === 3 && free.z === 3, 'open floor left alone');
+    console.log('walkGrid: keepClear ok');
+}
