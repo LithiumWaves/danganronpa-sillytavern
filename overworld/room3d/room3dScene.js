@@ -204,6 +204,7 @@ export function createRoom3d(deps) {
         entering = null;
         activeDoor = null;
         floorMap.destroy();
+        if (capMesh) { capMesh.geometry.dispose(); capMesh.material.dispose(); capMesh = null; }
         clearTimeout(hintTimer);
         if (document.pointerLockElement) document.exitPointerLock?.();
         document.removeEventListener('pointerlockchange', onLockChange);
@@ -309,6 +310,7 @@ export function createRoom3d(deps) {
             const arriving = !quiet && current?.pin?.id !== pin.id;
             if (current?.model && current.model !== model) scene.remove(current.model);
             scene.add(model);
+            setCeilingCap(model, box);
             const floorY = Number.isFinite(info.floorY) ? info.floorY : box.min.y;
             const floorMask = mainFloorMask(grid, floorY, u);
             current = { pin, ref, model, u, hallway: info.hallway, grid, box, cfg, floorY, floorMask, mask: floorMask };
@@ -474,6 +476,61 @@ export function createRoom3d(deps) {
             up: reach(ROOM_PAN_UP, (t) => [baseYaw, basePitch + t]),
             down: reach(ROOM_PAN_DOWN, (t) => [baseYaw, basePitch - t]),
         };
+    }
+
+    // ── Ceiling cap ──────────────────────────────────────────────────────
+    // Rips often leave parts of a ceiling open, which shows as empty black
+    // above the walls. A flat plane just under the top of the model, facing
+    // down, covers that from below. It is rendering only: not part of the
+    // model, so the ray probe, walk grid and pan limits never see it.
+    let capMesh = null;
+    function averageCeilingColor(model) {
+        let r = 0, g = 0, b = 0, n = 0;
+        const cnv = document.createElement('canvas');
+        cnv.width = cnv.height = 16;
+        const ctx = cnv.getContext('2d', { willReadFrequently: true });
+        model.traverse((o) => {
+            if (!o.isMesh || o.userData.part !== 'ceiling') return;
+            const mat = [].concat(o.material)[0];
+            let tr = 1, tg = 1, tb = 1;
+            const img = mat?.map?.image;
+            if (img?.width) {
+                try {
+                    ctx.clearRect(0, 0, 16, 16);
+                    ctx.drawImage(img, 0, 0, 16, 16);
+                    const d = ctx.getImageData(0, 0, 16, 16).data;
+                    let sr = 0, sg = 0, sb = 0;
+                    for (let i = 0; i < d.length; i += 4) { sr += d[i]; sg += d[i + 1]; sb += d[i + 2]; }
+                    const px = d.length / 4;
+                    tr = sr / px / 255; tg = sg / px / 255; tb = sb / px / 255;
+                } catch { /* unreadable texture: use the vertex colours only */ }
+            }
+            const col = o.geometry.attributes.color;
+            let vr = 1, vg = 1, vb = 1;
+            if (col && mat?.vertexColors) {
+                vr = vg = vb = 0;
+                const step = Math.max(1, Math.floor(col.count / 200));
+                let k = 0;
+                for (let i = 0; i < col.count; i += step, k++) { vr += col.getX(i); vg += col.getY(i); vb += col.getZ(i); }
+                vr /= k; vg /= k; vb /= k;
+            }
+            r += tr * vr; g += tg * vg; b += tb * vb; n++;
+        });
+        return n ? new THREE.Color(r / n, g / n, b / n) : new THREE.Color(0x2a2a2e);
+    }
+
+    function setCeilingCap(model, box) {
+        if (capMesh) { scene.remove(capMesh); capMesh.geometry.dispose(); capMesh.material.dispose(); capMesh = null; }
+        const sx = box.max.x - box.min.x, sz = box.max.z - box.min.z;
+        if (!(sx > 0 && sz > 0)) return;
+        const geo = new THREE.PlaneGeometry(sx * 1.2, sz * 1.2);
+        // Face down (normal -Y) so it is seen from below only.
+        geo.rotateX(Math.PI / 2);
+        const mat = new THREE.MeshBasicMaterial({ color: averageCeilingColor(model), side: THREE.FrontSide });
+        capMesh = new THREE.Mesh(geo, mat);
+        capMesh.position.set((box.min.x + box.max.x) / 2, box.max.y - 0.001 * (box.max.y - box.min.y), (box.min.z + box.max.z) / 2);
+        capMesh.renderOrder = -1;
+        scene.add(capMesh);
     }
 
     function defaultView() {
@@ -805,9 +862,14 @@ export function createRoom3d(deps) {
     }
 
     // ── Rooms: the on-screen cursor ──────────────────────────────────────
+    // Only the scene's own elements: people and the room buttons
+    // (#dangan-overworld), our NOTICE/EXIT/toolbar, examine mode. SillyTavern's
+    // top bar, drawers and chat capsule never get hover or clicks from it.
+    const SCENE_UI = '#dangan-overworld, #dangan-room3d-ui, #dangan-examine';
     function elementUnder(x, y) {
         const el = document.elementFromPoint(x, y);
-        return el && el !== layer && !layer.contains(el) ? el : null;
+        if (!el || el === layer || layer.contains(el)) return null;
+        return el.closest(SCENE_UI) ? el : null;
     }
 
     function fire(el, type, x, y, bubbles = true) {
@@ -1362,8 +1424,7 @@ export function createRoom3d(deps) {
             o.userData.restScaleY ??= o.scale.y;
             o.position.y = o.userData.restY;
             o.scale.y = o.userData.restScaleY;
-            // The game doesn't draw room ceilings: black above the walls.
-            o.visible = o.userData.part !== 'ceiling';
+            o.visible = true;
         });
     }
 
@@ -1379,7 +1440,7 @@ export function createRoom3d(deps) {
             floorY,
             floor: parts.floor,
             furniture: order(parts.furniture),
-            walls: order(parts.walls),
+            walls: order(parts.walls.concat(parts.ceiling)),
             drop: 3.0 * current.u,
         };
         stepBuild(build.t0);
@@ -1410,6 +1471,7 @@ export function createRoom3d(deps) {
             m.visible = t >= start;
             m.position.y = m.userData.restY + b.drop * (1 - k);
         });
+        if (capMesh) capMesh.visible = t >= 2.3;
         if (t >= 2.5) {
             layer.style.opacity = '';
             resetParts(current.model);
