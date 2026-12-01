@@ -43,6 +43,7 @@ console.log('room3dConfig: all tests passed');
     const st = normalizeRoom3dSettings({ turnSpeed: 9 });
     assert(st.turnSpeed === 3, 'turnSpeed clamped');
     assert(normalizeRoom3dSettings({}).turnSpeed === 1, 'turnSpeed default');
+    assert(normalizeRoom3dSettings({}).earshotM === 6 && normalizeRoom3dSettings({ earshotM: 99 }).earshotM === 40, 'earshot default and clamp');
     assert(normalizeRoomCfg({}).ceiling === null, 'no ceiling setting by default');
     assert(normalizeRoomCfg({ ceiling: { cap: false } }).ceiling.cap === false, 'cap can be turned off');
     assert(normalizeRoomCfg({ ceiling: { color: 'auto' } }).ceiling.color === 'auto', 'auto colour kept');

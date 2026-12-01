@@ -633,3 +633,141 @@ body.dangan-r3d-room .dangan-r3d-exit { right: 104px !important; }
     #dangan-diorama { flex-direction: column-reverse; }
     .dangan-dio-side { width: auto; max-width: none; max-height: 45vh; border-right: 0; border-top: 2px solid var(--r3d-gold); }
 }
+
+/* ── Talking in 3D ───────────────────────────────────────────────────────
+   Click someone: a pink burst, then TALK / GIFT. Talking shows the
+   dialogue box (and the composer docked in it) over the live 3D view with
+   the person's sprite large in front; others in earshot stand smaller
+   either side, and whoever the box names steps forward. */
+.dangan-r3d-burst {
+    position: fixed;
+    width: 0;
+    height: 0;
+    z-index: 2400;
+    pointer-events: none;
+}
+.dangan-r3d-burst::before,
+.dangan-r3d-burst::after {
+    content: "";
+    position: absolute;
+    left: -90px;
+    top: -90px;
+    width: 180px;
+    height: 180px;
+    border-radius: 50%;
+    background: radial-gradient(circle, #fff 0 8%, rgba(255, 120, 190, 0.95) 14%, rgba(255, 79, 168, 0.5) 32%, transparent 62%);
+    animation: dangan-r3d-burst 0.6s ease-out forwards;
+}
+.dangan-r3d-burst::after {
+    background: repeating-conic-gradient(from 0deg, rgba(255, 200, 230, 0.9) 0 4deg, transparent 4deg 22deg);
+    -webkit-mask: radial-gradient(circle, transparent 18%, #000 20%, transparent 60%);
+    mask: radial-gradient(circle, transparent 18%, #000 20%, transparent 60%);
+}
+@keyframes dangan-r3d-burst {
+    0% { transform: scale(0.2); opacity: 1; }
+    60% { opacity: 1; }
+    100% { transform: scale(1.5); opacity: 0; }
+}
+
+#dangan-r3d-talkmenu {
+    position: fixed;
+    z-index: 2450;
+    transform: translate(-50%, 0);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 150px;
+    animation: dangan-r3d-menu-in 0.18s ease-out;
+}
+@keyframes dangan-r3d-menu-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+.dangan-r3d-talkmenu-name {
+    text-align: center;
+    color: var(--r3d-gold);
+    font-weight: 800;
+    text-shadow: 0 0 3px #000, 0 0 8px #000;
+}
+#dangan-r3d-talkmenu button {
+    padding: 7px 18px;
+    border: 2px solid var(--r3d-gold);
+    background: rgba(10, 8, 0, 0.85);
+    color: #fff;
+    font-weight: 900;
+    letter-spacing: 0.16em;
+    cursor: pointer;
+    transform: skewX(-12deg);
+}
+#dangan-r3d-talkmenu button > span { display: inline-block; transform: skewX(12deg); }
+#dangan-r3d-talkmenu button:hover,
+#dangan-r3d-talkmenu button:focus-visible { background: var(--r3d-gold); color: #1a1400; outline: none; }
+
+/* The dialogue box and composer come back over the 3D view while talking. */
+html body.dangan-ow-scene-active.dangan-r3d-talk #dangan-vn-overlay,
+html body.dangan-ow-scene-active.dangan-r3d-talk #form_sheld,
+html body.dangan-ow-scene-active.dangan-r3d-talk #send_form {
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+}
+body.dangan-r3d-talk #dangan-r3d-floormap,
+body.dangan-r3d-talk .dangan-r3d-door,
+body.dangan-r3d-talk .dangan-r3d-hint,
+body.dangan-r3d-talk .dangan-r3d-free,
+body.dangan-r3d-talk .dangan-r3d-help-btn,
+body.dangan-r3d-talk .dangan-r3d-exit,
+body.dangan-r3d-talk .dangan-r3d-notice-btn,
+body.dangan-r3d-talk .dangan-r3d-chev { display: none !important; }
+
+#dangan-r3d-talk { position: fixed; inset: 0; z-index: 35; pointer-events: none; }
+.dangan-r3d-talk-cast {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 2vw;
+    overflow: hidden;
+}
+.dangan-r3d-talk-cast img {
+    display: block;
+    object-fit: contain;
+    object-position: bottom;
+    transition: filter 0.25s ease, transform 0.25s ease, opacity 0.25s ease;
+    animation: dangan-r3d-cast-in 0.3s ease-out;
+}
+/* THH frames the speaker from the waist up, huge and a little right of
+   centre; the box covers the lower body. */
+.dangan-r3d-talk-cast img.is-main { height: 150vh; margin-bottom: -62vh; }
+.dangan-r3d-talk-cast img.is-side { height: 112vh; margin-bottom: -48vh; filter: brightness(0.45); opacity: 0.9; }
+.dangan-r3d-talk-cast img.is-side.is-speaking { filter: none; opacity: 1; transform: scale(1.04); }
+.dangan-r3d-talk-cast img.is-main:not(.is-speaking) { filter: brightness(0.6); }
+@keyframes dangan-r3d-cast-in { from { opacity: 0; transform: translateY(4vh); } }
+.dangan-r3d-talk-bar {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    pointer-events: auto;
+}
+.dangan-r3d-talk-heard {
+    padding: 3px 10px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    font-size: 0.85em;
+}
+.dangan-r3d-talk-leave {
+    padding: 5px 12px;
+    border: 2px solid var(--r3d-gold);
+    background: rgba(10, 8, 0, 0.85);
+    color: #fff;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    cursor: pointer;
+}
+.dangan-r3d-talk-leave kbd { margin-left: 6px; color: var(--r3d-gold); font-family: inherit; font-size: 0.8em; }
+.dangan-r3d-talk-leave:hover, .dangan-r3d-talk-leave:focus-visible { background: var(--r3d-gold); color: #1a1400; outline: none; }
+@media (prefers-reduced-motion: reduce) {
+    .dangan-r3d-burst::before, .dangan-r3d-burst::after, .dangan-r3d-talk-cast img, #dangan-r3d-talkmenu { animation: none; }
+}

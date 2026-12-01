@@ -143,3 +143,20 @@ function run() {
 }
 
 run();
+
+// Earshot in 3D: target always, then nearby listeners nearest first.
+{
+    const { keysWithinEarshot } = await import("./roomPresence.js");
+    const actors = [
+        { key: "far", pos: [15, 0] },
+        { key: "near", pos: [3, 0] },
+        { key: "target", pos: [1, 0] },
+        { key: "wall", pos: [2, 1] },
+        { key: "mid", pos: [0, 5] },
+    ];
+    const got = keysWithinEarshot({ from: [0, 0], actors, target: "target", radius: 6, canHear: (k) => k !== "wall" });
+    if (got.join() !== "target,near,mid") throw new Error("earshot: " + got.join());
+    const alone = keysWithinEarshot({ from: [0, 0], actors, target: "target", radius: 0 });
+    if (alone.join() !== "target") throw new Error("earshot radius 0: " + alone.join());
+    console.log("roomPresence: earshot ok");
+}

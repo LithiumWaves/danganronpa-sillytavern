@@ -6,6 +6,7 @@
 //     worldScale: 0,            // model units per metre, 0 = from the models
 //     cameraHeight: 0,          // eye height in metres, 0 = default
 //     turnSpeed: 1,             // hallway turning speed multiplier
+//     earshotM: 6,              // talking in 3D: who else hears (metres)
 //     rooms: {
 //       [pinId]: {
 //         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
@@ -84,6 +85,7 @@ export function normalizeRoom3dSettings(raw) {
     return {
         charScale: clamp(num(r.charScale, 1), 0.3, 3),
         turnSpeed: clamp(num(r.turnSpeed, 1), 0.3, 3),
+        earshotM: clamp(num(r.earshotM, 6), 1, 40),
         // Camera eye height in metres; 0 = the default (from the footage).
         cameraHeight: num(r.cameraHeight, 0) > 0 ? clamp(num(r.cameraHeight, 0), 0.6, 2.5) : 0,
         // Model units per metre for every room; 0 = work it out from the models.

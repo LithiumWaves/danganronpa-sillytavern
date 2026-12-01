@@ -159,6 +159,10 @@ export function createOverworldSceneController({
     // While a Class Trial is held in the main chat, presence follows the trial
     // roster instead of the player's room. Set through setTrialPresence().
     let trialPresenceNames = null;
+    // While talking to someone in 3D: only those in earshot are present.
+    let talkPresenceNames = null;
+    // The people drawn in the last render, by sprite key (3D talk cast).
+    let lastMembersByKey = new Map();
     let presenceWarned = false;
     const PRESENCE_DEBOUNCE_MS = 250;
 
@@ -1671,6 +1675,11 @@ export function createOverworldSceneController({
                     // shouldn't linger over the bouncing sprite.
                     cursorActiveHoverCount = 0;
                     hideCursor();
+                    // 3D: Talk or Gift, as the game asks.
+                    if (getRoom3d?.()?.isActive?.()) {
+                        openTalkGiftMenu(m, group, isMulti, spriteEl);
+                        return;
+                    }
                     if (isSpriteClickGiftsEnabled?.()) {
                         onCharacterGiftClick(m);
                         return;
@@ -1763,6 +1772,7 @@ export function createOverworldSceneController({
         else document.body.appendChild(root);
         // If a re-render happened mid edit-session (e.g. window resize →
         // scheduleRender), rebuild the overlay against the fresh group DOM.
+        lastMembersByKey = new Map(renderable.flatMap(g => g.members.map(m => [m.key, m])));
         if (is3d) {
             room3d.setActors(renderable.flatMap(g => g.members.map(m => ({
                 key: m.key,
@@ -2392,6 +2402,87 @@ export function createOverworldSceneController({
 
     function showGiftQueuedToast(giftName, characterName) {
         showOwToast(`QUEUED ${String(giftName || "").toUpperCase()} FOR ${String(characterName || "CHARACTER").toUpperCase()}.`);
+    }
+
+    // ── 3D: Talk / Gift ─────────────────────────────────────────────────────
+    // Clicking someone in the 3D view (or E in a hallway) bursts pink on
+    // them and asks Talk or Gift. Talk in Single-Chat keeps you in the 3D
+    // view with the dialogue box over it; only those in earshot stay
+    // unmuted until you end the talk. Elsewhere Talk opens their chat as a
+    // click always has.
+    function closeTalkGiftMenu() {
+        document.getElementById("dangan-r3d-talkmenu")?.remove();
+        document.removeEventListener("keydown", onTalkMenuKey, true);
+        document.removeEventListener("pointerdown", onTalkMenuOutside, true);
+    }
+    function onTalkMenuKey(e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeTalkGiftMenu(); }
+    }
+    function onTalkMenuOutside(e) {
+        if (!e.target.closest?.("#dangan-r3d-talkmenu")) closeTalkGiftMenu();
+    }
+
+    function openTalkGiftMenu(member, group, isMulti, spriteEl) {
+        closeTalkGiftMenu();
+        const room3d = getRoom3d?.();
+        const r = spriteEl.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        room3d?.burstAt?.(cx, r.top + r.height * 0.38);
+        const menu = document.createElement("div");
+        menu.id = "dangan-r3d-talkmenu";
+        menu.setAttribute("role", "menu");
+        const name = (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(member.char.name) : member.char.name) || member.char.name;
+        const canGift = typeof listOwnedGifts === "function" && !isHostCharacter?.(member.char.name);
+        menu.innerHTML = `<div class="dangan-r3d-talkmenu-name"></div>
+            <button type="button" role="menuitem" data-a="talk"><span>TALK</span></button>
+            ${canGift ? `<button type="button" role="menuitem" data-a="gift"><span>GIFT</span></button>` : ""}`;
+        menu.querySelector(".dangan-r3d-talkmenu-name").textContent = name;
+        menu.style.left = `${Math.max(90, Math.min(window.innerWidth - 90, cx))}px`;
+        menu.style.top = `${Math.max(40, Math.min(window.innerHeight - 140, r.top + r.height * 0.45))}px`;
+        menu.addEventListener("click", (e) => {
+            const a = e.target.closest("[data-a]")?.dataset.a;
+            if (!a) return;
+            e.stopPropagation();
+            closeTalkGiftMenu();
+            if (a === "gift") onCharacterGiftClick(member);
+            else startTalk(member, group, isMulti);
+        });
+        document.body.appendChild(menu);
+        setTimeout(() => {
+            document.addEventListener("keydown", onTalkMenuKey, true);
+            document.addEventListener("pointerdown", onTalkMenuOutside, true);
+        }, 0);
+        menu.querySelector("button")?.focus();
+    }
+
+    function startTalk(member, group, isMulti) {
+        const room3d = getRoom3d?.();
+        if (!room3d?.isActive?.() || !isSingleChatGroupContext()) {
+            // Not a Single-Chat group: talking means their chat, as before.
+            if (isSingleChatGroupContext()) return;
+            if (isMulti) onGroupClick(group);
+            else onSoloClick(member);
+            return;
+        }
+        const display = (n) => (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(n) : n) || n;
+        const cast = [...lastMembersByKey.values()].map(x => ({ key: x.key, name: display(x.char.name), url: x.spriteUrl }));
+        const heard = room3d.beginTalk(member.key, { cast, onEnd: () => setTalkPresence(null) }) || [member.key];
+        const names = heard.map(k => lastMembersByKey.get(k)?.char?.name).filter(Boolean);
+        setTalkPresence(names.length ? names : [member.char.name]);
+    }
+
+    // Unmute only `names` while a 3D talk lasts; null hands presence back to
+    // the whole room. Applies right away, like setTrialPresence.
+    async function setTalkPresence(names) {
+        clearTimeout(presenceTimer);
+        presenceTimer = null;
+        talkPresenceNames = Array.isArray(names) ? names.filter(Boolean) : null;
+        try {
+            return await syncRoomPresence();
+        } catch (err) {
+            console.warn("[Dangan][Overworld] talk presence sync failed:", err);
+            return false;
+        }
     }
 
     function onCharacterGiftClick(member) {
@@ -3133,7 +3224,9 @@ export function createOverworldSceneController({
         const playerRoom = getCurrentLocationId();
         const inRoomNames = trialPresenceNames
             ? [...trialPresenceNames]
-            : (isRoomLocationId(playerRoom) ? getCharactersInRoom(playerRoom).map((c) => c.name) : []);
+            : talkPresenceNames
+                ? [...talkPresenceNames]
+                : (isRoomLocationId(playerRoom) ? getCharactersInRoom(playerRoom).map((c) => c.name) : []);
         const allChars = Array.isArray(ctx.characters) ? ctx.characters
             : (Array.isArray(window.characters) ? window.characters : []);
         const charByAvatar = indexCharsByAvatar(allChars);

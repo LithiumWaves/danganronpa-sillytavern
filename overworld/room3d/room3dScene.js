@@ -39,6 +39,7 @@ import { figureBounds, fitSprite } from './spriteFit.js';
 import { fitSimilarity, mapHeading } from './mapFit.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 import { createReticle } from './reticle.js';
+import { keysWithinEarshot } from '../roomPresence.js';
 
 const LAYER_ID = 'dangan-room3d';
 const UI_ID = 'dangan-room3d-ui';
@@ -133,6 +134,7 @@ export function createRoom3d(deps) {
     let vHover = null;                  // element under it
     let reticle = null;                 // the gear cursor (both modes)
     let talkLock = false;               // a conversation holds the view still
+    let talk = null;                    // { key, onEnd, el, observer } while talking
     let unlockedAt = 0;
     let lockWatch = 0;
     const floorMap = createFloorMapOverlay({ getState: () => deps.getFloorMap?.(), getHere: () => deps.getLocationId?.() });
@@ -185,6 +187,7 @@ export function createRoom3d(deps) {
 
     function dispose() {
         if (disposed) return;
+        if (talk) endTalk();
         disposed = true;
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -903,7 +906,7 @@ export function createRoom3d(deps) {
     }
 
     function capture(at) {
-        if (!layer || isLocked() || editing || !current) return;
+        if (!layer || isLocked() || editing || !current || talk) return;
         if (blockers()) return;
         if (!current.hallway) {
             vcur = at ? { x: at.x, y: at.y } : (vcur || { x: window.innerWidth / 2, y: window.innerHeight / 2 });
@@ -1148,6 +1151,11 @@ export function createRoom3d(deps) {
         // Don't steal keys from an open dialog, the Monopad or examine mode.
         if (document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, #dangan-examine')) return;
         const k = e.key.toLowerCase();
+        // Talking: Esc ends it; every other key belongs to the dialogue box.
+        if (talk) {
+            if (k === 'escape') { e.preventDefault(); e.stopPropagation(); endTalk(); }
+            return;
+        }
         // The Esc that just freed the cursor shouldn't also leave the room.
         if (k === 'escape' && performance.now() - unlockedAt < 400) return;
         if (k === 'escape' && document.querySelector('.dangan-r3d-leave')) { e.preventDefault(); closeLeave(); return; }
@@ -1256,6 +1264,115 @@ export function createRoom3d(deps) {
         editing = !editing;
         if (editing) release();
         renderUi(); wake();
+    }
+
+    // ── Talking ──────────────────────────────────────────────────────────
+    // As in THH: a pink burst on the person, then the dialogue box over the
+    // live 3D view with their sprite large in front of it. Whoever else is
+    // in earshot (close by and not behind a wall) stands in smaller beside
+    // them and can join in; the overworld mutes everyone else meanwhile.
+
+    // A pink sparkle burst at a screen point (on clicking someone).
+    function burstAt(x, y) {
+        const b = document.createElement('div');
+        b.className = 'dangan-r3d-burst';
+        b.style.left = `${x}px`;
+        b.style.top = `${y}px`;
+        document.body.appendChild(b);
+        setTimeout(() => b.remove(), 700);
+    }
+
+    // Keys of the people who hear a conversation with `key` (it first).
+    function earshot(key) {
+        if (!current) return [key];
+        const visible = [...actors.values()].filter(a => a.mesh.visible);
+        // A room's people all share one fixed view: everyone hears.
+        if (!current.hallway || !player.pos) return [key, ...visible.map(a => a.key).filter(k => k !== key)];
+        const u = current.u;
+        const ear = player.pos.y + 1.5 * u;
+        const canHear = (k) => {
+            const a = actors.get(k);
+            if (!a || !probe) return true;
+            const p = a.mesh.position;
+            const dx = p.x - player.pos.x, dz = p.z - player.pos.z;
+            const dy = (p.y + 1.5 * u) - ear;
+            const dist = Math.hypot(dx, dy, dz);
+            if (dist < 1e-3) return true;
+            const hit = probe.cast(player.pos.x, ear, player.pos.z, dx, dy, dz, dist);
+            return !hit || hit.distance > dist - 0.4 * u;
+        };
+        return keysWithinEarshot({
+            from: [player.pos.x, player.pos.z],
+            actors: visible.map(a => ({ key: a.key, pos: [a.mesh.position.x, a.mesh.position.z] })),
+            target: key,
+            radius: (store().earshotM || 6) * u,
+            canHear,
+        });
+    }
+
+    // Start talking to `key`. cast: [{ key, name, url }] for the sprites.
+    // Returns the keys of everyone in earshot (the target first).
+    function beginTalk(key, { cast = [], onEnd = null } = {}) {
+        if (talk) endTalk({ silent: true });
+        release();
+        keys.clear();
+        const heard = earshot(key);
+        // Turn to face them (eased like any hallway turn).
+        const a = actors.get(key);
+        if (a && current?.hallway && player.pos) {
+            const dx = a.mesh.position.x - player.pos.x, dz = a.mesh.position.z - player.pos.z;
+            let d = Math.atan2(-dx, -dz) - yaw;
+            d = Math.atan2(Math.sin(d), Math.cos(d));
+            turnLag = d;
+        }
+        const byKey = new Map(cast.map(c => [c.key, c]));
+        const el = document.createElement('div');
+        el.id = 'dangan-r3d-talk';
+        const main = byKey.get(key);
+        const side = heard.filter(k => k !== key).map(k => byKey.get(k)).filter(c => c?.url);
+        el.innerHTML = `<div class="dangan-r3d-talk-cast">
+                ${side.filter((_, i) => i % 2 === 0).map(c => `<img class="is-side is-left" data-key="${escapeHtml(c.key)}" src="${escapeHtml(c.url)}" alt="${escapeHtml(c.name)}">`).join('')}
+                ${main?.url ? `<img class="is-main is-speaking" data-key="${escapeHtml(key)}" src="${escapeHtml(main.url)}" alt="${escapeHtml(main.name)}">` : ''}
+                ${side.filter((_, i) => i % 2 === 1).map(c => `<img class="is-side is-right" data-key="${escapeHtml(c.key)}" src="${escapeHtml(c.url)}" alt="${escapeHtml(c.name)}">`).join('')}
+            </div>
+            <div class="dangan-r3d-talk-bar">
+                ${heard.length > 1 ? `<span class="dangan-r3d-talk-heard">In earshot: ${heard.map(k => escapeHtml(byKey.get(k)?.name || '')).filter(Boolean).join(', ')}</span>` : ''}
+                <button type="button" class="dangan-r3d-talk-leave">END TALK <kbd>Esc</kbd></button>
+            </div>`;
+        el.querySelector('.dangan-r3d-talk-leave').addEventListener('click', (e) => { e.stopPropagation(); endTalk(); });
+        document.body.appendChild(el);
+        // Whoever the dialogue box names steps forward.
+        const nameEl = document.getElementById('dangan-vn-name');
+        const norm = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const spotlight = () => {
+            const who = norm(nameEl?.textContent);
+            if (!who || who === '—') return;
+            const imgs = [...el.querySelectorAll('img')];
+            const hit = imgs.find(i => norm(i.alt) === who) || imgs.find(i => who.includes(norm(i.alt).split(' ')[0]) && norm(i.alt));
+            if (!hit) return;
+            for (const i of imgs) i.classList.toggle('is-speaking', i === hit);
+        };
+        const observer = nameEl ? new MutationObserver(spotlight) : null;
+        observer?.observe(nameEl, { childList: true, characterData: true, subtree: true });
+        talk = { key, onEnd, el, observer, heard };
+        talkLock = true;
+        document.body.classList.add('dangan-r3d-talk');
+        updateReticle();
+        wake();
+        return heard;
+    }
+
+    function endTalk({ silent = false } = {}) {
+        if (!talk) return;
+        const t = talk;
+        talk = null;
+        talkLock = false;
+        t.observer?.disconnect();
+        t.el.remove();
+        document.body.classList.remove('dangan-r3d-talk');
+        updateReticle();
+        wake();
+        if (!silent) { try { t.onEnd?.(); } catch (err) { console.warn('[3D rooms] talk end', err); } }
     }
 
     // ── HELP: keys plus the actions hidden from the lean 3D screen ──────
@@ -1797,6 +1914,11 @@ export function createRoom3d(deps) {
         show,
         hide,
         spawnAtDoor,
+        beginTalk,
+        endTalk,
+        isTalking: () => !!talk,
+        earshot,
+        burstAt,
         examineView,
         isActive,
         isHallway: () => !!current?.hallway,
