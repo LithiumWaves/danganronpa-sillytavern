@@ -175,6 +175,8 @@ export function createRoom3d(deps) {
 
         layer.addEventListener('pointerdown', onPointerDown);
         window.addEventListener('pointerdown', onAnyPointerDown, true);
+        window.addEventListener('mousedown', onMiddleDown, true);
+        window.addEventListener('auxclick', onMiddleDown, true);
         window.addEventListener('focusin', onFocusIn);
         window.addEventListener('pointermove', onPointerMove);
         window.addEventListener('pointerup', onPointerUp);
@@ -195,6 +197,8 @@ export function createRoom3d(deps) {
         rafId = 0;
         layer?.removeEventListener('pointerdown', onPointerDown);
         window.removeEventListener('pointerdown', onAnyPointerDown, true);
+        window.removeEventListener('mousedown', onMiddleDown, true);
+        window.removeEventListener('auxclick', onMiddleDown, true);
         window.removeEventListener('focusin', onFocusIn);
         clearInterval(lockWatch);
         setVHover(null);
@@ -735,7 +739,7 @@ export function createRoom3d(deps) {
         if (boundsCache.has(url)) return boundsCache.get(url);
         let b = null;
         try {
-            const w = 96, h = Math.max(8, Math.round(96 * img.height / img.width));
+            const w = 128, h = Math.max(8, Math.round(128 * img.height / img.width));
             const c = document.createElement('canvas');
             c.width = w; c.height = h;
             const g = c.getContext('2d', { willReadFrequently: true });
@@ -923,7 +927,7 @@ export function createRoom3d(deps) {
     }
 
     function blockers() {
-        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open], .dangan-r3d-leave, .dangan-r3d-help')
+        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open], .dangan-r3d-leave, #dangan-r3d-talkmenu')
             || isTyping(document.activeElement);
     }
 
@@ -949,10 +953,23 @@ export function createRoom3d(deps) {
     // overworld sits over the 3D layer, without stopping it (a click on a
     // person still talks).
     function onAnyPointerDown(e) {
+        // Middle click frees the mouse, or takes it back (Esc still frees it
+        // too: browsers always let Esc out of a captured mouse).
+        if (e.button === 1 && current && !editing) {
+            e.preventDefault();
+            if (isLocked()) release();
+            else if (!blockers()) capture({ x: e.clientX, y: e.clientY });
+            return;
+        }
         if (!current || isLocked() || e.button !== 0) return;
         if (!isSceneTarget(e.target)) return;
         if (isTyping(document.activeElement)) document.activeElement.blur();
         capture({ x: e.clientX, y: e.clientY });
+    }
+
+    // No autoscroll or paste on the middle button while exploring.
+    function onMiddleDown(e) {
+        if (e.button === 1 && current) e.preventDefault();
     }
 
     function onFocusIn(e) {
@@ -1042,8 +1059,24 @@ export function createRoom3d(deps) {
         return el?.querySelector?.('.dangan-ow-sprite-img')?.alt || el?.dataset?.name || '';
     }
 
+    // How far the arcs swing this frame: with turning, walking and moving
+    // the room cursor, as the footage shows.
+    let lastSpin = null;
+    function reticleSpin() {
+        const now = { yaw, x: player.pos?.x ?? 0, z: player.pos?.z ?? 0, cx: vcur?.x ?? 0, cy: vcur?.y ?? 0 };
+        const prev = lastSpin;
+        lastSpin = now;
+        if (!prev || !current) return 0;
+        let dy = now.yaw - prev.yaw;
+        dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        const walked = Math.hypot(now.x - prev.x, now.z - prev.z) / (current.u || 1);
+        const moved = current.hallway ? 0 : (now.cx - prev.cx) * 0.4 + (now.cy - prev.cy) * 0.15;
+        return -dy * 180 / Math.PI * 1.6 + walked * 140 + moved;
+    }
+
     function updateReticle() {
         if (!reticle) return;
+        const spinDeg = reticleSpin();
         const locked = isLocked();
         if (!current || editing || entering || build || talkLock) { reticle.update({ visible: false }); return; }
         if (current.hallway) {
@@ -1054,13 +1087,13 @@ export function createRoom3d(deps) {
                 const pin = deps.getPinById?.(aim.door.targetPinId);
                 target = { kind: 'door', id: aim.door.id, label: aim.door.label || pin?.label || 'Door' };
             }
-            reticle.update({ visible: true, dim: !locked, x: w / 2, y: h / 2, target });
+            reticle.update({ visible: true, dim: !locked, x: w / 2, y: h / 2, target, spin: spinDeg });
             return;
         }
         if (!locked || !vcur) { reticle.update({ visible: false }); return; }
         const sprite = vHover?.closest?.('.dangan-ow-sprite');
         const target = sprite ? { kind: 'person', id: sprite.dataset.key, label: spriteName(sprite) } : null;
-        reticle.update({ visible: true, x: vcur.x, y: vcur.y, target, hot: !!vHover?.closest?.('button, [role="button"]') });
+        reticle.update({ visible: true, x: vcur.x, y: vcur.y, target, spin: spinDeg, hot: !!vHover?.closest?.('button, [role="button"]') });
     }
 
     function updateCursorUi() {
@@ -1077,8 +1110,8 @@ export function createRoom3d(deps) {
         const locked = isLocked();
         if (current.hallway) {
             if (editing || entering || build) return;
-            // Turn with the mouse: captured, or just moving over the view.
-            if (!locked && !overRoom(e.target)) return;
+            // Turn only while the mouse is captured; free, it's just a pointer.
+            if (!locked) return;
             const dx = Number(e.movementX) || 0;
             if (!dx) return;
             turnLag -= dx * MOUSE_TURN * turnScale();
@@ -1139,12 +1172,14 @@ export function createRoom3d(deps) {
         if (a?.kind === 'door') enterDoor(a.door);
     }
 
-    const WALK_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'r', 'f']);
+    const WALK_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'r', 'f']);
     function onKeyDown(e) {
         if (!current || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
         // Don't steal keys from an open dialog, the Monopad or examine mode.
         if (document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, #dangan-examine')) return;
         const k = e.key.toLowerCase();
+        // The Talk / Gift menu takes the keys while it's open.
+        if (document.getElementById('dangan-r3d-talkmenu')) return;
         // Talking: Esc ends it; every other key belongs to the dialogue box.
         if (talk) {
             if (k === 'escape') { e.preventDefault(); e.stopPropagation(); endTalk(); }
@@ -1153,16 +1188,12 @@ export function createRoom3d(deps) {
         // The Esc that just freed the cursor shouldn't also leave the room.
         if (k === 'escape' && performance.now() - unlockedAt < 400) return;
         if (k === 'escape' && document.querySelector('.dangan-r3d-leave')) { e.preventDefault(); closeLeave(); return; }
-        if ((k === 'escape' || k === 'h') && document.querySelector('.dangan-r3d-help')) { e.preventDefault(); closeHelp(); return; }
-        if (k === 'h' && !editing) { e.preventDefault(); openHelp(); return; }
-        const act = !editing ? actionForKey(k) : null;
-        if (act) { e.preventDefault(); release(); act.click(); return; }
         if (entering || build) return;
         if (current.hallway) {
             if (k === 'tab') { e.preventDefault(); mapOpen = !mapOpen; syncFloorMap(); showHint(); return; }
-            if (k === 'e' || k === 'enter' || k === ' ') { e.preventDefault(); interact(); return; }
+            if (k === 'enter') { e.preventDefault(); interact(); return; }
         } else {
-            if (k === 'q') { e.preventDefault(); notice(); return; }
+            if (k === ' ') { e.preventDefault(); notice(); return; }
             if (k === 'escape') { e.preventDefault(); askLeave(); return; }
         }
         if (!WALK_KEYS.has(k)) return;
@@ -1180,8 +1211,9 @@ export function createRoom3d(deps) {
 
     // Hallways: W/S walk, A/D sidestep, arrows walk and turn.
     function stepWalk(dt) {
-        if (keys.has('arrowleft')) turnLag += KEY_TURN * turnScale() * dt;
-        if (keys.has('arrowright')) turnLag -= KEY_TURN * turnScale() * dt;
+        // Q / E turn, as in THH (and the arrow keys).
+        if (keys.has('arrowleft') || keys.has('q')) turnLag += KEY_TURN * turnScale() * dt;
+        if (keys.has('arrowright') || keys.has('e')) turnLag -= KEY_TURN * turnScale() * dt;
         let f = 0, s = 0;
         if (keys.has('w') || keys.has('arrowup')) f += 1;
         if (keys.has('s') || keys.has('arrowdown')) f -= 1;
@@ -1213,7 +1245,7 @@ export function createRoom3d(deps) {
             camera.position.y += up * sp;
             return;
         }
-        const x = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+        const x = (keys.has('d') || keys.has('e') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('q') || keys.has('arrowleft') ? 1 : 0);
         const y = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
         if (!x && !y) return;
         yaw -= x * KEY_PAN * dt;
@@ -1381,69 +1413,6 @@ export function createRoom3d(deps) {
         if (!silent) { try { t.onEnd?.(); } catch (err) { console.warn('[3D rooms] talk end', err); } }
     }
 
-    // ── HELP: keys plus the actions hidden from the lean 3D screen ──────
-    // The overworld's own buttons stay in the DOM (hidden by CSS in 3D), so
-    // each entry here just clicks the real one.
-    const ACTION_KEYS = [
-        { key: 'm', sel: '#dangan-overworld .dangan-ow-menu-btn' },
-        { key: 'x', sel: '#dangan-overworld .dangan-ow-examine-btn' },
-        { key: 'c', match: /view conversation/i },
-    ];
-    function overworldActions() {
-        return [...document.querySelectorAll('#dangan-overworld .dangan-ow-room-btn')]
-            .filter(b => !b.closest('#dangan-room3d-ui'))
-            .map(b => ({ el: b, label: (b.querySelector('.dangan-ow-room-btn-label')?.textContent || b.textContent || '').trim() }))
-            .filter(a => a.label);
-    }
-    function actionForKey(k) {
-        const def = ACTION_KEYS.find(a => a.key === k);
-        if (!def) return null;
-        if (def.sel) return document.querySelector(def.sel);
-        return overworldActions().find(a => def.match.test(a.label))?.el || null;
-    }
-    function keyFor(el) {
-        for (const def of ACTION_KEYS) {
-            if (def.sel ? el.matches(def.sel) : def.match.test(el.textContent || '')) return def.key.toUpperCase();
-        }
-        return '';
-    }
-    function openHelp() {
-        if (!ui || !current || ui.querySelector('.dangan-r3d-help')) return;
-        release();
-        const box = document.createElement('div');
-        box.className = 'dangan-r3d-help';
-        const keys = current.hallway
-            ? [['W A S D', 'Walk'], ['Shift', 'Run'], ['Mouse / ← →', 'Turn'], ['E / Click', 'Talk, or go through a door'], ['Tab', 'Floor map'], ['Esc', 'Free the cursor']]
-            : [['Mouse', 'Point'], ['Screen edge / WASD', 'Look around'], ['Click', 'Talk or examine'], ['Q', 'Notice'], ['Esc', 'Leave the area']];
-        box.innerHTML = `<div class="dangan-r3d-help-title">HELP</div>
-            <div class="dangan-r3d-help-keys">${keys.map(([k, v]) => `<div><kbd>${escapeHtml(k)}</kbd><span>${escapeHtml(v)}</span></div>`).join('')}</div>
-            <div class="dangan-r3d-help-acts"></div>
-            <div class="dangan-r3d-help-close"><button type="button" data-a="close">Close <kbd>H</kbd></button></div>`;
-        const acts = box.querySelector('.dangan-r3d-help-acts');
-        const add = (label, key, run) => {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.innerHTML = `<span>${escapeHtml(label)}</span>${key ? `<kbd>${escapeHtml(key)}</kbd>` : ''}`;
-            b.addEventListener('click', (e) => { e.stopPropagation(); closeHelp(); run(); });
-            acts.appendChild(b);
-        };
-        for (const a of overworldActions()) add(a.label, keyFor(a.el), () => a.el.click());
-        if (current.hallway) add(mapOpen ? 'Hide floor map' : 'Show floor map', 'Tab', () => { mapOpen = !mapOpen; syncFloorMap(); });
-        add('Edit 3D view', '', () => toggleEditing());
-        box.addEventListener('click', (e) => {
-            if (e.target === box || e.target.closest('[data-a="close"]')) { e.stopPropagation(); closeHelp(); }
-        });
-        ui.appendChild(box);
-        floorMap.hide();
-        box.querySelector('button')?.focus();
-    }
-    function closeHelp() {
-        const box = ui?.querySelector('.dangan-r3d-help');
-        if (!box) return;
-        box.remove();
-        syncFloorMap();
-    }
-
     function showHint() {
         const hint = ui?.querySelector('.dangan-r3d-hint');
         if (!hint) return;
@@ -1558,14 +1527,12 @@ export function createRoom3d(deps) {
         }
         if (editing) ui.appendChild(bar);
         reticle = createReticle(ui);
-        // HELP, bottom right as in the game: the keys, and every action the
-        // lean 3D screen tucks away (MENU, EXAMINE, View conversation...).
-        const help = btn('HELP', 'Controls and actions (H)', () => openHelp(), 'dangan-r3d-help-btn');
-        help.dataset.key = 'H';
-        ui.appendChild(help);
+        // Editing the live view (room camera, people's spots): a small pencil
+        // that only shows while the mouse is free, so play stays clean.
+        if (!editing) ui.appendChild(btn('✎ 3D', 'Edit this 3D view (camera, people\'s spots)', () => toggleEditing(), 'dangan-r3d-edit-btn'));
         const free = document.createElement('div');
         free.className = 'dangan-r3d-free';
-        free.textContent = 'Click the scene or press a movement key to look around · Esc frees the cursor';
+        free.textContent = 'Click the scene or middle-click to look around again';
         ui.appendChild(free);
 
         if (!hallway) {
@@ -1615,7 +1582,7 @@ export function createRoom3d(deps) {
             }
             const hint = document.createElement('div');
             hint.className = 'dangan-r3d-hint';
-            hint.textContent = 'WASD walk · Mouse look · E talk / enter · Tab map · H help';
+            hint.textContent = 'WASD walk · Mouse look · Q / E turn · Click to talk or go in · Tab map · Middle-click frees the mouse';
             ui.appendChild(hint);
             showHint();
         }

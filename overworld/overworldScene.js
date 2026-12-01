@@ -2411,34 +2411,62 @@ export function createOverworldSceneController({
     // unmuted until you end the talk. Elsewhere Talk opens their chat as a
     // click always has.
     function closeTalkGiftMenu() {
-        document.getElementById("dangan-r3d-talkmenu")?.remove();
+        const menu = document.getElementById("dangan-r3d-talkmenu");
+        if (menu) {
+            menu.classList.add("is-closing");
+            menu.id = "";
+            setTimeout(() => menu.remove(), 160);
+        }
         document.removeEventListener("keydown", onTalkMenuKey, true);
         document.removeEventListener("pointerdown", onTalkMenuOutside, true);
     }
     function onTalkMenuKey(e) {
-        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeTalkGiftMenu(); }
+        const menu = document.getElementById("dangan-r3d-talkmenu");
+        if (!menu) return;
+        const items = [...menu.querySelectorAll("button[data-a]")];
+        let i = items.findIndex(b => b.classList.contains("is-sel"));
+        const pick = (n) => {
+            i = (n + items.length) % items.length;
+            items.forEach((b, k) => b.classList.toggle("is-sel", k === i));
+            items[i].focus({ preventScroll: true });
+            playOwSfx?.("cursor_move");
+        };
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeTalkGiftMenu(); return; }
+        if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); pick(i - 1); return; }
+        if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); pick(i + 1); return; }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); items[Math.max(0, i)]?.click(); }
     }
     function onTalkMenuOutside(e) {
         if (!e.target.closest?.("#dangan-r3d-talkmenu")) closeTalkGiftMenu();
     }
 
+    // Beside the person, on whichever side has room, sliding out from them;
+    // arrows move between the options, Enter picks one, Esc closes.
     function openTalkGiftMenu(member, group, isMulti, spriteEl) {
         closeTalkGiftMenu();
         const room3d = getRoom3d?.();
         const r = spriteEl.getBoundingClientRect();
         const cx = r.left + r.width / 2;
         room3d?.burstAt?.(cx, r.top + r.height * 0.38);
+        const name = (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(member.char.name) : member.char.name) || member.char.name;
+        const canGift = typeof listOwnedGifts === "function" && !isHostCharacter?.(member.char.name);
         const menu = document.createElement("div");
         menu.id = "dangan-r3d-talkmenu";
         menu.setAttribute("role", "menu");
-        const name = (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(member.char.name) : member.char.name) || member.char.name;
-        const canGift = typeof listOwnedGifts === "function" && !isHostCharacter?.(member.char.name);
+        menu.setAttribute("aria-label", name);
+        // Figure edges: the sprite box is wider than the person in it.
+        const figL = r.left + r.width * 0.28, figR = r.right - r.width * 0.28;
+        const W = window.innerWidth, H = window.innerHeight;
+        const side = W - figR >= figL ? "right" : "left";
+        menu.classList.add(`is-${side}`);
         menu.innerHTML = `<div class="dangan-r3d-talkmenu-name"></div>
-            <button type="button" role="menuitem" data-a="talk"><span>TALK</span></button>
-            ${canGift ? `<button type="button" role="menuitem" data-a="gift"><span>GIFT</span></button>` : ""}`;
+            <button type="button" role="menuitem" data-a="talk" class="is-sel"><span class="dangan-r3d-talkmenu-icon"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 14c0-4 3-7 7-7h22c4 0 7 3 7 7v11c0 4-3 7-7 7H22l-9 7v-7c-3 0-5-3-5-7z"/><path d="M48 20h3c3 0 5 2 5 5v10c0 3-2 5-5 5h-1v6l-8-6H30c-3 0-5-2-5-5v-1h12c6 0 11-5 11-11z"/></svg></span><span>TALK</span></button>
+            ${canGift ? `<button type="button" role="menuitem" data-a="gift"><span class="dangan-r3d-talkmenu-icon"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 24h44v10H10zM14 36h16v20H14zM34 36h16v20H34zM30 24h4v32h-4zM32 22c-4-10-16-12-16-4 0 4 8 5 16 4zm0 0c4-10 16-12 16-4 0 4-8 5-16 4z"/></svg></span><span>GIFT</span></button>` : ""}`;
         menu.querySelector(".dangan-r3d-talkmenu-name").textContent = name;
-        menu.style.left = `${Math.max(90, Math.min(window.innerWidth - 90, cx))}px`;
-        menu.style.top = `${Math.max(40, Math.min(window.innerHeight - 140, r.top + r.height * 0.45))}px`;
+        const y = Math.max(60, Math.min(H - 160, r.top + r.height * 0.3));
+        if (side === "right") menu.style.left = `${Math.min(W - 220, figR + 12)}px`;
+        else menu.style.right = `${Math.min(W - 220, W - figL + 12)}px`;
+        menu.style.top = `${y}px`;
         menu.addEventListener("click", (e) => {
             const a = e.target.closest("[data-a]")?.dataset.a;
             if (!a) return;
@@ -2447,12 +2475,17 @@ export function createOverworldSceneController({
             if (a === "gift") onCharacterGiftClick(member);
             else startTalk(member, group, isMulti);
         });
+        menu.addEventListener("pointerover", (e) => {
+            const b = e.target.closest("button[data-a]");
+            if (!b) return;
+            menu.querySelectorAll("button[data-a]").forEach(x => x.classList.toggle("is-sel", x === b));
+        });
         document.body.appendChild(menu);
         setTimeout(() => {
             document.addEventListener("keydown", onTalkMenuKey, true);
             document.addEventListener("pointerdown", onTalkMenuOutside, true);
         }, 0);
-        menu.querySelector("button")?.focus();
+        menu.querySelector("button")?.focus({ preventScroll: true });
     }
 
     function startTalk(member, group, isMulti) {

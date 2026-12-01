@@ -15,6 +15,14 @@ assert(near(padded.top, 0.2) && near(padded.bottom, 0.8) && near(padded.left, 0.
 assert(!padded.cropped, 'padded is not cropped');
 const cut = figureBounds(img(10, 20, (x, y) => y >= 2), 10, 20);
 assert(cut.cropped && near(cut.bottom, 1), 'figure touching the bottom is cropped');
+// A full body whose shoes touch the bottom edge: not cropped (it used to be,
+// which stood people 40% of their height up in the air).
+const body = (x, y) => (y >= 2 && y < 16 && x >= 4 && x <= 9) || (y >= 16 && (x === 5 || x === 8));
+const fullTouch = figureBounds(img(14, 20, body), 14, 20);
+assert(near(fullTouch.bottom, 1) && !fullTouch.cropped, 'feet at the edge are not a crop ' + JSON.stringify(fullTouch));
+// A wide bust cut off at the waist is still cropped.
+const bust = figureBounds(img(20, 20, (x, y) => y >= 8 && x >= 2 && x <= 17 && (y > 12 || (x >= 7 && x <= 12))), 20, 20);
+assert(bust.cropped, 'a bust is cropped');
 const empty = figureBounds(new Uint8ClampedArray(4 * 4 * 4), 4, 4);
 assert(empty.top === 0 && empty.bottom === 1, 'empty image falls back to the whole image');
 

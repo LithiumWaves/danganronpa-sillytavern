@@ -14,6 +14,10 @@
 //             the same, inside a blue neon square (~17%) instead of the ring,
 //             with a magnifier in the gold square
 // The line runs right, or left when the cursor is on the right of the screen.
+// Motion, as in the footage: the four arcs swing round while you turn, walk
+// or move the cursor (update's `spin`, in degrees) and ease back square when
+// you stop; the pink ring closes in from wide and faint, then a highlight
+// runs round it.
 // DOM only: the scene says where the cursor is and what is under it.
 
 const IDLE = `<svg viewBox="-50 -50 100 100" aria-hidden="true">
@@ -38,7 +42,7 @@ export function createReticle(parent) {
     el.innerHTML = `
         <svg class="r3d-lead" width="100%" height="100%"><polyline pathLength="1" points=""/></svg>
         <div class="r3d-cur">
-            <div class="r3d-frame r3d-frame-ring"></div>
+            <div class="r3d-frame r3d-frame-ring"><span class="r3d-ring-shine"></span></div>
             <div class="r3d-frame r3d-frame-square"></div>
             <span class="r3d-idle">${IDLE}</span>
             <span class="r3d-lens">${LENS}</span>
@@ -52,6 +56,33 @@ export function createReticle(parent) {
     const name = el.querySelector('.r3d-tag-name');
     let lastKey = null;
     let lastKind = '';
+    const arcs = el.querySelector('.r3d-idle-arcs');
+    let arcAngle = 0;
+    let lastSpinAt = 0;
+    let settleRaf = 0;
+    let settleLast = 0;
+    const setArcs = () => arcs.setAttribute('transform', `rotate(${arcAngle.toFixed(2)})`);
+    // Back to square, a moment after the motion stops.
+    function settle(now) {
+        settleRaf = 0;
+        const dt = Math.min(0.05, (now - (settleLast || now)) / 1000);
+        settleLast = now;
+        if (now - lastSpinAt > 90) {
+            const target = Math.round(arcAngle / 90) * 90;
+            arcAngle = target + (arcAngle - target) * Math.exp(-dt / 0.12);
+            if (Math.abs(arcAngle - target) < 0.3) { arcAngle = target % 360; setArcs(); el.classList.remove('is-moving'); settleLast = 0; return; }
+            setArcs();
+        }
+        settleRaf = requestAnimationFrame(settle);
+    }
+    function spin(deg) {
+        if (!deg || !Number.isFinite(deg)) return;
+        arcAngle += Math.max(-40, Math.min(40, deg));
+        lastSpinAt = performance.now();
+        setArcs();
+        el.classList.add('is-moving');
+        if (!settleRaf) settleRaf = requestAnimationFrame(settle);
+    }
 
     // state: { visible, x, y, dim, hot, target: { kind: 'person'|'door'|'thing', label, id } | null }
     function update(state) {
@@ -60,6 +91,7 @@ export function createReticle(parent) {
         if (!s.visible) { lastKey = null; return; }
         el.classList.toggle('is-dim', !!s.dim);
         cur.style.transform = `translate(${s.x}px, ${s.y}px)`;
+        spin(s.spin);
         const t = s.target;
         const key = t ? `${t.kind}|${t.id ?? t.label}` : null;
         if (key !== lastKey) {
@@ -89,6 +121,6 @@ export function createReticle(parent) {
         if (name.textContent !== label) name.textContent = label;
     }
 
-    function destroy() { el.remove(); }
+    function destroy() { cancelAnimationFrame(settleRaf); el.remove(); }
     return { el, update, destroy };
 }

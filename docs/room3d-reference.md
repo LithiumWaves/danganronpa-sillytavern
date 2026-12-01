@@ -33,7 +33,7 @@ These are the behaviours `overworld/room3d/` aims to match. The wiki couldn't be
      - walls swing or drop into place;
      - it's complete about 3 s after black.
   5. Then the people in the room fade in.
-- HUD: time-of-day emblem top-left, BGM meter top-right, HELP bottom-right, nothing else. Ours hides the overworld's buttons in 3D and lists them under HELP (H), with hotkeys M / X / C.
+- HUD: time-of-day emblem top-left, BGM meter top-right, HELP bottom-right, nothing else. Ours hides the overworld's buttons and the Monopad button in 3D. Q / E turn the view; a click talks or goes through a door; the middle mouse button frees or recaptures the mouse.
 - **Ceilings** are always there and read black: white trim beams in the halls, lamp fixtures in rooms (the dining hall, the dojo). Our cap under the rip's ceiling is black for the same reason.
 - **Cursor:** a gold gear, about 5% of the screen wide, turning slowly at the centre. On something usable it becomes a magnifier, a pink ring pulses on the thing, and a gold line runs to an icon box (speech bubble for a person) with the name in gold under it.
 - **Turning** is eased and unhurried: about a second for a quarter turn. The camera never gets near a wall.

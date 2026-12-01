@@ -7,32 +7,52 @@
 // the character's height with its feet on the floor.
 
 // Opaque bounds of an RGBA buffer (w x h), as fractions of the image:
-// { top, bottom, left, right, cropped }. `cropped` means the figure runs
-// into the bottom edge (a bust or thigh-up sprite). Rows/columns count as
-// opaque when any pixel's alpha is above `alphaMin`.
+// { top, bottom, left, right, cropped }. Rows/columns count as opaque when
+// any pixel's alpha is above `alphaMin`.
+// `cropped` means a bust or thigh-up sprite cut off by the bottom edge. A
+// full-body sprite often touches the bottom edge too (its shoes), so
+// touching it isn't enough: what touches it must be wide and solid, like
+// cut-off thighs, not two small feet; or the figure must be too short and
+// wide to be a whole standing body.
 export function figureBounds(rgba, w, h, { alphaMin = 24 } = {}) {
     let top = -1, bottom = -1, left = w, right = -1;
+    const rowFill = new Uint32Array(h);
     for (let y = 0; y < h; y++) {
         let rowHit = false;
+        let n = 0;
         for (let x = 0; x < w; x++) {
             if (rgba[(y * w + x) * 4 + 3] > alphaMin) {
                 rowHit = true;
+                n++;
                 if (x < left) left = x;
                 if (x > right) right = x;
             }
         }
+        rowFill[y] = n;
         if (rowHit) {
             if (top < 0) top = y;
             bottom = y;
         }
     }
     if (top < 0) return { top: 0, bottom: 1, left: 0, right: 1, cropped: false };
+    const touches = bottom >= h - Math.max(1, Math.round(h * 0.01));
+    let cropped = false;
+    if (touches) {
+        const figW = Math.max(1, right - left + 1);
+        const figH = bottom - top + 1;
+        // How much of the figure's width the bottom few rows fill.
+        const band = Math.max(1, Math.round(figH * 0.02));
+        let fill = 0;
+        for (let y = bottom - band + 1; y <= bottom; y++) fill += rowFill[y];
+        fill /= band * figW;
+        cropped = fill > 0.36 || figH / figW < 1.6;
+    }
     return {
         top: top / h,
         bottom: (bottom + 1) / h,
         left: left / w,
         right: (right + 1) / w,
-        cropped: bottom >= h - Math.max(1, Math.round(h * 0.01)),
+        cropped,
     };
 }
 
