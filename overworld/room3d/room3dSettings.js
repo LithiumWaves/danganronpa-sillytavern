@@ -35,6 +35,16 @@ export function mountRoom3dSettings(container, deps) {
             <span class="settings-note">Eye height in metres. The game sits low, about 1.1 m.</span>
         </label>
         <label class="dangan-r3d-slider">
+            <span>3D quality</span>
+            <select class="settings-select dangan-r3d-quality">
+                <option value="auto">Auto (lowers resolution while it runs slow)</option>
+                <option value="high">High (sharpest)</option>
+                <option value="balanced">Balanced</option>
+                <option value="low">Low (fastest)</option>
+            </select>
+            <span class="settings-note">If walking around stutters, try Balanced or Low.</span>
+        </label>
+        <label class="dangan-r3d-slider">
             <span>Turn speed <b class="dangan-r3d-turn-val"></b></span>
             <input type="range" class="dangan-r3d-turn" min="0.4" max="2.5" step="0.05" />
             <span class="settings-note">How fast the mouse and arrow keys turn you in hallways.</span>
@@ -58,6 +68,7 @@ export function mountRoom3dSettings(container, deps) {
     const $cam = container.querySelector('.dangan-r3d-cam');
     const $turn = container.querySelector('.dangan-r3d-turn');
     const $ear = container.querySelector('.dangan-r3d-ear');
+    const $quality = container.querySelector('.dangan-r3d-quality');
     let autoScale = null;
 
     function cfg() {
@@ -73,6 +84,7 @@ export function mountRoom3dSettings(container, deps) {
         container.querySelector('.dangan-r3d-cam-val').textContent = `${(c.cameraHeight || 1.1).toFixed(2)} m${c.cameraHeight ? '' : ' (default)'}`;
         $turn.value = String(c.turnSpeed || 1);
         container.querySelector('.dangan-r3d-turn-val').textContent = `${Math.round((c.turnSpeed || 1) * 100)}%`;
+        $quality.value = c.quality || 'auto';
         $ear.value = String(c.earshotM || 6);
         container.querySelector('.dangan-r3d-ear-val').textContent = `${(c.earshotM || 6).toFixed(1)} m`;
         $char.value = String(c.charScale || 1);
@@ -83,7 +95,8 @@ export function mountRoom3dSettings(container, deps) {
     $cam.addEventListener('input', () => { const v = Number($cam.value) || 0; cfg().cameraHeight = Math.abs(v - 1.1) < 0.001 ? 0 : v; syncSliders(); });
     $turn.addEventListener('input', () => { cfg().turnSpeed = Number($turn.value) || 1; syncSliders(); });
     $ear.addEventListener('input', () => { cfg().earshotM = Number($ear.value) || 6; syncSliders(); });
-    for (const el of [$scale, $char, $cam, $turn, $ear]) {
+    $quality.addEventListener('change', () => { cfg().quality = $quality.value; });
+    for (const el of [$scale, $char, $cam, $turn, $ear, $quality]) {
         el.addEventListener('change', () => { deps.saveSettings?.(); deps.onChanged?.(); });
     }
 

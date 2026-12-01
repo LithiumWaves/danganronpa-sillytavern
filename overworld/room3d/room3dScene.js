@@ -161,8 +161,11 @@ export function createRoom3d(deps) {
         ui.id = UI_ID;
         document.body.appendChild(ui);
 
-        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'low-power' });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        // The faster GPU where there are two (laptops): walking redraws the
+        // whole room every frame.
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+        resScale = startScale();
+        renderer.setPixelRatio(resScale);
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         scene = new THREE.Scene();
         scene.background = new THREE.Color(0x000000);
@@ -233,6 +236,39 @@ export function createRoom3d(deps) {
         setBodyMode(null);
         probe = null;
         keys.clear();
+    }
+
+    // ── Resolution ───────────────────────────────────────────────────────
+    // The 3D quality setting caps how many pixels a frame draws. Auto starts
+    // at the screen's density (at most 1.5) and steps down while frames run
+    // slow, back up when they're quick again: walking stays smooth on a weak
+    // GPU at the cost of a softer picture.
+    let resScale = 1;
+    let frameEma = 16;
+    let slowFrames = 0, fastFrames = 0;
+    function qualityMax() {
+        const dpr = window.devicePixelRatio || 1;
+        const q = store().quality || 'auto';
+        if (q === 'high') return Math.min(dpr, 2);
+        if (q === 'balanced') return Math.min(dpr, 1);
+        if (q === 'low') return Math.min(dpr, 0.7);
+        return Math.min(dpr, 1.5);
+    }
+    function startScale() { return qualityMax(); }
+    function adaptResolution(frameMs) {
+        if (!renderer || (store().quality || 'auto') !== 'auto') return;
+        frameEma += (Math.min(frameMs, 100) - frameEma) * 0.1;
+        const max = qualityMax();
+        if (frameEma > 21) { slowFrames++; fastFrames = 0; } else if (frameEma < 15) { fastFrames++; slowFrames = 0; } else { slowFrames = fastFrames = 0; }
+        let next = resScale;
+        if (slowFrames > 20 && resScale > 0.55) next = Math.max(0.55, resScale * 0.85);
+        else if (fastFrames > 120 && resScale < max) next = Math.min(max, resScale * 1.1);
+        if (next !== resScale) {
+            resScale = next;
+            slowFrames = fastFrames = 0;
+            renderer.setPixelRatio(resScale);
+            onResize();
+        }
     }
 
     function onResize() {
@@ -879,6 +915,7 @@ export function createRoom3d(deps) {
         rafId = 0;
         if (disposed) return;
         const dt = Math.min(100, lastNow ? now - lastNow : 16) / 1000;
+        if (lastNow) adaptResolution(now - lastNow);
         lastNow = now;
         if (entering) { stepEnter(now); turnLag = 0; }
         else if (current?.hallway && keys.size) stepWalk(dt);
@@ -1059,24 +1096,8 @@ export function createRoom3d(deps) {
         return el?.querySelector?.('.dangan-ow-sprite-img')?.alt || el?.dataset?.name || '';
     }
 
-    // How far the arcs swing this frame: with turning, walking and moving
-    // the room cursor, as the footage shows.
-    let lastSpin = null;
-    function reticleSpin() {
-        const now = { yaw, x: player.pos?.x ?? 0, z: player.pos?.z ?? 0, cx: vcur?.x ?? 0, cy: vcur?.y ?? 0 };
-        const prev = lastSpin;
-        lastSpin = now;
-        if (!prev || !current) return 0;
-        let dy = now.yaw - prev.yaw;
-        dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-        const walked = Math.hypot(now.x - prev.x, now.z - prev.z) / (current.u || 1);
-        const moved = current.hallway ? 0 : (now.cx - prev.cx) * 0.4 + (now.cy - prev.cy) * 0.15;
-        return -dy * 180 / Math.PI * 1.6 + walked * 140 + moved;
-    }
-
     function updateReticle() {
         if (!reticle) return;
-        const spinDeg = reticleSpin();
         const locked = isLocked();
         if (!current || editing || entering || build || talkLock) { reticle.update({ visible: false }); return; }
         if (current.hallway) {
@@ -1087,13 +1108,13 @@ export function createRoom3d(deps) {
                 const pin = deps.getPinById?.(aim.door.targetPinId);
                 target = { kind: 'door', id: aim.door.id, label: aim.door.label || pin?.label || 'Door' };
             }
-            reticle.update({ visible: true, dim: !locked, x: w / 2, y: h / 2, target, spin: spinDeg });
+            reticle.update({ visible: true, dim: !locked, x: w / 2, y: h / 2, target });
             return;
         }
         if (!locked || !vcur) { reticle.update({ visible: false }); return; }
         const sprite = vHover?.closest?.('.dangan-ow-sprite');
         const target = sprite ? { kind: 'person', id: sprite.dataset.key, label: spriteName(sprite) } : null;
-        reticle.update({ visible: true, x: vcur.x, y: vcur.y, target, spin: spinDeg, hot: !!vHover?.closest?.('button, [role="button"]') });
+        reticle.update({ visible: true, x: vcur.x, y: vcur.y, target, hot: !!vHover?.closest?.('button, [role="button"]') });
     }
 
     function updateCursorUi() {
@@ -1939,6 +1960,8 @@ export function createRoom3d(deps) {
         // the camera and the people now.
         refresh: async () => {
             if (!isActive()) return;
+            // The quality setting may have changed.
+            if (renderer) { resScale = startScale(); renderer.setPixelRatio(resScale); onResize(); }
             const pin = current.pin;
             current = null;
             await show(pin, { quiet: true });
@@ -1960,6 +1983,7 @@ export function createRoom3d(deps) {
         _grid: () => current && { grid: current.grid, mask: current.mask },
         _state: () => ({ build: !!build, entering: !!entering, activeDoor: activeDoor?.id || null, notice: performance.now() < noticeUntil, mapOpen, baseYaw, basePitch, edge }),
         _player: () => player,
+        _res: () => ({ resScale, frameEma }),
     };
 }
 

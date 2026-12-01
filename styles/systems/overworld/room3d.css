@@ -294,7 +294,7 @@ body.dangan-r3d-room .dangan-r3d-exit { right: max(12px, 1.8vh) !important; }
 
 @media (prefers-reduced-motion: reduce) {
     .dangan-r3d-ring, .dangan-r3d-door-spark,
-    .dangan-r3d-reticle .r3d-frame, .r3d-ring-shine, .r3d-tag-box, .r3d-tag-name { animation: none !important; }
+    .r3d-idle svg, .dangan-r3d-reticle .r3d-frame, .r3d-ring-shine, .r3d-tag-box, .r3d-tag-name { animation: none !important; }
     .dangan-r3d-reticle.is-target .r3d-lead polyline { animation: none; stroke-dashoffset: 0; }
 }
 
@@ -395,10 +395,16 @@ body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
     --s: max(36px, 8.8vh);
     left: calc(var(--s) / -2); top: calc(var(--s) / -2);
     width: var(--s); height: var(--s);
-    /* One glow, not animated: an animated filter repaints every frame. */
-    filter: drop-shadow(0 0 1.1vh rgba(255, 160, 0, 0.95));
     transition: opacity 90ms ease, transform 120ms ease;
 }
+/* The arcs turn slowly and steadily, all the time, as in THH. The glow is
+   on the turning layer itself so the compositor just rotates it. */
+.r3d-idle svg {
+    filter: drop-shadow(0 0 1.1vh rgba(255, 160, 0, 0.95));
+    will-change: transform;
+    animation: r3d-arcs-turn 6s linear infinite;
+}
+@keyframes r3d-arcs-turn { to { transform: rotate(360deg); } }
 .r3d-idle-arcs path { fill: none; stroke: var(--r3d-cur-gold); stroke-width: 9; stroke-linecap: round; }
 .r3d-idle-ring { fill: none; stroke: #fffbe6; stroke-width: 5; }
 
@@ -449,8 +455,6 @@ body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
 .dangan-r3d-reticle.is-thing .r3d-frame-square { display: block; animation: r3d-frame-in 0.2s cubic-bezier(.25, 1.5, .5, 1) both; }
 .dangan-r3d-reticle.is-person .r3d-frame-ring { animation: r3d-ring-in 0.28s ease-out both, r3d-ring-throb 1.2s 0.28s ease-in-out infinite; }
 @keyframes r3d-frame-in { from { transform: scale(0.35); opacity: 0; } }
-/* Moving: the glow smears a little, as the game's does. */
-.dangan-r3d-reticle.is-moving .r3d-idle { filter: drop-shadow(0 0 1.6vh rgba(255, 170, 0, 1)); }
 /* The pink ring closes in from wide and faint, then a highlight runs round it. */
 @keyframes r3d-ring-in {
     0% { transform: scale(1.4); opacity: 0; }
