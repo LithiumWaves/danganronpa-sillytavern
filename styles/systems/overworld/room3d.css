@@ -946,3 +946,36 @@ body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !importan
 .dangan-r3d-perf-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
 .dangan-r3d-perf-btns button { padding: 5px 14px; border: 1px solid var(--r3d-gold); background: transparent; color: #fff; cursor: pointer; }
 .dangan-r3d-perf-btns button:hover { background: var(--r3d-gold); color: #1a1400; }
+/* Diorama: Btools-style toolbar for the selected wall / floor patch. */
+.dangan-dio-tools {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 6px 8px;
+    border: 1px solid var(--r3d-gold);
+    border-radius: 4px;
+    background: rgba(10, 10, 14, 0.88);
+    color: #fff;
+    font-size: 0.85em;
+}
+.dangan-dio-tools[hidden] { display: none; }
+.dangan-dio-tools button {
+    padding: 3px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 3px;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+}
+.dangan-dio-tools button.is-on { background: var(--r3d-gold); border-color: var(--r3d-gold); color: #1a1400; }
+.dangan-dio-tools kbd { font-family: inherit; font-size: 0.8em; opacity: 0.7; margin-left: 3px; }
+.dangan-dio-tools label { display: inline-flex; gap: 4px; align-items: center; }
+.dangan-dio-block.is-selected { background: rgba(246, 200, 31, 0.15); outline: 1px solid var(--r3d-gold); }
+.dangan-dio-block .dangan-dio-name { cursor: pointer; }
+.dangan-dio-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 6px; padding: 4px 4px 8px 22px; }
+.dangan-dio-fields label { display: flex; flex-direction: column; font-size: 0.75em; opacity: 0.85; }
+.dangan-dio-fields input { width: 100%; box-sizing: border-box; }

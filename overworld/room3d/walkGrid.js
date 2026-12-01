@@ -228,10 +228,10 @@ export function keepClear(probe, pos, u, radiusM = 0.3) {
         for (let i = 0; i < 8; i++) {
             const a = i * Math.PI / 4;
             const dx = Math.cos(a), dz = Math.sin(a);
-            for (const hM of [KNEE_M, CHEST_M]) {
-                const h = probe.cast(pos.x, pos.y + hM * u, pos.z, dx, 0, dz, r);
-                if (h && h.distance < r - 1e-4 && (!best || h.distance < best.d)) best = { d: h.distance, dx, dz };
-            }
+            // Knee height catches walls, pillars and railings alike; one
+            // height keeps this to 8 rays a frame while walking.
+            const h = probe.cast(pos.x, pos.y + KNEE_M * u, pos.z, dx, 0, dz, r);
+            if (h && h.distance < r - 1e-4 && (!best || h.distance < best.d)) best = { d: h.distance, dx, dz };
         }
         if (!best) break;
         const px = -best.dx * (r - best.d), pz = -best.dz * (r - best.d);

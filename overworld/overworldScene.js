@@ -808,6 +808,37 @@ export function createOverworldSceneController({
         else enterEditMode();
     }
 
+    // 3D edit mode (the room's ✎ 3D) drives the same position editing, since
+    // the Edit Positions button is hidden in 3D.
+    function setEditMode(on) {
+        if (on) enterEditMode();
+        else exitEditModeAndSave();
+    }
+
+    // 3D: resize someone (and whoever shares their spot) by `factor`, saved
+    // as their custom scale, as the 2D frame's ± buttons do.
+    function scaleCharacter3d(key, factor) {
+        const root = getDomRoot();
+        const sprite = root?.querySelector(`.dangan-ow-sprite[data-key="${CSS.escape(key)}"]`);
+        const groupEl = sprite?.closest(".dangan-ow-group");
+        const keys = groupEl ? [...groupEl.querySelectorAll(".dangan-ow-sprite[data-key]")].map(el => el.dataset.key) : [key];
+        const state = getState();
+        let next = null;
+        for (const k of keys) {
+            const isHost = !!root?.querySelector(`.dangan-ow-sprite[data-key="${CSS.escape(k)}"][data-host]`);
+            const entry = isHost ? (state.hostPlacements[k] ??= {}) : state.characters[k];
+            if (!entry) continue;
+            const cur = typeof entry.customScale === "number" ? entry.customScale : 1;
+            next ??= Math.round(Math.max(CUSTOM_SCALE_MIN, Math.min(CUSTOM_SCALE_MAX, cur * factor)) * 100) / 100;
+            entry.customScale = next;
+        }
+        if (next == null) return null;
+        if (groupEl) { groupEl.dataset.customScale = String(next); groupEl.classList.add("has-custom-scale"); }
+        saveState();
+        scheduleRender();
+        return next;
+    }
+
     function buildEditPositionsBtn(solo = false) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -3363,6 +3394,8 @@ export function createOverworldSceneController({
         onSingleChatOverworldChanged,
         schedulePresenceSync,
         setTrialPresence,
+        setEditMode,
+        scaleCharacter3d,
         // Diagnostic — call from DevTools to see why nothing is on screen.
         _diagnose() {
             const mp = getMapPanelController?.();

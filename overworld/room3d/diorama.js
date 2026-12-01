@@ -12,6 +12,9 @@
 //   - Walls & floors: drag on the floor to add a wall (invisible by default:
 //     it just stops people walking through) or a floor patch (visible,
 //     black by default: covers a square the rip left white)
+//   - click a wall or floor patch to select it, then move (1), rotate (2) or
+//     resize (3) it with the handles, Btools-style (blockTools.js), or type
+//     exact numbers in the list; Delete removes it, Ctrl+D duplicates it
 //   - Start point: click the floor; you'll face the way the camera looks
 //   - Ceiling: cap on/off and colour (black like the game, or the model's own)
 // Drag to orbit, right-drag (or Shift-drag) to pan, wheel to zoom. Everything
@@ -24,6 +27,7 @@ import { estimateUnitsPerMeter } from './modelMeta.js';
 import { createProbe } from './walkGrid.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 import { buildBlockMeshes, disposeBlockMeshes, BLOCK_DEFAULTS } from './blocks.js';
+import { createBlockTools, blockCenter, setBlockCenter } from './blockTools.js';
 
 const ROOT_ID = 'dangan-diorama';
 const DOOR_W_M = 1.1;
@@ -95,6 +99,14 @@ export async function openDiorama(opts) {
         <div class="dangan-dio-stage">
             <canvas></canvas>
             <div class="dangan-dio-labels"></div>
+            <div class="dangan-dio-tools" hidden>
+                <button type="button" data-t="move" title="Move (1): drag an arrow">Move <kbd>1</kbd></button>
+                <button type="button" data-t="rotate" title="Rotate (2): drag the ring">Rotate <kbd>2</kbd></button>
+                <button type="button" data-t="scale" title="Resize (3): drag a face's knob">Resize <kbd>3</kbd></button>
+                <label title="Round to 0.25 m and 15° (hold Alt while dragging to skip)"><input type="checkbox" class="dangan-dio-snap" checked> Snap</label>
+                <button type="button" data-t="dup" title="Duplicate (Ctrl+D)">Duplicate</button>
+                <button type="button" data-t="del" title="Delete (Del)">Delete</button>
+            </div>
             <div class="dangan-dio-hint"></div>
         </div>`;
     document.body.appendChild(root);
@@ -116,6 +128,49 @@ export async function openDiorama(opts) {
     renderer.clippingPlanes = [cut];
     const marks = new THREE.Group();     // door frames, ghost, start arrow
     scene.add(marks);
+    const toolbar = root.querySelector('.dangan-dio-tools');
+    const tools = createBlockTools({
+        THREE, scene, camera, canvas,
+        getU: () => st?.u || 1,
+        getBlocks: () => st?.cfg.blocks || [],
+        onChange: (final) => { rebuildBlocks(); if (final) { save(); syncBlockList(); } else syncBlockFields(); },
+        onSelect: () => { syncTools(); syncBlockList(); },
+    });
+    function syncTools() {
+        const sel = tools.selected();
+        toolbar.hidden = !sel;
+        for (const b of toolbar.querySelectorAll('[data-t]')) b.classList.toggle('is-on', b.dataset.t === tools.tool);
+        toolbar.querySelector('.dangan-dio-snap').checked = tools.snap;
+    }
+    toolbar.addEventListener('click', (e) => {
+        const t = e.target.closest('[data-t]')?.dataset.t;
+        if (!t) return;
+        if (t === 'dup') duplicateBlock();
+        else if (t === 'del') deleteBlock();
+        else { tools.setTool(t); syncTools(); }
+    });
+    toolbar.querySelector('.dangan-dio-snap').addEventListener('change', (e) => tools.setSnap(e.target.checked));
+    function deleteBlock() {
+        const b = tools.selected();
+        if (!b) return;
+        st.cfg.blocks = st.cfg.blocks.filter(x => x !== b);
+        tools.select(null);
+        save(); rebuildBlocks(); syncBlockList();
+    }
+    function duplicateBlock() {
+        const b = tools.selected();
+        if (!b) return;
+        const copy = JSON.parse(JSON.stringify(b));
+        copy.id = `block${Date.now().toString(36)}`;
+        const c = blockCenter(copy);
+        // Beside the original, along its length.
+        c[0] += Math.cos(copy.yaw) * copy.size[0] * 0.5 + 0.5 * st.u;
+        c[2] -= Math.sin(copy.yaw) * copy.size[0] * 0.5;
+        setBlockCenter(copy, c);
+        st.cfg.blocks = [...st.cfg.blocks, copy];
+        save(); rebuildBlocks();
+        tools.select(copy.id);
+    }
 
     const store = () => room3dStore(opts.getSettingsRoot());
     let st = null;    // { pin, cfg, model, box, u, floorY, probe, hallway }
@@ -161,6 +216,7 @@ export async function openDiorama(opts) {
         const u = (store().worldScale || meta.unitsPerMeter || estimateUnitsPerMeter(size)) * (cfg.scale || 1);
         const floorY = Number.isFinite(meta.floorY) ? meta.floorY : box.min.y;
         disposeBlockMeshes(st?.blocks);
+        tools.select(null);
         st = { pin, cfg, model, box, size, u, floorY, probe: createProbe(THREE, model), hallway: !!meta.hallway || !!cfg.doors.length, blocks: null };
         rebuildBlocks();
         const c = box.getCenter(new THREE.Vector3());
@@ -256,12 +312,13 @@ export async function openDiorama(opts) {
     }
 
     function syncBlockList() {
+        if (!st) return;
         const box = $('.dangan-dio-blocks');
         box.innerHTML = '';
         const list = st.cfg.blocks || [];
         list.forEach((b, i) => {
             const row = document.createElement('div');
-            row.className = 'dangan-dio-door dangan-dio-block';
+            row.className = 'dangan-dio-door dangan-dio-block' + (tools.selected() === b ? ' is-selected' : '');
             const n = list.slice(0, i + 1).filter(x => x.kind === b.kind).length;
             row.innerHTML = `<span class="dangan-dio-name">${b.kind === 'wall' ? 'Wall' : 'Floor'} ${n}</span>
                 <label title="Drawn in the game"><input type="checkbox" data-k="visible"${b.visible ? ' checked' : ''}> show</label>
@@ -277,11 +334,44 @@ export async function openDiorama(opts) {
                 save(); rebuildBlocks();
             });
             row.querySelector('[data-k="del"]').addEventListener('click', () => {
+                if (tools.selected() === b) tools.select(null);
                 st.cfg.blocks = list.filter(x => x !== b);
                 save(); rebuildBlocks(); syncBlockList();
             });
+            row.querySelector('.dangan-dio-name').addEventListener('click', () => tools.select(tools.selected() === b ? null : b.id));
             box.appendChild(row);
+            if (tools.selected() === b) box.appendChild(blockFields(b));
         });
+    }
+
+    // Exact numbers for the selected block, in metres and degrees.
+    const FIELDS = [['X', 'c', 0], ['Y', 'c', 1], ['Z', 'c', 2], ['Length', 's', 0], ['Height', 's', 1], ['Thickness', 's', 2], ['Turn °', 'yaw']];
+    function blockFields(b) {
+        const el = document.createElement('div');
+        el.className = 'dangan-dio-fields';
+        el.innerHTML = FIELDS.map(([label, k, i]) => `<label><span>${label}</span><input type="number" step="${k === 'yaw' ? 5 : 0.05}" data-f="${k}" data-i="${i ?? ''}"></label>`).join('');
+        el.addEventListener('change', (e) => {
+            const f = e.target.dataset.f, i = Number(e.target.dataset.i), v = Number(e.target.value);
+            if (!Number.isFinite(v)) return;
+            if (f === 'yaw') b.yaw = v * Math.PI / 180;
+            else if (f === 's') b.size[i] = Math.max(0.05, v) * st.u;
+            else { const c = blockCenter(b); c[i] = v * st.u; setBlockCenter(b, c); }
+            if (f === 's') { const c = blockCenter(b); setBlockCenter(b, c); }
+            save(); rebuildBlocks(); tools.rebuild(); syncBlockFields();
+        });
+        setTimeout(syncBlockFields, 0);
+        return el;
+    }
+    function syncBlockFields() {
+        const b = tools.selected();
+        const el = root.querySelector('.dangan-dio-fields');
+        if (!b || !el) return;
+        const c = blockCenter(b);
+        for (const inp of el.querySelectorAll('input')) {
+            if (document.activeElement === inp) continue;
+            const f = inp.dataset.f, i = Number(inp.dataset.i);
+            inp.value = f === 'yaw' ? Math.round(((b.yaw * 180 / Math.PI) % 360 + 360) % 360) : ((f === 's' ? b.size[i] : c[i]) / st.u).toFixed(2);
+        }
     }
 
     // A block from a drag on the floor, from a to b (world points).
@@ -514,6 +604,14 @@ export async function openDiorama(opts) {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
         if (!st) return;
+        if (!mode && tools.pointerDown(e)) return;
+        // Click a wall or floor patch to select it.
+        if (!mode && e.button === 0 && st.blocks) {
+            const r = canvas.getBoundingClientRect();
+            raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+            const hit = raycaster.intersectObjects(st.blocks.children, false).find(h => h.point.y <= cut.constant);
+            if (hit) { tools.select(hit.object.userData.blockId); return; }
+        }
         if ((mode?.kind === 'wall' || mode?.kind === 'floor') && e.button === 0 && !e.shiftKey) {
             const hit = pick(e);
             const a = hit && hit.normal.y > 0.7 ? hit.point.clone() : onLevel(e, st.floorY);
@@ -545,10 +643,11 @@ export async function openDiorama(opts) {
             rebuildMarks();
             return;
         }
-        drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey, id: e.pointerId };
+        drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.button === 2 || e.shiftKey, id: e.pointerId };
         canvas.setPointerCapture?.(e.pointerId);
     });
     canvas.addEventListener('pointermove', (e) => {
+        if (tools.pointerMove(e)) return;
         if (drag) {
             const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
             drag.x = e.clientX; drag.y = e.clientY;
@@ -583,8 +682,13 @@ export async function openDiorama(opts) {
             if (s) { ghost.position.fromArray(s.pos); ghost.rotation.y = s.yaw; }
         }
     });
-    const endDrag = () => { drag = null; };
+    const endDrag = (e) => {
+        // A click on empty space (no orbiting) drops the selection.
+        if (drag && e && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4 && !drag.pan && tools.selected()) tools.select(null);
+        drag = null;
+    };
     canvas.addEventListener('pointerup', (e) => {
+        if (tools.pointerUp()) return;
         if ((mode?.kind === 'wall' || mode?.kind === 'floor') && mode.a) {
             const b = onLevel(e, mode.a.y) || mode.a;
             disposeBlockMeshes(mode.preview);
@@ -594,7 +698,7 @@ export async function openDiorama(opts) {
             setMode(null);
             return;
         }
-        endDrag();
+        endDrag(e);
     });
     canvas.addEventListener('pointercancel', endDrag);
     canvas.addEventListener('wheel', (e) => {
@@ -602,10 +706,20 @@ export async function openDiorama(opts) {
         orbit.r = Math.max(1, Math.min(5000, orbit.r * Math.exp(e.deltaY * 0.0012)));
     }, { passive: false });
     function onKey(e) {
+        const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '');
+        if (!typing && tools.selected()) {
+            const k = e.key.toLowerCase();
+            const toolKey = { 1: 'move', 2: 'rotate', 3: 'scale' }[e.key];
+            if (toolKey) { e.preventDefault(); tools.setTool(toolKey); syncTools(); touch(); return; }
+            if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteBlock(); touch(); return; }
+            if (k === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); duplicateBlock(); touch(); return; }
+        }
         if (e.key !== 'Escape') return;
         e.preventDefault();
         e.stopPropagation();
-        if (mode) { selectedDoor = null; setMode(null); rebuildMarks(); } else close();
+        if (mode) { selectedDoor = null; setMode(null); rebuildMarks(); }
+        else if (tools.selected()) tools.select(null);
+        else close();
     }
     window.addEventListener('keydown', onKey, true);
 
@@ -639,6 +753,7 @@ export async function openDiorama(opts) {
         camera.near = Math.max(0.01, rad / 500);
         camera.far = rad * 20 + st.size.length() * 4;
         camera.updateProjectionMatrix();
+        tools.update();
         renderer.render(scene, camera);
         updateLabels();
     }
@@ -647,6 +762,7 @@ export async function openDiorama(opts) {
         if (closed) return;
         closed = true;
         window.removeEventListener('resize', touch);
+        tools.dispose();
         cancelAnimationFrame(raf);
         window.removeEventListener('keydown', onKey, true);
         renderer.dispose();
@@ -662,5 +778,5 @@ export async function openDiorama(opts) {
         close();
         return null;
     }
-    return { close, _state: () => ({ mode, pin: st?.pin?.id, orbit, cut: cut.constant }), _pick: pick, _camera: () => camera };
+    return { close, _state: () => ({ mode, pin: st?.pin?.id, orbit, cut: cut.constant }), _pick: pick, _camera: () => camera, _tools: tools };
 }

@@ -677,6 +677,8 @@ function getRoom3dLayer() {
         // Rooms on the hallway's floor: where its doors can lead.
         getFloorPins: (hub) => room3dDoorTargets(hub).map(t => t.pin),
         openDiorama: (pin) => openFloorDiorama(pin.areaKey, pin.floorKey, pin.id),
+        onEditChange: (on) => overworldSceneController?.setEditMode?.(on),
+        onScaleActor: (key, factor) => overworldSceneController?.scaleCharacter3d?.(key, factor),
         onEnterDoor: (pin) => {
             if (isMovementBlocked()) return;
             if (mapPanelController.isPinLocked?.(pin)) {
