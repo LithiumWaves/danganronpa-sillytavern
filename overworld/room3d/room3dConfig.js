@@ -16,6 +16,9 @@
 //         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label }],
 //         examine: { [labelLower]: [x,y,z] },             // examine spots in 3D
 //         ceiling: { cap: true, color: '#050505' | 'auto' } | null, // ceiling cap
+//         mapFit:  { x, z, rot, scale, mirror } | null,  // hallways: where the
+//                     floor map lies on the model (diorama MAP), for the Tab
+//                     map's player marker
 //         blocks:  [{ id, kind: 'wall' | 'floor', pos: [x,y,z], size: [w,h,d],
 //                     yaw, visible, color }],  // walls and floor patches you add:
 //                     solid to walk into, drawn only when visible. A wall
@@ -79,6 +82,11 @@ export function normalizeRoomCfg(raw) {
             color: /^#[0-9a-f]{6}$/i.test(c) ? c : '#000000',
         };
     }).filter(Boolean) : [];
+    let mapFit = null;
+    if (r.mapFit && typeof r.mapFit === 'object' && Number(r.mapFit.scale) > 0
+        && ['x', 'z', 'rot'].every(k => Number.isFinite(Number(r.mapFit[k] ?? 0)))) {
+        mapFit = { x: num(r.mapFit.x, 0), z: num(r.mapFit.z, 0), rot: num(r.mapFit.rot, 0), scale: Number(r.mapFit.scale), mirror: r.mapFit.mirror === true };
+    }
     let ceiling = null;
     if (r.ceiling && typeof r.ceiling === 'object') {
         const c = String(r.ceiling.color || '');
@@ -95,6 +103,7 @@ export function normalizeRoomCfg(raw) {
         examine,
         ceiling,
         blocks,
+        mapFit,
     };
 }
 

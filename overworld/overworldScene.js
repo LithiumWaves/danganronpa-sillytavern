@@ -899,11 +899,22 @@ export function createOverworldSceneController({
     // and sub-area (so a player on the Hotel 1F floor sees Hotel 1F characters,
     // not Academy characters who happen to be elsewhere). Falls back to the
     // hardcoded LOCATION_PINPOINTS table only when no map pins exist at all.
+    // 3D: a pin that sits inside another (stairs, the Inn's door, anything
+    // given an 'Inside of') is a doorway in that pin's hallway, not a place
+    // people stand around in.
+    function isInsidePin(pinOrId) {
+        if (!isRoom3dEnabled?.()) return false;
+        const mp = getMapPanelController?.();
+        const pin = typeof pinOrId === "string" ? mp?.getPinByLocationId?.(pinOrId) : pinOrId;
+        if (!pin) return false;
+        return !!(mp?.isTransitionPin?.(pin) || mp?.getPinParent?.(pin));
+    }
+
     function listSpawnableRoomIds() {
         const mp = getMapPanelController?.();
         const pins = mp?.getAllPins?.() || [];
         // Dorm rooms are private: nobody gets shuffled into someone's bedroom.
-        const roomPins = pins.filter(p => SPAWNABLE_PIN_TYPES.has(p.type) && !p.hidden && !p._generated);
+        const roomPins = pins.filter(p => SPAWNABLE_PIN_TYPES.has(p.type) && !p.hidden && !p._generated && !isInsidePin(p));
         // Floors locked until a later chapter never take characters, nor do
         // rooms closed at night while it's night.
         let filtered = roomPins.filter(p => !mp?.isPinLocked?.(p) && !mp?.isPinClosedNow?.(p));
@@ -1129,9 +1140,11 @@ export function createOverworldSceneController({
         const needSeed = [];
         for (const key of getActiveRosterKeys()) {
             const entry = state.characters[key] ??= { locationId: null, groupId: null };
-            if (!isRoomLocationId(entry.locationId)) {
+            // Anyone left on stairs (3D) moves on, unless they're with you.
+            const stuck = isInsidePin(entry.locationId) && !isFollowing(key);
+            if (!isRoomLocationId(entry.locationId) || stuck) {
                 const fromHistory = lastKnown[key];
-                if (isRoomLocationId(fromHistory)) {
+                if (isRoomLocationId(fromHistory) && !isInsidePin(fromHistory)) {
                     entry.locationId = fromHistory;
                     entry.groupId = null;
                     // Room changed — any user-placed customization from a
@@ -2468,19 +2481,46 @@ export function createOverworldSceneController({
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); items[Math.max(0, i)]?.click(); }
     }
     function onTalkMenuOutside(e) {
+        // With the mouse captured in 3D, the room decides (its cursor may be
+        // on the menu even though the real click lands on the 3D view).
+        if (document.pointerLockElement) return;
         if (!e.target.closest?.("#dangan-r3d-talkmenu")) closeTalkGiftMenu();
     }
 
     // Beside the person, on whichever side has room, sliding out from them;
     // arrows move between the options, Enter picks one, Esc closes.
-    function openTalkGiftMenu(member, group, isMulti, spriteEl) {
+    // Tag Along for one person: in or out of the followers.
+    function toggleFollower(key) {
+        const cur = getFollowerKeys();
+        setFollowers(cur.includes(key) ? cur.filter(k => k !== key) : [...cur, key]);
+    }
+
+    const TALK_MENU_ICONS = {
+        talk: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 14c0-4 3-7 7-7h22c4 0 7 3 7 7v11c0 4-3 7-7 7H22l-9 7v-7c-3 0-5-3-5-7z"/><path d="M48 20h3c3 0 5 2 5 5v10c0 3-2 5-5 5h-1v6l-8-6H30c-3 0-5-2-5-5v-1h12c6 0 11-5 11-11z"/></svg>',
+        gift: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 24h44v10H10zM14 36h16v20H14zM34 36h16v20H34zM30 24h4v32h-4zM32 22c-4-10-16-12-16-4 0 4 8 5 16 4zm0 0c4-10 16-12 16-4 0 4-8 5-16 4z"/></svg>',
+        tag: '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="22" cy="16" r="8"/><circle cx="44" cy="20" r="7"/><path d="M8 54c0-12 6-22 14-22s14 10 14 22zM32 54c1-9 5-17 12-17s12 8 12 17z"/></svg>',
+    };
+
+    // As THH: the neon "?" flies into them first; then the choices slide out
+    // beside them, Danganronpa choice bars, on whichever side has room.
+    // Arrows (or the mouse) move between them, Enter or a click picks one,
+    // Esc closes.
+    async function openTalkGiftMenu(member, group, isMulti, spriteEl) {
         closeTalkGiftMenu();
         const room3d = getRoom3d?.();
+        const r0 = spriteEl.getBoundingClientRect();
+        await room3d?.flyQuestion?.(r0.left + r0.width / 2, r0.top + r0.height * 0.38);
+        if (!spriteEl.isConnected) return;
         const r = spriteEl.getBoundingClientRect();
-        const cx = r.left + r.width / 2;
-        room3d?.burstAt?.(cx, r.top + r.height * 0.38);
         const name = (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(member.char.name) : member.char.name) || member.char.name;
-        const canGift = typeof listOwnedGifts === "function" && !isHostCharacter?.(member.char.name);
+        const isHost = !!isHostCharacter?.(member.char.name);
+        const canGift = typeof listOwnedGifts === "function" && !isHost;
+        const following = isFollowing(member.key);
+        const items = [
+            { a: "talk", label: "TALK" },
+            canGift && { a: "gift", label: "GIFT" },
+            !isHost && { a: "tag", label: following ? "STOP TAGGING ALONG" : "TAG ALONG" },
+        ].filter(Boolean);
         const menu = document.createElement("div");
         menu.id = "dangan-r3d-talkmenu";
         menu.setAttribute("role", "menu");
@@ -2490,13 +2530,15 @@ export function createOverworldSceneController({
         const W = window.innerWidth, H = window.innerHeight;
         const side = W - figR >= figL ? "right" : "left";
         menu.classList.add(`is-${side}`);
-        menu.innerHTML = `<div class="dangan-r3d-talkmenu-name"></div>
-            <button type="button" role="menuitem" data-a="talk" class="is-sel"><span class="dangan-r3d-talkmenu-icon"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 14c0-4 3-7 7-7h22c4 0 7 3 7 7v11c0 4-3 7-7 7H22l-9 7v-7c-3 0-5-3-5-7z"/><path d="M48 20h3c3 0 5 2 5 5v10c0 3-2 5-5 5h-1v6l-8-6H30c-3 0-5-2-5-5v-1h12c6 0 11-5 11-11z"/></svg></span><span>TALK</span></button>
-            ${canGift ? `<button type="button" role="menuitem" data-a="gift"><span class="dangan-r3d-talkmenu-icon"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 24h44v10H10zM14 36h16v20H14zM34 36h16v20H34zM30 24h4v32h-4zM32 22c-4-10-16-12-16-4 0 4 8 5 16 4zm0 0c4-10 16-12 16-4 0 4-8 5-16 4z"/></svg></span><span>GIFT</span></button>` : ""}`;
-        menu.querySelector(".dangan-r3d-talkmenu-name").textContent = name;
-        const y = Math.max(60, Math.min(H - 160, r.top + r.height * 0.3));
-        if (side === "right") menu.style.left = `${Math.min(W - 220, figR + 12)}px`;
-        else menu.style.right = `${Math.min(W - 220, W - figL + 12)}px`;
+        menu.innerHTML = `<div class="dangan-r3d-talkmenu-name"><span></span></div>`
+            + items.map((it, i) => `<button type="button" role="menuitem" data-a="${it.a}"${i === 0 ? ' class="is-sel"' : ""} style="--i:${i}">
+                <span class="dangan-r3d-talkmenu-num">${String(i + 1).padStart(2, "0")}</span>
+                <span class="dangan-r3d-talkmenu-icon">${TALK_MENU_ICONS[it.a]}</span>
+                <span class="dangan-r3d-talkmenu-label">${it.label}</span></button>`).join("");
+        menu.querySelector(".dangan-r3d-talkmenu-name span").textContent = name;
+        const y = Math.max(60, Math.min(H - 60 - items.length * 70, r.top + r.height * 0.3));
+        if (side === "right") menu.style.left = `${Math.min(W - 300, figR + 12)}px`;
+        else menu.style.right = `${Math.min(W - 300, W - figL + 12)}px`;
         menu.style.top = `${y}px`;
         menu.addEventListener("click", (e) => {
             const a = e.target.closest("[data-a]")?.dataset.a;
@@ -2504,9 +2546,12 @@ export function createOverworldSceneController({
             e.stopPropagation();
             closeTalkGiftMenu();
             if (a === "gift") onCharacterGiftClick(member);
+            else if (a === "tag") toggleFollower(member.key);
             else startTalk(member, group, isMulti);
         });
-        menu.addEventListener("pointerover", (e) => {
+        // mouseover, not pointerover: the 3D room's own cursor sends mouse
+        // events while the mouse is captured.
+        menu.addEventListener("mouseover", (e) => {
             const b = e.target.closest("button[data-a]");
             if (!b) return;
             menu.querySelectorAll("button[data-a]").forEach(x => x.classList.toggle("is-sel", x === b));

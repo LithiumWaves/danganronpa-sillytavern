@@ -770,6 +770,7 @@ async function openFloorDiorama(areaKey, floorKey, pinId = null) {
         modelPins,
         initialPinId: pinId || hall?.id || modelPins[0]?.id,
         doorTargets: room3dDoorTargets,
+        getFloorMap: (pin) => mapPanelController?.getMinimapState?.(pin.locationId) || null,
         onChanged: () => { room3dLayer?.refreshUi?.(); },
         onClose: () => { if (room3dLayer?.isActive?.()) room3dLayer.refresh?.(); },
         toast: (type, msg) => toastr[type]?.(msg, "3D diorama", { timeOut: 6000 }),
@@ -4818,6 +4819,10 @@ function createVnModeController() {
         // leaves VN mode on; its own keys (Space fires at White Noise, Enter
         // holds a lie...) must not be swallowed as "next line".
         if (document.body.classList.contains('dangan-minigame-active')) return;
+        // Exploring in 3D (not talking), the box is hidden and Space / Enter
+        // belong to the room (notice, go through a door).
+        const bc = document.body.classList;
+        if ((bc.contains('dangan-r3d-hallway') || bc.contains('dangan-r3d-room')) && !bc.contains('dangan-r3d-talk') && !transcriptOpen) return;
         if (transcriptOpen) {
             if (event.key !== 'Escape') return;
             if (transcriptSelecting) setTranscriptSelecting(false);
@@ -5673,6 +5678,8 @@ function listCaseRooms() {
     return (mapPanelController?.getAllPins?.() || [])
         .filter((pin) => pin?.type === "room" && pin.locationId && !pin.hidden && pinInScope(pin, scope))
         .filter((pin) => !mapPanelController?.isPinLocked?.(pin))
+        // 3D: stairs and other pins inside a hallway are doorways, not rooms.
+        .filter((pin) => !(getMonopadSetting("room3dEnabled") && (mapPanelController?.isTransitionPin?.(pin) || mapPanelController?.getPinParent?.(pin))))
         .filter((pin) => !seen.has(pin.locationId) && seen.add(pin.locationId))
         .map((pin) => ({ id: pin.locationId, label: pin.label || pin.locationId }));
 }
@@ -22114,6 +22121,8 @@ function getKeybinds() {
 }
 
 // Runs the action bound to `binding`. Returns true when one ran.
+const ROOM3D_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "KeyR", "KeyF", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Enter", "Tab"]);
+
 function runKeybind(binding, target) {
     if (keybindCaptureId || !binding) return false;
     if (isTypingTarget(target)) return false;
@@ -22122,6 +22131,10 @@ function runKeybind(binding, target) {
     // page, it mustn't also open the expression picker.
     const top = getTopSkippable();
     if (top && (top.kind === "minigame" || top.kind === "cutscene")) return false;
+    // Exploring in 3D, these keys walk and turn (Q / E), act (Enter), notice
+    // (Space) and show the map (Tab): they mustn't also open the expression
+    // picker or anything else bound to them.
+    if (ROOM3D_KEYS.has(binding) && (document.body.classList.contains("dangan-r3d-hallway") || document.body.classList.contains("dangan-r3d-room"))) return false;
     const action = actionForBinding(getKeybinds(), binding);
     if (!action) return false;
     try { return KEYBIND_RUNNERS[action]?.() !== false; } catch (e) {

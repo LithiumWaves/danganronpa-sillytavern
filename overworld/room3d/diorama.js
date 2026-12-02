@@ -17,6 +17,9 @@
 //     exact numbers in the list; Delete removes it, Ctrl+D duplicates it
 //   - Start point: click the floor; you'll face the way the camera looks
 //   - Ceiling: cap on/off and colour (black like the game, or the model's own)
+//   - Map: lay the floor's map picture over the model and move / turn / size
+//     it until its rooms sit over the model's (cfg.mapFit); the Tab map's
+//     marker then follows the player. "Guess from doors" starts it off.
 // Drag to orbit, right-drag (or Shift-drag) to pan, wheel to zoom. Everything
 // saves to the same per-pin config the hallway uses (room3dConfig.js).
 
@@ -28,6 +31,8 @@ import { createProbe } from './walkGrid.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 import { buildBlockMeshes, disposeBlockMeshes, BLOCK_DEFAULTS } from './blocks.js';
 import { createBlockTools, blockCenter, setBlockCenter } from './blockTools.js';
+import { bakeMap } from './floorMapOverlay.js';
+import { fitSimilarity, mapFitFromSimilarity, MAP_W, MAP_H } from './mapFit.js';
 
 const ROOT_ID = 'dangan-diorama';
 const DOOR_W_M = 1.1;
@@ -46,6 +51,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 //   doorTargets(pin) -> [{ pin, group: 'room' | 'exit', note }]
 //                                     where that hallway's doors may lead
 //   onChanged(pinId)                  config saved (refresh the live view)
+//   getFloorMap(pin) -> { imageSrc, mapWidth, mapHeight } | null   (MAP tab)
 //   toast(type, msg)
 export async function openDiorama(opts) {
     document.getElementById(ROOT_ID)?.remove();
@@ -58,56 +64,89 @@ export async function openDiorama(opts) {
     const root = document.createElement('div');
     root.id = ROOT_ID;
     root.innerHTML = `
-        <aside class="dangan-dio-side">
-            <div class="dangan-dio-title">3D DIORAMA <span>${esc(opts.floorLabel || '')}</span></div>
-            <label class="dangan-dio-field"><span>Model</span><select class="dangan-dio-model"></select></label>
-            <div class="dangan-dio-kind"></div>
-            <div class="dangan-dio-section dangan-dio-doors-sec">
-                <div class="dangan-dio-head">DOORS</div>
-                <div class="dangan-dio-doors"></div>
+        <header class="dangan-dio-header">
+            <div class="dangan-dio-brand">
+                <span class="dangan-dio-kicker">HOPE'S PEAK ACADEMY · FLOOR PLANS</span>
+                <span class="dangan-dio-title">3D DIORAMA</span>
             </div>
-            <div class="dangan-dio-section dangan-dio-start-sec">
-                <div class="dangan-dio-head">START POINT</div>
-                <div class="dangan-dio-row">
-                    <button type="button" class="dangan-dio-btn" data-a="spawn">Set start point</button>
-                    <button type="button" class="dangan-dio-btn" data-a="spawn-rot" title="Turn the start point 45°">⟳</button>
-                    <button type="button" class="dangan-dio-btn" data-a="spawn-clear" title="Forget the start point">✕</button>
+            <div class="dangan-dio-floor"><span>${esc(opts.floorLabel || '')}</span></div>
+            <label class="dangan-dio-model-pick"><span>MODEL</span><select class="dangan-dio-model"></select></label>
+            <button type="button" class="dangan-dio-done" data-a="close"><span>DONE</span></button>
+        </header>
+        <div class="dangan-dio-body">
+            <aside class="dangan-dio-side">
+                <nav class="dangan-dio-tabs" role="tablist">
+                    <button type="button" class="dangan-dio-tab" data-tab="doors" role="tab"><b>01</b>DOORS</button>
+                    <button type="button" class="dangan-dio-tab" data-tab="start" role="tab"><b>02</b>START</button>
+                    <button type="button" class="dangan-dio-tab" data-tab="blocks" role="tab"><b>03</b>WALLS AND FLOORS</button>
+                    <button type="button" class="dangan-dio-tab" data-tab="ceiling" role="tab"><b>04</b>CEILING</button>
+                    <button type="button" class="dangan-dio-tab" data-tab="map" role="tab"><b>05</b>MAP</button>
+                </nav>
+                <div class="dangan-dio-kind"></div>
+                <section class="dangan-dio-pane dangan-dio-doors-sec" data-pane="doors">
+                    <div class="dangan-dio-head">DOORS</div>
+                    <div class="dangan-dio-doors"></div>
+                </section>
+                <section class="dangan-dio-pane dangan-dio-start-sec" data-pane="start">
+                    <div class="dangan-dio-head">START POINT</div>
+                    <div class="dangan-dio-row">
+                        <button type="button" class="dangan-dio-btn is-gold" data-a="spawn">Set start point</button>
+                        <button type="button" class="dangan-dio-btn" data-a="spawn-rot" title="Turn the start point 45°">⟳ Turn</button>
+                        <button type="button" class="dangan-dio-btn" data-a="spawn-clear" title="Forget the start point">✕</button>
+                    </div>
+                    <div class="dangan-dio-note">Where you appear when you arrive from the map. You face the way the camera looks when you click.</div>
+                </section>
+                <section class="dangan-dio-pane" data-pane="blocks">
+                    <div class="dangan-dio-head">WALLS AND FLOORS</div>
+                    <div class="dangan-dio-row">
+                        <button type="button" class="dangan-dio-btn is-gold" data-a="add-wall" title="Drag along the floor where the wall goes">+ Wall</button>
+                        <button type="button" class="dangan-dio-btn is-gold" data-a="add-floor" title="Drag a rectangle on the floor">+ Floor</button>
+                    </div>
+                    <div class="dangan-dio-blocks"></div>
+                    <div class="dangan-dio-note">Solid either way; only shown ones are drawn in the game. An invisible wall across a doorway makes people use its door instead of walking through. Click one to move (1), turn (2) or resize (3) it.</div>
+                </section>
+                <section class="dangan-dio-pane" data-pane="ceiling">
+                    <div class="dangan-dio-head">CEILING</div>
+                    <label class="dangan-dio-check"><input type="checkbox" class="dangan-dio-cap"> Cap the ceiling (covers holes in the rip)</label>
+                    <div class="dangan-dio-row dangan-dio-caprow">
+                        <label><input type="radio" name="dangan-dio-capc" value="#050505"> Black</label>
+                        <label><input type="radio" name="dangan-dio-capc" value="auto"> Model's own</label>
+                        <label><input type="radio" name="dangan-dio-capc" value="custom"> <input type="color" class="dangan-dio-capcolor" value="#202024"></label>
+                    </div>
+                    <label class="dangan-dio-field"><span>Cutaway (view only)</span><input type="range" class="dangan-dio-cut" min="0.3" max="1" step="0.01" value="0.55"></label>
+                </section>
+                <section class="dangan-dio-pane dangan-dio-map-sec" data-pane="map">
+                    <div class="dangan-dio-head">FLOOR MAP</div>
+                    <label class="dangan-dio-check"><input type="checkbox" class="dangan-dio-mapshow"> Show the floor map on the model</label>
+                    <div class="dangan-dio-row">
+                        <button type="button" class="dangan-dio-btn is-gold" data-a="map-guess" title="Line it up from the placed doors">Guess from doors</button>
+                        <button type="button" class="dangan-dio-btn" data-a="map-fit" title="Stretch it over the model">Fit to model</button>
+                        <button type="button" class="dangan-dio-btn" data-a="map-clear" title="Forget the alignment">✕</button>
+                    </div>
+                    <div class="dangan-dio-fields dangan-dio-mapfields">
+                        <label><span>X</span><input type="number" step="0.1" data-m="x"></label>
+                        <label><span>Z</span><input type="number" step="0.1" data-m="z"></label>
+                        <label><span>Turn °</span><input type="number" step="1" data-m="rot"></label>
+                        <label><span>Width (m)</span><input type="number" step="0.5" min="1" data-m="w"></label>
+                        <label class="dangan-dio-check"><input type="checkbox" data-m="mirror"> Mirror</label>
+                    </div>
+                    <div class="dangan-dio-note">Drag the map to move it, the gold ring to turn it (Shift: 15° steps) and the corner knob to size it, until its rooms sit over the model's. The Tab map's marker follows you from then on.</div>
+                </section>
+            </aside>
+            <div class="dangan-dio-stage">
+                <canvas></canvas>
+                <div class="dangan-dio-corner">FLOOR PLAN <b>${esc(opts.floorLabel || '')}</b></div>
+                <div class="dangan-dio-labels"></div>
+                <div class="dangan-dio-tools" hidden>
+                    <button type="button" data-t="move" title="Move (1): drag an arrow">Move <kbd>1</kbd></button>
+                    <button type="button" data-t="rotate" title="Rotate (2): drag the ring">Rotate <kbd>2</kbd></button>
+                    <button type="button" data-t="scale" title="Resize (3): drag a face's knob">Resize <kbd>3</kbd></button>
+                    <label title="Round to 0.25 m and 15° (hold Alt while dragging to skip)"><input type="checkbox" class="dangan-dio-snap" checked> Snap</label>
+                    <button type="button" data-t="dup" title="Duplicate (Ctrl+D)">Duplicate</button>
+                    <button type="button" data-t="del" title="Delete (Del)">Delete</button>
                 </div>
-                <div class="dangan-dio-note">Where you appear when you arrive from the map.</div>
+                <div class="dangan-dio-hint"></div>
             </div>
-            <div class="dangan-dio-section">
-                <div class="dangan-dio-head">WALLS &amp; FLOORS</div>
-                <div class="dangan-dio-row">
-                    <button type="button" class="dangan-dio-btn" data-a="add-wall" title="Drag along the floor where the wall goes">+ Wall</button>
-                    <button type="button" class="dangan-dio-btn" data-a="add-floor" title="Drag a rectangle on the floor">+ Floor</button>
-                </div>
-                <div class="dangan-dio-blocks"></div>
-                <div class="dangan-dio-note">Solid either way; only visible ones are drawn in the game. An invisible wall across a doorway makes people use its door instead of walking through.</div>
-            </div>
-            <div class="dangan-dio-section">
-                <div class="dangan-dio-head">CEILING</div>
-                <label class="dangan-dio-check"><input type="checkbox" class="dangan-dio-cap"> Cap the ceiling (covers holes in the rip)</label>
-                <div class="dangan-dio-row dangan-dio-caprow">
-                    <label><input type="radio" name="dangan-dio-capc" value="#050505"> Black</label>
-                    <label><input type="radio" name="dangan-dio-capc" value="auto"> Model's own</label>
-                    <label><input type="radio" name="dangan-dio-capc" value="custom"> <input type="color" class="dangan-dio-capcolor" value="#202024"></label>
-                </div>
-                <label class="dangan-dio-field"><span>Cutaway (view only)</span><input type="range" class="dangan-dio-cut" min="0.3" max="1" step="0.01" value="0.55"></label>
-            </div>
-            <div class="dangan-dio-foot"><button type="button" class="dangan-dio-btn is-primary" data-a="close">Done</button></div>
-        </aside>
-        <div class="dangan-dio-stage">
-            <canvas></canvas>
-            <div class="dangan-dio-labels"></div>
-            <div class="dangan-dio-tools" hidden>
-                <button type="button" data-t="move" title="Move (1): drag an arrow">Move <kbd>1</kbd></button>
-                <button type="button" data-t="rotate" title="Rotate (2): drag the ring">Rotate <kbd>2</kbd></button>
-                <button type="button" data-t="scale" title="Resize (3): drag a face's knob">Resize <kbd>3</kbd></button>
-                <label title="Round to 0.25 m and 15° (hold Alt while dragging to skip)"><input type="checkbox" class="dangan-dio-snap" checked> Snap</label>
-                <button type="button" data-t="dup" title="Duplicate (Ctrl+D)">Duplicate</button>
-                <button type="button" data-t="del" title="Delete (Del)">Delete</button>
-            </div>
-            <div class="dangan-dio-hint"></div>
         </div>`;
     document.body.appendChild(root);
 
@@ -291,8 +330,7 @@ export async function openDiorama(opts) {
             }
         }
         if (!targets.length) box.innerHTML = '<div class="dangan-dio-note">No other rooms on this floor.</div>';
-        $('.dangan-dio-doors-sec').hidden = !st.hallway;
-        $('.dangan-dio-start-sec').hidden = !st.hallway;
+        syncTabs();
         syncBlockList();
         // Ceiling
         const c = cfg.ceiling || { cap: true, color: '#050505' };
@@ -422,6 +460,13 @@ export async function openDiorama(opts) {
         else if (a === 'spawn') setMode({ kind: 'spawn' });
         else if (a === 'spawn-rot' && st.cfg.spawn) { st.cfg.spawn.yaw += Math.PI / 4; save(); rebuildMarks(); }
         else if (a === 'spawn-clear') { st.cfg.spawn = null; save(); rebuildMarks(); }
+        else if (a === 'map-guess') {
+            const g = guessFromDoors();
+            if (g) setMapFit(g);
+            else flashHint('Place at least two doors first, or use Fit to model.');
+        }
+        else if (a === 'map-fit') setMapFit(fitToModel());
+        else if (a === 'map-clear') setMapFit(null);
         else if (a === 'add-wall') setMode({ kind: 'wall' });
         else if (a === 'add-floor') setMode({ kind: 'floor' });
     });
@@ -450,6 +495,186 @@ export async function openDiorama(opts) {
         }
         stage.classList.toggle('is-placing', !!m);
         if (st) syncSide();
+    }
+
+    // ── Tabs ────────────────────────────────────────────────────────────
+    // Doors, start point and map are for hallways only.
+    let activeTab = 'doors';
+    const HALL_ONLY = { doors: true, start: true, map: true };
+    function syncTabs() {
+        if (!st) return;
+        if (HALL_ONLY[activeTab] && !st.hallway) activeTab = 'blocks';
+        for (const t of root.querySelectorAll('.dangan-dio-tab')) {
+            t.hidden = !!HALL_ONLY[t.dataset.tab] && !st.hallway;
+            t.classList.toggle('is-on', t.dataset.tab === activeTab);
+            t.setAttribute('aria-selected', String(t.dataset.tab === activeTab));
+        }
+        for (const pane of root.querySelectorAll('.dangan-dio-pane')) pane.hidden = pane.dataset.pane !== activeTab;
+        syncMap();
+    }
+    root.querySelector('.dangan-dio-tabs').addEventListener('click', (e) => {
+        const t = e.target.closest('[data-tab]');
+        if (!t) return;
+        activeTab = t.dataset.tab;
+        setMode(null);
+        // First visit to MAP: start from the doors, else stretched over the
+        // model, so there's something to line up.
+        if (activeTab === 'map' && st?.hallway && !st.cfg.mapFit) { st.cfg.mapFit = guessFromDoors() || fitToModel(); save(); }
+        syncTabs();
+    });
+
+    // ── Floor map alignment ─────────────────────────────────────────────
+    const mapView = { group: null, plane: null, ring: null, knob: null, src: '', drag: null };
+    const floorPlane = () => new THREE.Plane(new THREE.Vector3(0, 1, 0), -st.floorY);
+    function mapShown() { return !!st?.hallway && activeTab === 'map' && $('.dangan-dio-mapshow').checked && !!st.cfg.mapFit; }
+
+    // A first placement: from the doors if two or more are placed, else
+    // stretched over the model.
+    function guessFromDoors() {
+        const pins = new Map((opts.doorTargets?.(st.pin) || []).map(t => [t.pin.id, t.pin]));
+        const pairs = (st.cfg.doors || []).map(d => {
+            const pin = pins.get(d.targetPinId);
+            return pin && Number.isFinite(pin.x) && Number.isFinite(pin.y) ? { a: [d.pos[0], d.pos[2]], b: [pin.x, pin.y] } : null;
+        }).filter(Boolean);
+        return mapFitFromSimilarity(fitSimilarity(pairs));
+    }
+    function fitToModel() {
+        const c = st.box.getCenter(new THREE.Vector3());
+        const w = st.box.max.x - st.box.min.x, d = st.box.max.z - st.box.min.z;
+        return { x: c.x, z: c.z, rot: 0, scale: Math.max(w / MAP_W, d / MAP_H), mirror: false };
+    }
+
+    async function ensureMapMeshes() {
+        const data = opts.getFloorMap?.(st.pin);
+        if (!data?.imageSrc) return false;
+        if (!mapView.group) {
+            const g = new THREE.Group();
+            const planeGeo = new THREE.PlaneGeometry(1, 1);
+            planeGeo.rotateX(-Math.PI / 2);          // map top toward -z, as map y grows toward +z
+            const plane = new THREE.Mesh(planeGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide }));
+            plane.renderOrder = 15;
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.008, 8, 128), new THREE.MeshBasicMaterial({ color: GOLD, depthTest: false }));
+            ring.rotation.x = Math.PI / 2;
+            ring.renderOrder = 22;
+            const knob = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: PINK, depthTest: false }));
+            knob.renderOrder = 23;
+            g.add(plane, ring, knob);
+            scene.add(g);
+            Object.assign(mapView, { group: g, plane, ring, knob });
+        }
+        if (mapView.src !== data.imageSrc) {
+            mapView.src = data.imageSrc;
+            const url = await bakeMap(data.imageSrc);
+            const tex = await new THREE.TextureLoader().loadAsync(url).catch(() => null);
+            if (tex) {
+                tex.colorSpace = THREE.SRGBColorSpace;
+                mapView.plane.material.map?.dispose?.();
+                mapView.plane.material.map = tex;
+                mapView.plane.material.needsUpdate = true;
+            }
+        }
+        return true;
+    }
+
+    function placeMap() {
+        const mf = st?.cfg.mapFit;
+        if (!mapView.group || !mf) return;
+        const W = MAP_W * mf.scale, H = MAP_H * mf.scale;
+        mapView.group.position.set(mf.x, st.floorY + 0.03 * st.u, mf.z);
+        mapView.group.rotation.y = mf.rot;
+        mapView.plane.scale.set(W * (mf.mirror ? -1 : 1), 1, H);
+        const R = Math.hypot(W, H) / 2 * 1.04;
+        mapView.ring.scale.set(R, R, R);
+        mapView.knob.position.set((mf.mirror ? -1 : 1) * W / 2, 0, H / 2);
+        touch();
+    }
+
+    async function syncMap() {
+        const show = mapShown();
+        if (show && !(await ensureMapMeshes())) {
+            if (activeTab === 'map') flashHint('This floor has no map picture to line up.');
+        }
+        if (mapView.group) mapView.group.visible = mapShown();
+        placeMap();
+        syncMapFields();
+        if (activeTab === 'map' && st?.hallway && !mode) hint.textContent = 'Drag the map to move it · the gold ring turns it · the pink knob sizes it';
+        touch();
+    }
+
+    function setMapFit(mf) {
+        st.cfg.mapFit = mf;
+        save();
+        syncMap();
+    }
+
+    function syncMapFields() {
+        const el = root.querySelector('.dangan-dio-mapfields');
+        if (!el || !st) return;
+        const mf = st.cfg.mapFit;
+        el.classList.toggle('is-off', !mf);
+        for (const inp of el.querySelectorAll('[data-m]')) {
+            if (document.activeElement === inp) continue;
+            const k = inp.dataset.m;
+            if (k === 'mirror') { inp.checked = !!mf?.mirror; continue; }
+            if (!mf) { inp.value = ''; continue; }
+            inp.value = k === 'rot' ? Math.round(((mf.rot * 180 / Math.PI) % 360 + 360) % 360)
+                : k === 'w' ? (MAP_W * mf.scale / st.u).toFixed(1)
+                : (mf[k] / st.u).toFixed(2);
+        }
+    }
+    root.querySelector('.dangan-dio-mapfields').addEventListener('change', (e) => {
+        const k = e.target.dataset.m;
+        const mf = st?.cfg.mapFit;
+        if (!k || !mf) return;
+        const v = Number(e.target.value);
+        if (k === 'mirror') mf.mirror = e.target.checked;
+        else if (!Number.isFinite(v)) return;
+        else if (k === 'rot') mf.rot = v * Math.PI / 180;
+        else if (k === 'w') { if (v > 0) mf.scale = v * st.u / MAP_W; }
+        else mf[k] = v * st.u;
+        setMapFit({ ...mf });
+    });
+    $('.dangan-dio-mapshow').checked = true;
+    $('.dangan-dio-mapshow').addEventListener('change', () => syncMap());
+
+    function floorPointFrom(e) {
+        const r = canvas.getBoundingClientRect();
+        raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+        return raycaster.ray.intersectPlane(floorPlane(), new THREE.Vector3());
+    }
+    // Returns true when the press grabbed the map (knob, ring or the map).
+    function mapPointerDown(e) {
+        if (!mapShown() || !mapView.group || e.button !== 0) return false;
+        const r = canvas.getBoundingClientRect();
+        raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+        const mf = st.cfg.mapFit;
+        const p = floorPointFrom(e);
+        if (!p) return false;
+        const c = { x: mf.x, z: mf.z };
+        let kind = null;
+        if (raycaster.intersectObject(mapView.knob, false).length) kind = 'scale';
+        else if (raycaster.intersectObject(mapView.ring, false).length) kind = 'rotate';
+        else if (raycaster.intersectObject(mapView.plane, false).length) kind = 'move';
+        if (!kind) return false;
+        mapView.drag = { kind, start: { ...mf }, p0: p.clone(), a0: Math.atan2(p.x - c.x, p.z - c.z), d0: Math.max(1e-6, Math.hypot(p.x - c.x, p.z - c.z)) };
+        canvas.setPointerCapture?.(e.pointerId);
+        return true;
+    }
+    function mapPointerMove(e) {
+        const d = mapView.drag;
+        const p = floorPointFrom(e);
+        if (!p) return;
+        const mf = st.cfg.mapFit;
+        if (d.kind === 'move') { mf.x = d.start.x + (p.x - d.p0.x); mf.z = d.start.z + (p.z - d.p0.z); }
+        else if (d.kind === 'rotate') {
+            let rot = d.start.rot + Math.atan2(p.x - d.start.x, p.z - d.start.z) - d.a0;
+            if (e.shiftKey) rot = Math.round(rot / (Math.PI / 12)) * (Math.PI / 12);
+            mf.rot = rot;
+        } else {
+            mf.scale = Math.max(1e-4, d.start.scale * Math.hypot(p.x - d.start.x, p.z - d.start.z) / d.d0);
+        }
+        placeMap();
+        syncMapFields();
     }
 
     // ── Markers ─────────────────────────────────────────────────────────
@@ -604,6 +829,7 @@ export async function openDiorama(opts) {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
         if (!st) return;
+        if (!mode && mapPointerDown(e)) return;
         if (!mode && tools.pointerDown(e)) return;
         // Click a wall or floor patch to select it.
         if (!mode && e.button === 0 && st.blocks) {
@@ -647,6 +873,7 @@ export async function openDiorama(opts) {
         canvas.setPointerCapture?.(e.pointerId);
     });
     canvas.addEventListener('pointermove', (e) => {
+        if (mapView.drag) { mapPointerMove(e); return; }
         if (tools.pointerMove(e)) return;
         if (drag) {
             const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -688,6 +915,7 @@ export async function openDiorama(opts) {
         drag = null;
     };
     canvas.addEventListener('pointerup', (e) => {
+        if (mapView.drag) { mapView.drag = null; setMapFit({ ...st.cfg.mapFit }); return; }
         if (tools.pointerUp()) return;
         if ((mode?.kind === 'wall' || mode?.kind === 'floor') && mode.a) {
             const b = onLevel(e, mode.a.y) || mode.a;
@@ -754,6 +982,7 @@ export async function openDiorama(opts) {
         camera.far = rad * 20 + st.size.length() * 4;
         camera.updateProjectionMatrix();
         tools.update();
+        if (mapView.group?.visible) mapView.knob.scale.setScalar(camera.position.distanceTo(mapView.knob.getWorldPosition(new THREE.Vector3())) * 0.02);
         renderer.render(scene, camera);
         updateLabels();
     }

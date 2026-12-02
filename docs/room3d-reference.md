@@ -37,7 +37,8 @@ These are the behaviours `overworld/room3d/` aims to match. The wiki couldn't be
 - **Ceilings** are always there and read black: white trim beams in the halls, lamp fixtures in rooms (the dining hall, the dojo). Our cap under the rip's ceiling is black for the same reason.
 - **Cursor:** a gold gear, about 5% of the screen wide, turning slowly at the centre. On something usable it becomes a magnifier, a pink ring pulses on the thing, and a gold line runs to an icon box (speech bubble for a person) with the name in gold under it.
 - **Turning** is eased and unhurried: about a second for a quarter turn. The camera never gets near a wall.
-- **Talking in the hallway:** a pink burst on the person (~0.3 s), then their sprite, huge and cut off at the waist, over the *live* 3D view with the name/SPEAKING box; afterwards you're back where you stood.
+- **Clicking anything (person, door, object):** the cursor flashes on it, a huge pink neon "?" drops in from the top right, spinning and shrinking, into the clicked point (~0.35 s), and a white-pink starburst goes off there; the interaction starts with the burst. The "?" is not used on loading screens.
+- **Talking in the hallway:** after that, their sprite, huge and cut off at the waist, over the *live* 3D view with the name/SPEAKING box; afterwards you're back where you stood.
 - **Stairs and doors to other floors** lead straight to the next floor's hallway. Ours: transition pins sit inside their floor's corridor (`parentId`, default automatic), so their door passes through.
 
 ## Rooms (fixed camera, "investigation" view)

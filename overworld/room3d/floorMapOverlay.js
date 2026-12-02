@@ -14,7 +14,7 @@ const ID = 'dangan-r3d-floormap';
 // repaint and re-blend the whole map every frame the view moved. White goes
 // see-through; colours keep about what multiply over white would give.
 const baked = new Map();
-function bakeMap(src) {
+export function bakeMap(src) {
     if (baked.has(src)) return baked.get(src);
     const p = new Promise((resolve) => {
         const img = new Image();
@@ -105,6 +105,8 @@ export function createFloorMapOverlay({ getState, getHere }) {
         }
         const arrow = document.createElement('div');
         arrow.className = 'dangan-r3d-floormap-me';
+        arrow.hidden = true;
+        arrow.innerHTML = '<span class="dangan-r3d-floormap-pulse"></span><span class="dangan-r3d-floormap-dot"></span>';
         frame.appendChild(arrow);
         el.appendChild(frame);
         document.body.appendChild(el);
@@ -119,16 +121,14 @@ export function createFloorMapOverlay({ getState, getHere }) {
     function placeArrow() {
         const arrow = el?.querySelector('.dangan-r3d-floormap-me');
         if (!arrow || !data) return;
-        let x, y, heading = 0;
-        if (player && Number.isFinite(player.x) && Number.isFinite(player.y)) {
-            ({ x, y } = player);
-            heading = player.heading || 0;
-        } else {
-            const here = getHere?.();
-            const pin = data.pins.find(p => p.locationId === here);
-            if (!pin) { arrow.hidden = true; return; }
-            x = pin.x; y = pin.y;
+        // Only where you really are (a map laid in the diorama, or placed
+        // doors); no fixed marker on the hallway's pin.
+        if (!player || !Number.isFinite(player.x) || !Number.isFinite(player.y)) {
+            if (!arrow.hidden) arrow.hidden = true;
+            return;
         }
+        const { x, y } = player;
+        const heading = player.heading || 0;
         if (arrow.hidden) arrow.hidden = false;
         // Only when it moved visibly: this runs every frame you walk.
         const l = `${Math.max(0, Math.min(100, (x / data.mapWidth) * 100)).toFixed(2)}%`;

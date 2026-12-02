@@ -36,7 +36,7 @@ import { estimateUnitsPerMeter, sharedUnitsPerMeter } from './modelMeta.js';
 import { buildWalkGrid, findFloorAt, moveWithCollision, keepClear, createProbe, placeGroups, nearestCell, bestViewpoint, mainFloorMask, roomViewpoint, gridCacheKey, partsView, clearCells } from './walkGrid.js';
 import { createFloorMapOverlay } from './floorMapOverlay.js';
 import { figureBounds, fitSprite } from './spriteFit.js';
-import { fitSimilarity, mapHeading } from './mapFit.js';
+import { fitSimilarity, mapHeading, placedMapFit } from './mapFit.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 import { createReticle } from './reticle.js';
 import { buildBlockMeshes, disposeBlockMeshes } from './blocks.js';
@@ -475,6 +475,9 @@ export function createRoom3d(deps) {
             const floorMask = mainFloorMask(grid, floorY, u);
             current = { pin, ref, model, u, hallway: info.hallway, grid, box, cfg, floorY, floorMask, mask: floorMask };
             setBodyMode(info.hallway ? 'hallway' : 'room');
+            // Arriving in a room with the mouse still captured: its cursor
+            // starts in the middle, shown at once.
+            if (!info.hallway && isLocked()) vcur = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
             resetParts(model);
             probe = createProbe(THREE, model);
             syncBlocks();
@@ -524,7 +527,7 @@ export function createRoom3d(deps) {
         if (!coverEl || !coverEl.isConnected) {
             coverEl = document.createElement('div');
             coverEl.id = 'dangan-r3d-cover';
-            coverEl.innerHTML = neonQuestion('dangan-r3d-cover-q');
+            coverEl.innerHTML = '<div class="dangan-r3d-spinner" aria-hidden="true"></div>';
             coverEl.setAttribute('role', 'status');
             coverEl.setAttribute('aria-label', 'Loading');
             document.body.appendChild(coverEl);
@@ -1063,7 +1066,9 @@ export function createRoom3d(deps) {
     }
 
     function blockers() {
-        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open], .dangan-r3d-leave, #dangan-r3d-talkmenu')
+        // The Leave prompt and the Talk menu keep the mouse: the room's own
+        // cursor (or, in hallways, the mouse moving up/down) works them.
+        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open]')
             || isTyping(document.activeElement);
     }
 
@@ -1121,9 +1126,25 @@ export function createRoom3d(deps) {
             return;
         }
         if (!isLocked()) return;
+        // The Talk menu is open: a click picks (hallway: the selected one;
+        // room: whatever the cursor is on, or closes it when that's not
+        // the menu).
+        const menu = document.getElementById('dangan-r3d-talkmenu');
+        if (menu) {
+            if (current?.hallway) menuKey('Enter');
+            else if (vHover?.closest?.('#dangan-r3d-talkmenu')) clickVirtual();
+            else menuKey('Escape');
+            return;
+        }
         if (current?.hallway) interact();
         else clickVirtual();
     }
+
+    // Drive the Talk menu as its own keys do (overworldScene listens).
+    function menuKey(key) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    }
+    let menuScroll = 0;
 
     function onLockChange() {
         const locked = isLocked();
@@ -1146,7 +1167,7 @@ export function createRoom3d(deps) {
     // Only the scene's own elements: people and the room buttons
     // (#dangan-overworld), our NOTICE/EXIT/toolbar, examine mode. SillyTavern's
     // top bar, drawers and chat capsule never get hover or clicks from it.
-    const SCENE_UI = '#dangan-overworld, #dangan-room3d-ui, #dangan-examine';
+    const SCENE_UI = '#dangan-overworld, #dangan-room3d-ui, #dangan-examine, #dangan-r3d-talkmenu';
     function elementUnder(x, y) {
         const el = document.elementFromPoint(x, y);
         if (!el || el === layer || layer.contains(el)) return null;
@@ -1232,6 +1253,12 @@ export function createRoom3d(deps) {
             if (editing || entering || build) return;
             // Turn only while the mouse is captured; free, it's just a pointer.
             if (!locked) return;
+            // Talk menu open: moving the mouse up/down picks, the view stays.
+            if (document.getElementById('dangan-r3d-talkmenu')) {
+                menuScroll += Number(e.movementY) || 0;
+                if (Math.abs(menuScroll) > 45) { menuKey(menuScroll > 0 ? 'ArrowDown' : 'ArrowUp'); menuScroll = 0; }
+                return;
+            }
             const dx = Number(e.movementX) || 0;
             if (!dx) return;
             turnLag -= dx * MOUSE_TURN * turnScale();
@@ -1282,10 +1309,9 @@ export function createRoom3d(deps) {
     }
 
     function interact() {
-        if (entering || build || talk) return;
+        if (entering || build || talk || flying) return;
         const a = aimAt(window.innerWidth / 2, window.innerHeight / 2);
         if (a?.kind === 'person' && a.el) {
-            if (document.pointerLockElement) document.exitPointerLock?.();
             a.el.click();
             return;
         }
@@ -1302,12 +1328,19 @@ export function createRoom3d(deps) {
         if (document.getElementById('dangan-r3d-talkmenu')) return;
         // Talking: Esc ends it; every other key belongs to the dialogue box.
         if (talk) {
-            if (k === 'escape') { e.preventDefault(); e.stopPropagation(); endTalk(); }
+            if (k === 'escape') { e.preventDefault(); e.stopPropagation(); endTalk(); capture(null); }
             return;
         }
         // The Esc that just freed the cursor shouldn't also leave the room.
         if (k === 'escape' && performance.now() - unlockedAt < 400) return;
         if (k === 'escape' && document.querySelector('.dangan-r3d-leave')) { e.preventDefault(); closeLeave(); return; }
+        // Leave the area? Y / Enter = yes, N = no (the mouse stays captured).
+        if (document.querySelector('.dangan-r3d-leave') && (k === 'y' || k === 'enter' || k === 'n')) {
+            e.preventDefault();
+            closeLeave();
+            if (k !== 'n') leaveRoom();
+            return;
+        }
         if (entering || build) return;
         if (current.hallway) {
             if (k === 'tab') { e.preventDefault(); mapOpen = !mapOpen; syncFloorMap(); return; }
@@ -1391,6 +1424,13 @@ export function createRoom3d(deps) {
     // and the arrow follows you; before that it sits on the hallway's pin.
     let mapFitCache = { sig: '', fit: null };
     function hallwayMapFit() {
+        // The map laid on the floor in the diorama wins; else the doors.
+        const placed = current?.cfg?.mapFit;
+        if (placed) {
+            const k = `placed:${placed.x},${placed.z},${placed.rot},${placed.scale},${placed.mirror}`;
+            if (mapFitCache.sig !== k) mapFitCache = { sig: k, fit: placedMapFit(placed) };
+            return mapFitCache.fit;
+        }
         const doors = current?.cfg?.doors || [];
         const sig = doors.map(d => `${d.targetPinId}:${d.pos.join(',')}`).join(';');
         if (mapFitCache.sig !== sig) {
@@ -1410,6 +1450,7 @@ export function createRoom3d(deps) {
             const [x, y] = fit.apply([player.pos.x, player.pos.z]);
             floorMap.setPlayer({ x, y, heading: mapHeading(fit, yaw) });
         } else {
+            // Without a way to place you, no marker (not a fixed one).
             floorMap.setPlayer(null);
         }
     }
@@ -1448,7 +1489,41 @@ export function createRoom3d(deps) {
     // in earshot (close by and not behind a wall) stands in smaller beside
     // them and can join in; the overworld mutes everyone else meanwhile.
 
-    // A pink sparkle burst at a screen point (on clicking someone).
+    // THH's interaction cue (from the footage, 30 fps): the cursor flashes on
+    // what you clicked, then a huge pink neon "?" drops in from the top right,
+    // spinning and shrinking, into that point, where a white-pink starburst
+    // goes off. The interaction (door, talk) happens as the burst does.
+    // Resolves when it's time to go on.
+    let flying = false;
+    function flyQuestion(x, y) {
+        return new Promise((resolve) => {
+            if (flying) { resolve(); return; }
+            if (reducedMotion() || typeof Element.prototype.animate !== 'function') { burstAt(x, y); resolve(); return; }
+            flying = true;
+            const W = window.innerWidth, H = window.innerHeight;
+            const q = document.createElement('div');
+            q.className = 'dangan-r3d-flyq';
+            q.innerHTML = neonQuestion();
+            q.style.left = `${x}px`;
+            q.style.top = `${y}px`;
+            document.body.appendChild(q);
+            const dx = W * 0.3, dy = -(y + H * 0.35);
+            const anim = q.animate([
+                { transform: `translate(-50%, -50%) translate(${dx}px, ${dy}px) scale(5.5) rotate(-170deg)`, opacity: 0 },
+                { transform: `translate(-50%, -50%) translate(${dx * 0.85}px, ${dy * 0.85}px) scale(4.6) rotate(-140deg)`, opacity: 1, offset: 0.1 },
+                { transform: 'translate(-50%, -50%) translate(0px, 0px) scale(0.5) rotate(30deg)', opacity: 1 },
+            ], { duration: 360, delay: 120, easing: 'cubic-bezier(.4, 0, .75, 1)', fill: 'both' });
+            const done = () => {
+                q.remove();
+                burstAt(x, y);
+                setTimeout(() => { flying = false; resolve(); }, 140);
+            };
+            anim.onfinish = done;
+            anim.oncancel = done;
+        });
+    }
+
+    // A pink sparkle burst at a screen point.
     function burstAt(x, y) {
         const b = document.createElement('div');
         b.className = 'dangan-r3d-burst';
@@ -1502,18 +1577,6 @@ export function createRoom3d(deps) {
             turnLag = d;
         }
         const byKey = new Map(cast.map(c => [c.key, c]));
-        // The neon "?" pops over their head before the talk cuts in.
-        const proxy = document.querySelector(`#dangan-overworld .dangan-ow-sprite[data-key="${CSS.escape(key)}"]`);
-        const pr = proxy?.getBoundingClientRect?.();
-        if (pr?.width) {
-            const q = document.createElement('div');
-            q.className = 'dangan-r3d-talk-q';
-            q.innerHTML = neonQuestion();
-            q.style.left = `${pr.left + pr.width / 2}px`;
-            q.style.top = `${Math.max(window.innerHeight * 0.12, pr.top)}px`;
-            document.body.appendChild(q);
-            setTimeout(() => q.remove(), 900);
-        }
         const el = document.createElement('div');
         el.id = 'dangan-r3d-talk';
         const main = byKey.get(key);
@@ -1527,7 +1590,7 @@ export function createRoom3d(deps) {
                 ${heard.length > 1 ? `<span class="dangan-r3d-talk-heard">In earshot: ${heard.map(k => escapeHtml(byKey.get(k)?.name || '')).filter(Boolean).join(', ')}</span>` : ''}
                 <button type="button" class="dangan-r3d-talk-leave">END TALK <kbd>Esc</kbd></button>
             </div>`;
-        el.querySelector('.dangan-r3d-talk-leave').addEventListener('click', (e) => { e.stopPropagation(); endTalk(); });
+        el.querySelector('.dangan-r3d-talk-leave').addEventListener('click', (e) => { e.stopPropagation(); endTalk(); capture(null); });
         document.body.appendChild(el);
         // Whoever the dialogue box names steps forward.
         const nameEl = document.getElementById('dangan-vn-name');
@@ -1672,7 +1735,7 @@ export function createRoom3d(deps) {
         reticle = createReticle(ui);
         // Editing the live view (room camera, people's spots): a small pencil
         // that only shows while the mouse is free, so play stays clean.
-        if (!editing) ui.appendChild(btn('✎ 3D', 'Edit this 3D view (camera, people\'s spots)', () => toggleEditing(), 'dangan-r3d-edit-btn'));
+        if (!editing) ui.appendChild(btn('EDIT 3D', 'Edit this 3D view (camera, people\'s spots)', () => toggleEditing(), 'dangan-r3d-edit-btn'));
         const free = document.createElement('div');
         free.className = 'dangan-r3d-free';
         free.textContent = 'Click the scene or middle-click to look around again';
@@ -1799,11 +1862,13 @@ export function createRoom3d(deps) {
     // ── Going through a door ─────────────────────────────────────────────
     // The camera turns to the door and pushes toward it, then the normal
     // arrival fade takes over (the door opening is the fade's job).
-    function enterDoor(door) {
+    async function enterDoor(door) {
         const target = deps.getPinById?.(door.targetPinId);
-        if (!target || entering) return;
-        // The game's pink starburst where you clicked, as the door opens.
-        burstAt(window.innerWidth / 2, window.innerHeight / 2);
+        if (!target || entering || flying) return;
+        keys.clear();
+        // The neon "?" flies into the door, bursts, then it opens.
+        await flyQuestion(window.innerWidth / 2, window.innerHeight / 2);
+        if (!current || entering) return;
         const toYaw = Math.atan2(-(door.pos[0] - player.pos.x), -(door.pos[2] - player.pos.z));
         entering = {
             t0: performance.now(), dur: reducedMotion() ? 0 : 650,
@@ -1813,7 +1878,6 @@ export function createRoom3d(deps) {
         };
         keys.clear();
         syncFloorMap();
-        if (document.pointerLockElement) document.exitPointerLock?.();
         wake();
     }
 
@@ -2067,6 +2131,7 @@ export function createRoom3d(deps) {
         isTalking: () => !!talk,
         earshot,
         burstAt,
+        flyQuestion,
         examineView,
         isActive,
         isHallway: () => !!current?.hallway,

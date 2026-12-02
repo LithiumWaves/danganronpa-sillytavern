@@ -29,3 +29,26 @@ assert(near(mapHeading(id, 0), 0, 1e-9), 'facing -Z points up the map');
 assert(near(mapHeading(id, -Math.PI / 2), Math.PI / 2, 1e-9), 'facing +X points right');
 
 console.log('mapFit: all tests passed');
+
+// A map laid on the floor: world <-> map round trip, and recovering the
+// placement from a door fit.
+{
+    const { placedMapFit, mapFitFromSimilarity } = await import('./mapFit.js');
+    for (const mf of [{ x: 3, z: -7, rot: 0.6, scale: 0.05, mirror: false }, { x: -2, z: 4, rot: -2.1, scale: 0.12, mirror: true }]) {
+        const f = placedMapFit(mf);
+        const w = f.toWorld([100, 40]);
+        const m = f.apply(w);
+        assert(near(m[0], 100, 1e-9) && near(m[1], 40, 1e-9), 'placed map round trip');
+        const c = f.toWorld([240, 136]);
+        assert(near(c[0], mf.x, 1e-9) && near(c[1], mf.z, 1e-9), 'map centre at (x, z)');
+        // Fit from door pairs made with this placement, then recover it.
+        const pairs = [[0, 0], [6, 1], [-3, 5]].map(a => ({ a, b: f.apply(a) }));
+        const back = mapFitFromSimilarity(fitSimilarity(pairs));
+        assert(near(back.scale, mf.scale, 1e-9) && back.mirror === mf.mirror, 'scale and mirror recovered ' + JSON.stringify(back));
+        const g = placedMapFit(back);
+        const p = g.apply([2.5, -1.5]), q = f.apply([2.5, -1.5]);
+        assert(near(p[0], q[0], 1e-7) && near(p[1], q[1], 1e-7), 'same mapping from recovered placement');
+    }
+    assert(placedMapFit({ x: 0, z: 0, scale: 0 }) === null, 'no scale, no fit');
+    console.log('mapFit: placed map ok');
+}

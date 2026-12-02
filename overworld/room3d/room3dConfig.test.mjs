@@ -65,3 +65,12 @@ console.log('room3dConfig: all tests passed');
     assert(normalizeRoomCfg({}).blocks.length === 0, 'none by default');
     console.log('room3dConfig: blocks ok');
 }
+
+// The floor map's placement.
+{
+    assert(normalizeRoomCfg({}).mapFit === null, 'no map placement by default');
+    const m = normalizeRoomCfg({ mapFit: { x: '1', z: 2, rot: 0.5, scale: 0.04, mirror: true } }).mapFit;
+    assert(m && m.x === 1 && m.scale === 0.04 && m.mirror === true, 'map placement kept');
+    assert(normalizeRoomCfg({ mapFit: { x: 0, z: 0, scale: 0 } }).mapFit === null, 'zero scale dropped');
+    console.log('room3dConfig: mapFit ok');
+}
