@@ -12,7 +12,9 @@ assert(resolveMinigameId("Hangman's Gambit") === "hangmans_gambit", "label spell
 assert(resolveMinigameId("question-time") === "question_time", "dashes");
 assert(resolveMinigameId("Mind Mine") === "mind_mine", "spaces");
 assert(resolveMinigameId("QuestionTruth") === "question_truth", "camel");
-assert(resolveMinigameId("logic_dive") === null, "not one of the four");
+assert(resolveMinigameId("logic_dive") === "logic_dive" && resolveMinigameId("Logic Dive") === "logic_dive", "Logic Dive");
+assert(resolveMinigameId("Psyche Taxi") === "psyche_taxi" && resolveMinigameId("taxi") === "psyche_taxi", "Psyche Taxi");
+assert(resolveMinigameId("closing_argument") === null, "not one the AI can start");
 assert(resolveMinigameId("") === null && resolveMinigameId(null) === null, "junk");
 
 // ── markers ──
@@ -30,7 +32,8 @@ assert(resolveMinigameId("") === null && resolveMinigameId(null) === null, "junk
     const m = parseAiMinigameMarkers("**V3C| REBUTTAL: Kaede Akamatsu**");
     assert(m.length === 1 && m[0].type === "rebuttal" && m[0].name === "Kaede Akamatsu", "rebuttal, markdown stripped");
 }
-assert(parseAiMinigameMarkers("V3C| MINIGAME: logic dive | x").length === 0, "unknown minigame dropped");
+assert(parseAiMinigameMarkers("V3C| MINIGAME: closing argument | x").length === 0, "unknown minigame dropped");
+assert(parseAiMinigameMarkers("V3C| MINIGAME: logic dive | x")[0]?.id === "logic_dive", "Logic Dive marker");
 assert(parseAiMinigameMarkers("V3C| REBUTTAL:   ").length === 0, "empty name dropped");
 assert(parseAiMinigameMarkers("no markers here").length === 0, "none");
 {

@@ -10582,6 +10582,8 @@ RULES:
             question_truth: onStartQuestionTruth,
             mind_mine: onStartMindMine,
             hangmans_gambit: onStartHangmansGambit,
+            logic_dive: onStartLogicDive,
+            psyche_taxi: onStartPsycheTaxi,
             rebuttal: onStartRebuttalShowdown,
         }[kind];
         if (typeof fn !== 'function') return null;

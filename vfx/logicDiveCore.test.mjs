@@ -195,6 +195,17 @@ assert.equal(parsed[1].correct, 1);
 assert.equal(parsed[1].answers.length, 3);
 assert.deepEqual(parsed[2], { q: "Who?", answers: ["Kazuichi", "Teruteru"], correct: 1 });
 assert.equal(parseLogicDive("nothing here").length, 0);
+// How models actually dress it up: bold labels, bullets, a "(correct)" or ✓
+// for the right one, a reasoning block first. ** is bold, never the mark.
+assert.deepEqual(parseLogicDive("**QUESTION:** Who did it?\n**ANSWER:** Kaede\n*ANSWER:* Shuichi"),
+    [{ q: "Who did it?", answers: ["Kaede", "Shuichi"], correct: 1 }]);
+const dressed = parseLogicDive("<think>QUESTION: x\n*ANSWER: y</think>\nQUESTION 1: When?\n- ANSWER: Night (correct)\n- ANSWER: Day\n**Question 2**: Where?\n1. Answer: Pool ✓\n2. Answer: Gym");
+assert.deepEqual(dressed, [
+    { q: "When?", answers: ["Night", "Day"], correct: 0 },
+    { q: "Where?", answers: ["Pool", "Gym"], correct: 0 },
+]);
+assert.deepEqual(parseLogicDive("QUESTION: Why?\nANSWER: **Because** of x\nANSWER: *It was hidden"),
+    [{ q: "Why?", answers: ["Because of x", "It was hidden"], correct: 1 }]);
 
 assert.deepEqual(questionsFromArgs({ q1: "Why?", a1: "Because|*It was hidden", q2: "x", a2: "only" }), [
     { q: "Why?", answers: ["Because", "It was hidden"], correct: 1 },

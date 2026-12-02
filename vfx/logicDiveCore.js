@@ -407,17 +407,26 @@ export function parseLogicDive(text, max = 3) {
         }
         cur = null;
     };
-    for (const raw of String(text || "").split(/\r?\n/)) {
-        const line = raw.replace(/^[\s>*\-\d.)]*(?=[A-Za-z])/, "").trim();
-        let m = line.match(/^QUESTION\s*\d*\s*[:：]\s*(.+)$/i);
+    // Models dress the lines up: **bold** labels, list bullets, a
+    // "(correct)" or ✓ instead of the star, a reasoning block first. A single
+    // * before ANSWER (or its text) marks the right one; ** is only bold.
+    const body = String(text || "").replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, "");
+    const RIGHT = /\s*(?:\((?:correct|right|true)\)|\[(?:correct|right)\]|[✓✔]|<-+\s*correct)\s*/i;
+    for (const raw of body.split(/\r?\n/)) {
+        let s = raw.trim().replace(/^(?:[-•>]+|\d+[.)])\s+/, "");
+        const lead = (s.match(/^\*+/) || [""])[0].length;
+        s = s.replace(/^\*+\s*/, "");
+        let m = s.match(/^(?:QUESTION|Q)\s*\d*\s*\**\s*[:：]\s*\**\s*(.+)$/i);
         if (m) { flush(); cur = { q: clean(m[1]), answers: [] }; continue; }
-        m = raw.trim().replace(/^[-•]\s*/, "").match(/^(?:\*\s*)?ANSWER\s*\d*\s*[:：]\s*(.+)$/i);
+        m = s.match(/^(?:ANSWER|ANS|A)\s*\d*\s*(\**)\s*[:：]\s*(\**)\s*(.+)$/i);
         if (m && cur) {
-            const starredLine = /^\s*[-•]?\s*\*\s*ANSWER/i.test(raw);
-            let t = m[1].trim();
-            const starred = starredLine || t.startsWith("*");
+            let t = m[3].trim();
+            const lone = (n) => n % 2 === 1;
+            let ok = lone(lead) || (lead === 0 && (lone(m[1].length) || lone(m[2].length)));
+            if (/^\*(?!\*)/.test(t)) ok = true;
+            if (RIGHT.test(t)) { ok = true; t = t.replace(RIGHT, " "); }
             t = clean(t.replace(/^\*+\s*/, "").replace(/\s*\*+$/, ""));
-            if (t) cur.answers.push({ text: t, ok: starred });
+            if (t) cur.answers.push({ text: t, ok });
         }
     }
     flush();

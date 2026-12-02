@@ -10782,7 +10782,7 @@ function syncMarkerPrompts() {
 // ── AI-started minigames (trial/aiMinigames.js) ───────────────────────────────
 // With "AI starts minigames" on, during a Class Trial the AI may end a reply
 // with V3C| MINIGAME: <game> | <topic> (Question Time, Question Truth, Mind
-// Mine, Hangman's Gambit) or, right after the protagonist asserted something,
+// Mine, Hangman's Gambit, Logic Dive, Psyche Taxi) or, right after the protagonist asserted something,
 // V3C| REBUTTAL: <Name> (someone doubts them: interjection, the screen
 // shatters, Rebuttal Showdown). A cooldown keeps minigames apart.
 
@@ -13103,6 +13103,25 @@ function logicDiveRunOptions({ questions, time, life, seed } = {}) {
             jump: LOGIC_DIVE_PHYSICS.jump * resolveSkillParam("logicDiveJump", 1),
         },
     };
+}
+
+// Logic Dive / Psyche Taxi questions from the AI: room for 3-4 questions
+// (and a model that thinks first), one more try when the reply has none
+// in the QUESTION / ANSWER shape. The raw reply goes to the console.
+async function generateDiveQuestions(sourceKey, prompt, max, label) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const out = String(await generateWithConfiguredSource(sourceKey, prompt, { maxTokens: 1000, temperature: 0.8 }) || "");
+        const questions = parseLogicDive(out, max);
+        if (questions.length) return questions;
+        console.warn(`[danganronpa] ${label}: no usable questions in the AI's reply (try ${attempt} of 2):\n${out || "(empty reply)"}`);
+    }
+    return [];
+}
+
+// Said out loud when a trial's Logic Dive / Psyche Taxi falls back to the
+// built-in sample, so it never passes for the real thing.
+function noteDiveSample(title) {
+    notify({ tone: "warn", title, message: "The AI's reply had no questions this game could read (it's in the browser console), so this is the sample round.", durationMs: 9000 });
 }
 
 function logicDivePromptTemplate() {
@@ -18535,7 +18554,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
             },
             onStartClosingArgument: () => { void startClosingArgument(); },
             onForceReply: (name) => { void forceTrialReply(name); },
-            onStartLogicDive: async () => {
+            onStartLogicDive: async ({ focus = '' } = {}) => {
                 if (!logicDiveController) return;
                 // Three questions from the trial so far (the case truth keeps
                 // the right answers right). The Chapter 2 sample if that fails.
@@ -18566,10 +18585,9 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                         playerName: getActivePersonaName?.() || 'the player',
                         topic, goal, suspects,
                         caseTruth: caseTruthFor('logicDive'),
-                        extraContext: extra.length ? `\n\n${extra.join('\n\n')}` : '',
+                        extraContext: (extra.length ? `\n\n${extra.join('\n\n')}` : '') + aiMinigameFocusBlock(focus),
                     });
-                    const out = await generateWithConfiguredSource("logicDiveLineSource", prompt, { maxTokens: 360, temperature: 0.8 });
-                    questions = parseLogicDive(out, 3);
+                    questions = await generateDiveQuestions("logicDiveLineSource", prompt, 3, 'Logic Dive');
                 } catch (err) {
                     console.warn('[danganronpa] Failed to generate Logic Dive questions, using the sample:', err);
                 } finally {
@@ -18577,7 +18595,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                     loadingEl?.setProgress?.(1);
                     loadingEl?.hide?.();
                 }
-                if (!questions.length) questions = LOGIC_DIVE_SAMPLE;
+                if (!questions.length) { questions = LOGIC_DIVE_SAMPLE; noteDiveSample('LOGIC DIVE'); }
                 try {
                     const result = await logicDiveController.run(logicDiveRunOptions({ questions }));
                     if (result?.won) {
@@ -18588,7 +18606,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                     trialManager?.resumeAfterActivity?.();
                 }
             },
-            onStartPsycheTaxi: async () => {
+            onStartPsycheTaxi: async ({ focus = '' } = {}) => {
                 if (!psycheTaxiController) return;
                 // Three questions from the trial so far (the case truth keeps
                 // the right answers right). The sample if that fails.
@@ -18619,10 +18637,9 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                         playerName: getActivePersonaName?.() || 'the player',
                         topic, goal, suspects,
                         caseTruth: caseTruthFor('psycheTaxi'),
-                        extraContext: extra.length ? `\n\n${extra.join('\n\n')}` : '',
+                        extraContext: (extra.length ? `\n\n${extra.join('\n\n')}` : '') + aiMinigameFocusBlock(focus),
                     });
-                    const out = await generateWithConfiguredSource("psycheTaxiLineSource", prompt, { maxTokens: 360, temperature: 0.8 });
-                    questions = parseLogicDive(out, 4);
+                    questions = await generateDiveQuestions("psycheTaxiLineSource", prompt, 4, 'Psyche Taxi');
                 } catch (err) {
                     console.warn('[danganronpa] Failed to generate Psyche Taxi questions, using the sample:', err);
                 } finally {
@@ -18630,7 +18647,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                     loadingEl?.setProgress?.(1);
                     loadingEl?.hide?.();
                 }
-                if (!questions.length) questions = PSYCHE_TAXI_SAMPLE;
+                if (!questions.length) { questions = PSYCHE_TAXI_SAMPLE; noteDiveSample('PSYCHE TAXI'); }
                 try {
                     const result = await psycheTaxiController.run(psycheTaxiRunOptions({ questions }));
                     if (result?.won) {

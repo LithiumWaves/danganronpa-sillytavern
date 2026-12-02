@@ -25,6 +25,8 @@ export const AI_MINIGAMES = Object.freeze({
     question_truth: { label: "Question Truth", aliases: ["questiontruth", "qtruth", "truth"] },
     mind_mine: { label: "Mind Mine", aliases: ["mindmine", "mine", "mm"] },
     hangmans_gambit: { label: "Hangman's Gambit", aliases: ["hangmansgambit", "hangman", "hangmans", "gambit", "hg"] },
+    logic_dive: { label: "Logic Dive", aliases: ["logicdive", "dive", "ld"] },
+    psyche_taxi: { label: "Psyche Taxi", aliases: ["psychetaxi", "taxi", "pt"] },
 });
 
 function canonicalKey(s) {
@@ -100,6 +102,10 @@ When — and only when — the trial's story naturally calls for it, you may sta
   V3C| MINIGAME: question_time | what the question is about
 - Question Truth: someone asks {{player}} to point out the piece of evidence that settles a question.
   V3C| MINIGAME: question_truth | what the evidence has to show
+- Logic Dive: {{player}} has to reason step by step through a chain of questions to reach a conclusion.
+  V3C| MINIGAME: logic_dive | the conclusion being worked toward
+- Psyche Taxi: {{player}}'s thoughts are a jumble of several questions that need answering to see the whole picture.
+  V3C| MINIGAME: psyche_taxi | what the whole picture is about
 The part after the second bar is a short topic (a few words). Most replies need no marker; use these sparingly, at real turning points.`;
 
 export const DEFAULT_AI_REBUTTAL_TEMPLATE = `[REBUTTAL SHOWDOWN]
@@ -189,6 +195,30 @@ export const THOUGHT_LINES = Object.freeze({
             "...What was it...? It's on the tip of my tongue...",
             "...There's a word for it... I just need to find it.",
             "...Come on... Remember!",
+        ],
+    },
+    logic_dive: {
+        focus: [
+            "...{focus}... One step at a time. I can get there.",
+            "...{focus}. If I follow the logic all the way down...",
+            "...{focus}... Each answer leads to the next. Dive in!",
+        ],
+        plain: [
+            "...One question leads to the next. I just have to follow it down.",
+            "...Step by step... the logic will get me there.",
+            "...Focus. Answer each one and keep going.",
+        ],
+    },
+    psyche_taxi: {
+        focus: [
+            "...{focus}... I have to put my thoughts in order.",
+            "...{focus}. The answers are out there. I just have to pick them up.",
+            "...{focus}... Let's take this one question at a time.",
+        ],
+        plain: [
+            "...My head's a mess. Time to sort it out, one question at a time.",
+            "...The answers are scattered. I'll gather them up.",
+            "...Let's get these thoughts where they need to go.",
         ],
     },
 });
