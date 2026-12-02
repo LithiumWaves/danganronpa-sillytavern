@@ -19183,6 +19183,10 @@ STATEMENT: <third statement>${aiMinigameFocusBlock(focus)}`;
             // they have (or one picked in the expression picker).
             if (!isAutoExpressionsEnabled()) return;
 
+            // 3D Talk screen: the speaker's picture there wears it too (runs
+            // again for an outfit's rewritten src, so that one ends up shown).
+            update3dTalkSprite(_spriteFolder, src);
+
             if (window.__DREX_OUTFIT_DEBUG) console.log('[DREX-outfit] onExpressionChange', { src, prefix: getActiveOutfitPrefix(), curLoc: getCurrentLocationId(), cls: imgEl.className, id: imgEl.id, parent: imgEl.parentElement?.className });
 
             // Forced-outfit recursion guard: ST only ever emits base emotion
@@ -20504,6 +20508,21 @@ async function classifyPlayerText(text) {
         return await expressions.getExpressionLabel(String(text || "").slice(0, 1500)) || "neutral";
     } catch {
         return "neutral";
+    }
+}
+
+// The 3D Talk screen's picture of whoever's sprite folder this is (the
+// overworld's sprites give each one's key), set to `src`.
+function update3dTalkSprite(folder, src) {
+    const talkEl = document.getElementById('dangan-r3d-talk');
+    if (!talkEl || !folder || !src) return;
+    const lc = String(folder).toLowerCase();
+    for (const el of document.querySelectorAll('#dangan-overworld .dangan-ow-sprite')) {
+        const name = el.dataset.name || '';
+        if (!el.dataset.key || !name || String(spriteFolderForName(name)).toLowerCase() !== lc) continue;
+        for (const img of talkEl.querySelectorAll(`img[data-key="${CSS.escape(el.dataset.key)}"]`)) {
+            if (img.getAttribute('src') !== src) img.src = src;
+        }
     }
 }
 
