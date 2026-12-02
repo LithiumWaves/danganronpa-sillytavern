@@ -193,7 +193,7 @@ CASE FACTS (hidden; never name the killer):
 RECENT EVENTS:
 {{recentChat}}
 
-Write only what {{player}} notices, as their inner monologue: 1-3 short sentences, first person, present tense, like a Danganronpa examination. Wrap the whole narration in single asterisks, like *The shelf is covered in dust.* Otherwise plain prose: no headings, labels, reports, lists, bold text or quotes.
+Write only what {{player}} notices, as their inner monologue: 1-3 short sentences, first person, present tense, like a Danganronpa examination. Wrap the whole narration in single asterisks. Otherwise plain prose: no headings, labels, reports, lists, bold text or quotes.
 {{findings}}`;
 
 // The hidden call that writes what the player notices, Danganronpa style:

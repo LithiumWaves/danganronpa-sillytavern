@@ -1322,24 +1322,18 @@ export function createRoom3d(deps) {
         if (isTyping(e.target)) release();
     }
 
-    // Rebuild spots: like examining, nothing in the room takes a click until
-    // it's done (a see-through cover with a waiting cursor over the room and
-    // its edit bar).
+    // Rebuild spots: editing ends and the mouse is captured again (this
+    // click is the gesture that allows it), and as while examining nothing in
+    // the room takes a click until it's done (the cylinder spins meanwhile).
     async function rebuildSpots() {
         if (spotsBusy || !deps.onSpotsRebuild) return;
-        closeSpotForm();
-        setSpotAdding(false);
+        if (editing) toggleEditing();
+        capture(null);
         spotsBusy = true;
-        const cover = document.createElement('div');
-        cover.className = 'dangan-r3d-busy';
-        const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
-        for (const ev of ['pointerdown', 'pointerup', 'click', 'contextmenu', 'wheel']) cover.addEventListener(ev, stop);
-        document.body.appendChild(cover);
         updateReticle();
         try { await deps.onSpotsRebuild(); }
         finally {
             spotsBusy = false;
-            cover.remove();
             updateReticle();
         }
     }
