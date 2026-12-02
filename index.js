@@ -9683,7 +9683,10 @@ async function generateTrialDialogue(prompt, { maxTokens = 140, temperature = 0.
     return (result || "").trim();
 }
 
-async function generateTrialDialogueWithMainApi(prompt, { maxTokens = 140, temperature = 0.7, topP = 0.9, stop = ["USER:", "ASSISTANT:", "###"] } = {}) {
+// responseLength: SillyTavern's generateRaw takes the reply length as
+// responseLength (max_tokens isn't one of its options, so without this the
+// preset's own length applies). Passed only by callers that need room.
+async function generateTrialDialogueWithMainApi(prompt, { maxTokens = 140, temperature = 0.7, topP = 0.9, stop = ["USER:", "ASSISTANT:", "###"], responseLength = null } = {}) {
     const fullPrompt = String(prompt || "").trim();
 
     if (!window.SillyTavern?.getContext) {
@@ -9698,6 +9701,7 @@ async function generateTrialDialogueWithMainApi(prompt, { maxTokens = 140, tempe
     const result = await ctx.generateRaw({
         prompt: fullPrompt,
         max_tokens: maxTokens,
+        ...(responseLength ? { responseLength } : {}),
         temperature,
         top_p: topP,
         stop,
@@ -13108,9 +13112,13 @@ function logicDiveRunOptions({ questions, time, life, seed } = {}) {
 // Logic Dive / Psyche Taxi questions from the AI: room for 3-4 questions
 // (and a model that thinks first), one more try when the reply has none
 // in the QUESTION / ANSWER shape. The raw reply goes to the console.
+// Some models plan out loud first ("Constraint checklist: ...") and run out
+// of room before the questions, so the reply is asked to be the lines alone,
+// and gets room enough that a planner still reaches them.
+const DIVE_REPLY_RULE = `\n\nReply with the QUESTION and ANSWER lines and nothing else. Start your reply with "QUESTION:". Don't plan, restate the rules, check your work or add notes, before or after.`;
 async function generateDiveQuestions(sourceKey, prompt, max, label) {
     for (let attempt = 1; attempt <= 2; attempt++) {
-        const out = String(await generateWithConfiguredSource(sourceKey, prompt, { maxTokens: 1000, temperature: 0.8 }) || "");
+        const out = String(await generateWithConfiguredSource(sourceKey, `${prompt}${DIVE_REPLY_RULE}`, { maxTokens: 2000, responseLength: 2000, temperature: 0.8 }) || "");
         const questions = parseLogicDive(out, max);
         if (questions.length) return questions;
         console.warn(`[danganronpa] ${label}: no usable questions in the AI's reply (try ${attempt} of 2):\n${out || "(empty reply)"}`);
@@ -21041,6 +21049,7 @@ function buildTitleServices() {
 
 function buildTitleScreenOptions({ skipSplash = false, initialPanel = "" } = {}) {
     let titleBgmPlaying = false;
+    let titleAudio = null;
     return {
         initialPanel,
         logoUrl: `${extensionFolderPath}/assets/images/title/drst.png`,
@@ -21051,13 +21060,28 @@ function buildTitleScreenOptions({ skipSplash = false, initialPanel = "" } = {})
             titleScreenStartedThisSession = true;
             unlockAudio();
             const path = pickBgmTrackFromSetting("titleTracks");
-            if (path) titleBgmPlaying = !!playMinigameBgmPath(path);
+            if (path) {
+                titleAudio = playMinigameBgmPath(path);
+                titleBgmPlaying = !!titleAudio;
+            }
         },
         onClose: async () => {
             if (titleBgmPlaying) {
                 titleBgmPlaying = false;
-                await fadeOutAndPauseBgm(800);
-                resumeBgmAfterHG();
+                if (investigationTrackAudio === titleAudio) await fadeOutAndPauseBgm(800);
+                // Still the title music (checked again: a save's own music can
+                // start during the fade): back to what played before.
+                if (investigationTrackAudio === titleAudio) {
+                    resumeBgmAfterHG();
+                } else {
+                    // Loading a save already started its own music (a Class
+                    // Trial's, a room's): leave that playing. Only the title
+                    // track goes, and what it set aside is dropped.
+                    try { titleAudio?.pause?.(); } catch (_) {}
+                    _hgPreviousBgmSelectVal = null;
+                    _hgPreviousInvestigationAudio = null;
+                }
+                titleAudio = null;
             }
             schedulePostTitleBgm();
         },
@@ -21075,7 +21099,8 @@ function schedulePostTitleBgm() {
         postTitleBgmTimer = null;
         if (document.getElementById("dangan-title-screen")) return;
         if (_getActiveBgmElement()) return;
-        if (trialManager?.isTrialActive?.()) return;
+        // A Class Trial loaded with nothing playing: its own music.
+        if (trialManager?.isTrialActive?.()) { if (!bgmUserPaused) playTrackFromSetting("trialGeneralTracks"); return; }
         playTrackFromSetting(getPhaseSettingKey());
     }, POST_TITLE_BGM_DELAY_MS);
 }
