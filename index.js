@@ -75,6 +75,7 @@ import { createEffectLedger, emptyEffects, hasEffects, messageIdentity } from ".
 import { createMonokumaAnnouncementController, parseMonokumaAnnouncementMarkers } from "./monokuma/announcementController.js";
 import { createClassTrialMenuController } from "./trial/menu/classTrialMenu.js";
 import { createTrialManager, TrialPhases } from "./trial/trialManager.js";
+import { normalizeCourtroom3dSettings } from "./trial/courtroom3d.js";
 import { initVfxSystem, onVfxChatChanged, setExpressionTarget, setEmotionBiasResolver, setVfxGcpLoadSuppressed, setVfxGcpGroupActive, triggerVfxOnElement, setAutoExpressionsGate } from "./vfx/vfxSystem.js";
 import { initEmotionFontsSystem, getEmotionFont } from "./vfx/emotionFontsSystem.js";
 import { deleteSprite as deleteSpriteFile, fetchSprites as fetchSpriteFiles, initSpriteManager, uploadSprite as uploadSpriteFile } from "./vfx/spriteManager.js";
@@ -902,6 +903,109 @@ async function openFloorDiorama(areaKey, floorKey, pinId = null) {
         onChanged: () => { room3dLayer?.refreshUi?.(); },
         onClose: () => { if (room3dLayer?.isActive?.()) room3dLayer.refresh?.(); },
         toast: (type, msg) => toastr[type]?.(msg, "3D diorama", { timeOut: 6000 }),
+        onExport: (id) => { void exportSharedDiorama({ pinId: id }); },
+    });
+}
+
+// ── Shared dioramas ──────────────────────────────────────────────────────────
+// Export a room, floor or whole map with its 3D setup as one file, and import
+// one someone else made (overworld/room3d/dioramaShare.js; every check on an
+// imported file is in dioramaPack.js).
+
+function sharedDioramaToast(type, msg) {
+    toastr[type]?.(msg, "Shared diorama", { timeOut: 9000 });
+}
+
+async function exportSharedDiorama({ pinId = null, areaKey = "", floorKey = "" } = {}) {
+    if (!mapPanelController) return;
+    const pins = mapPanelController.getEveryPin?.() || [];
+    const pin = pinId ? pins.find(p => p.id === pinId) : null;
+    if (!areaKey) ({ areaKey, floorKey } = pin || mapPanelController.getViewedFloor?.() || {});
+    const areas = mapPanelController.getEveryArea?.() || {};
+    const area = Object.prototype.hasOwnProperty.call(areas, areaKey) ? areas[areaKey] : null;
+    if (!area) { sharedDioramaToast("info", "Open the map you want to export in the MAP tab first."); return; }
+    const floor = (area.floors || []).find(f => f.key === floorKey) || null;
+    const [{ openExportDialog }, { exportDiorama }] = await Promise.all([
+        import("./overworld/room3d/dioramaShareUi.js"),
+        import("./overworld/room3d/dioramaShare.js"),
+    ]);
+    openExportDialog({
+        choices: {
+            room: pin ? { label: pin.label || "" } : null,
+            floor: floor ? { label: `${area.label} · ${floor.label}` } : null,
+            map: { label: area.label },
+        },
+        run: (kind, onStage) => exportDiorama({
+            kind,
+            pinId: pin?.id,
+            areaKey,
+            floorKey,
+            area: { key: areaKey, label: area.label, floors: area.floors || [] },
+            builtIn: !!mapPanelController.isBuiltInArea?.(areaKey),
+            pins,
+            getSettingsRoot: () => (extension_settings[extensionName] ??= {}),
+            extensionFolderPath,
+            onStage,
+        }),
+        toast: sharedDioramaToast,
+    });
+}
+
+// Where a read pack can go: onto the map it came from (when this save has
+// it) and, for one room, onto any room.
+function sharedDioramaTargets(pack) {
+    const areas = mapPanelController?.getEveryArea?.() || {};
+    const src = pack.source?.areaKey || "";
+    const merge = src && Object.prototype.hasOwnProperty.call(areas, src) ? { key: src, label: areas[src].label || src } : null;
+    const want = pack.pins.find(p => p.model) || pack.pins[0];
+    const rooms = (mapPanelController?.getEveryPin?.() || [])
+        .filter(p => p?.type === "room" && !p._generated)
+        .map(p => {
+            const a = Object.prototype.hasOwnProperty.call(areas, p.areaKey) ? areas[p.areaKey] : null;
+            const f = a?.floors?.find(x => x.key === p.floorKey);
+            return { id: p.id, label: p.label || p.locationId, group: `${a?.label || p.areaKey} · ${f?.label || p.floorKey}`, suggested: p.areaKey === src && p.locationId === want?.locationId };
+        })
+        .sort((x, y) => `${x.group} ${x.label}`.localeCompare(`${y.group} ${y.label}`, undefined, { numeric: true }));
+    return { merge, rooms };
+}
+
+// Installs a read pack. mode: 'new' | 'merge' | 'room'.
+async function installSharedDiorama({ pack, files }, { mode = "new", targetKey = "", targetPinId = "" } = {}, onStage) {
+    if (!mapPanelController) throw new Error("the map isn't ready yet");
+    const { installDiorama } = await import("./overworld/room3d/dioramaShare.js");
+    const areas = mapPanelController.getEveryArea?.() || {};
+    const pins = mapPanelController.getEveryPin?.() || [];
+    const res = await installDiorama({
+        pack,
+        files,
+        mode,
+        target: mode === "merge" && Object.prototype.hasOwnProperty.call(areas, targetKey) ? { key: targetKey, floors: areas[targetKey].floors || [] } : null,
+        targetPin: mode === "room" ? pins.find(p => p.id === targetPinId) || null : null,
+        existingPins: pins,
+        addSharedMap: (x) => mapPanelController.addSharedMap?.(x),
+        setPinModel: (id, ref) => mapPanelController.setPinModel?.(id, ref),
+        getSettingsRoot: () => (extension_settings[extensionName] ??= {}),
+        saveSettings: saveSettingsDebounced,
+        onStage,
+    });
+    try { await room3dSettingsView?.render?.(); } catch { /* settings not mounted */ }
+    try { room3dLayer?.refresh?.(); } catch { /* not built yet */ }
+    const added = res.newPins.length, onto = res.matched.length;
+    const where = res.area ? `as the new map ${res.area.label}` : mode === "room" ? "onto your room" : `onto ${areas[targetKey]?.label || "your map"}`;
+    res.text = `${pack.name} imported ${where}: ${added ? `${added} room${added === 1 ? "" : "s"} added` : ""}${added && onto ? ", " : ""}${onto ? `${onto} room${onto === 1 ? "" : "s"} set up` : ""}, ${res.modelIds.length} 3D model${res.modelIds.length === 1 ? "" : "s"}.${res.skipped ? ` ${res.skipped} on floors that map doesn't have were skipped.` : ""}`;
+    return res;
+}
+
+async function openSharedDioramaImport() {
+    const [{ openImportDialog }, { readDioramaFile }] = await Promise.all([
+        import("./overworld/room3d/dioramaShareUi.js"),
+        import("./overworld/room3d/dioramaShare.js"),
+    ]);
+    openImportDialog({
+        read: readDioramaFile,
+        targets: sharedDioramaTargets,
+        install: installSharedDiorama,
+        toast: sharedDioramaToast,
     });
 }
 
@@ -16507,6 +16611,8 @@ jQuery(async () => {
                         try { overworldSceneController?.render?.(); } catch { /* not built yet */ }
                     },
                     toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 8000 }),
+                    importShared: () => { void openSharedDioramaImport(); },
+                    exportShared: () => { void exportSharedDiorama(); },
                 });
             } catch (err) {
                 console.warn("[Danganronpa] 3D room settings failed to mount", err);
@@ -20469,7 +20575,7 @@ async function createStoryGroupChat(name, memberNames, { hosts = [] } = {}) {
     return data.id;
 }
 
-async function finishTitleScreenNewGame({ fresh, mode, groupName, groupMembers, roster, hosts, hostMembers = [], persona, map, vnSkin, vnMode }) {
+async function finishTitleScreenNewGame({ fresh, mode, groupName, groupMembers, roster, hosts, hostMembers = [], persona, map, vnSkin, vnMode, threeD = null }) {
     const saveMode = mode === "single" ? SAVE_MODES.SINGLE : SAVE_MODES.MULTI;
     // The first NEW GAME on an install makes the first save.
     if (fresh || !saveStore.getActive()) {
@@ -20481,7 +20587,14 @@ async function finishTitleScreenNewGame({ fresh, mode, groupName, groupMembers, 
     // Before the roster, so hosts stay off it and out of the dorm wing.
     setMonopadSetting("hostCards", readHostSetting(hosts));
     applyTitleScreenRoster(roster, { pruneOthers: !fresh });
+    // A shared diorama becomes a map of its own first, then is used like a
+    // built-in one.
+    if (map?.choice === "shared" && map.shared?.pack) {
+        const installed = await installSharedDiorama(map.shared, { mode: "new" });
+        map = { choice: "shared", areas: [installed.area.key], startLocationId: installed.startLocationId };
+    }
     applyTitleScreenMap(map);
+    const after3d = await applyTitleScreen3d(threeD, map);
     setMonopadSetting("vnSkin", normalizeVnSkin(vnSkin));
     setTitleToggleSetting("vnModeEnabled", vnMode !== false);
     applySettingsTabUI();
@@ -20509,8 +20622,94 @@ async function finishTitleScreenNewGame({ fresh, mode, groupName, groupMembers, 
         }, 2000);
     }
     return {
-        afterClose: mode === "single" ? null : () => openMonopadTab("map"),
+        afterClose: () => {
+            if (mode !== "single") openMonopadTab("map");
+            after3d?.();
+        },
     };
+}
+
+// The New Game 3D step: exploring and trials are switched separately; room
+// models are imported and matched to the map's rooms by name; a courtroom
+// .glb of the player's own is stored like a room model. Returns what to do
+// once the title screen has closed (open the diorama), or null.
+async function applyTitleScreen3d(threeD, map) {
+    if (!threeD) return null;
+    setTitleToggleSetting("room3dEnabled", !!threeD.explore);
+    const root = (extension_settings[extensionName] ??= {});
+    const court = { ...normalizeCourtroom3dSettings(root.trial3d), enabled: !!threeD.trial };
+    if (threeD.trial && threeD.courtroomFile) {
+        try {
+            court.modelUrl = await storeCourtroomModel(threeD.courtroomFile, court.modelUrl);
+        } catch (e) {
+            console.warn("[Dangan][Title] courtroom model:", e);
+            toastr.warning(`Your courtroom model couldn't be used (${e?.message || e}), so the built-in one is used.`, "3D trials", { timeOut: 9000 });
+        }
+    }
+    root.trial3d = normalizeCourtroom3dSettings(court);
+    saveSettingsDebounced();
+
+    if (!threeD.explore || !mapPanelController) return null;
+    const areas = new Set(map?.areas || []);
+    const inMap = (p) => p?.type === "room" && !p._generated && !p.hidden && (!areas.size || areas.has(p.areaKey));
+    const files = threeD.roomModelFiles || [];
+    if (files.length) {
+        const [{ importRoomFile }, { suggestPin }, { modelRef }] = await Promise.all([
+            import("./overworld/room3d/modelImporter.js"),
+            import("./overworld/room3d/autoMatch.js"),
+            import("./overworld/room3d/modelStore.js"),
+        ]);
+        let ok = 0;
+        const unmatched = [];
+        for (const file of files) {
+            try {
+                const rec = await importRoomFile(file);
+                ok++;
+                const free = (mapPanelController.getEveryPin?.() || []).filter((p) => inMap(p) && !p.model);
+                const pin = suggestPin(rec.name, free);
+                if (pin) mapPanelController.setPinModel?.(pin.id, modelRef(rec.id));
+                else unmatched.push(rec.name);
+            } catch (e) {
+                console.warn("[Dangan][Title] room model import failed:", file?.name, e);
+                toastr.warning(`${file?.name}: ${e?.message || e}`, "3D rooms", { timeOut: 9000 });
+            }
+        }
+        try { await room3dSettingsView?.render?.(); } catch { /* not mounted */ }
+        if (unmatched.length) {
+            toastr.info(`${unmatched.join(", ")}: no room with a matching name. Assign ${unmatched.length === 1 ? "it" : "them"} in Monopad › Settings › 3D rooms.`, "3D rooms", { timeOut: 10000 });
+        } else if (ok) {
+            toastr.success(`${ok} room model${ok === 1 ? "" : "s"} imported.`, "3D rooms");
+        }
+    }
+    if (!threeD.openDiorama) return null;
+    return () => {
+        const start = mapPanelController?.getPinByLocationId?.(getCurrentLocationId());
+        const pins = (mapPanelController?.getEveryPin?.() || []).filter((p) => inMap(p) && p.model);
+        const at = (start && pins.some((p) => p.areaKey === start.areaKey && p.floorKey === start.floorKey)) ? start : pins[0];
+        if (at) void openFloorDiorama(at.areaKey, at.floorKey);
+        else toastr.info("No room has a 3D model yet. Import one in Monopad › Settings › 3D rooms, then open the diorama from the MAP tab.", "3D diorama", { timeOut: 9000 });
+    };
+}
+
+// A courtroom .glb picked on the New Game 3D step, kept in this browser like
+// a room model (but out of the room list). Replaces a courtroom stored the
+// same way before. Returns the model reference for trial3d.modelUrl.
+async function storeCourtroomModel(file, previousUrl = "") {
+    const [{ checkGlb }, store] = await Promise.all([
+        import("./overworld/room3d/dioramaPack.js"),
+        import("./overworld/room3d/modelStore.js"),
+    ]);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    checkGlb(bytes);
+    const glb = new Blob([bytes], { type: "model/gltf-binary" });
+    const rec = { id: store.newModelId(), name: file.name.replace(/\.glb$/i, "") || "Courtroom", fileName: file.name, glb, size: glb.size, createdAt: Date.now(), meta: { kind: "courtroom" } };
+    await store.putModel(rec);
+    const oldId = store.idFromRef(previousUrl);
+    if (oldId) {
+        const old = await store.getModel(oldId).catch(() => null);
+        if (old?.meta?.kind === "courtroom") await store.deleteModel(oldId).catch(() => {});
+    }
+    return store.modelRef(rec.id);
 }
 
 // The New Game map step: limit the save to the chosen map, start the player in
@@ -21318,6 +21517,8 @@ function buildTitleServices() {
         getPersonas: getTitleScreenPersonas,
         hasProgress: hasTitleScreenProgress,
         finishNewGame: finishTitleScreenNewGame,
+        readDioramaFile: async (file) => (await import("./overworld/room3d/dioramaShare.js")).readDioramaFile(file),
+        get3dTrialEnabled: () => !!normalizeCourtroom3dSettings(extension_settings[extensionName]?.trial3d).enabled,
         assetUrl: (rel) => `${extensionFolderPath}/assets/${rel}`,
         settings: { get: getMonopadSetting, set: setTitleOptionSetting },
         getChoices: (id) => id === "rewardDifficulty"

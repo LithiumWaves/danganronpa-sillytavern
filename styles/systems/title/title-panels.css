@@ -1838,3 +1838,29 @@ select.dgn-title-input option {
     object-fit: contain;
     object-position: center bottom;
 }
+
+/* New Game › 3D MODE: two switches (exploring, trials), each with its own
+   block of options underneath. */
+.dgn-title-3d-block {
+    margin: -4px 0 18px;
+    padding: 12px 14px;
+    border-left: 2px solid rgba(240, 71, 154, 0.5);
+    background: rgba(240, 71, 154, 0.04);
+}
+.dgn-title-3d-block.is-off { opacity: 0.55; }
+.dgn-title-3d-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font-size: 12px;
+    cursor: pointer;
+}
+.dgn-title-3d-file {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+}

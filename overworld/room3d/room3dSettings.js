@@ -15,13 +15,16 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const mb = (n) => `${(Number(n || 0) / 1048576).toFixed(n > 10485760 ? 0 : 1)} MB`;
 
 // deps: { getPins() -> pin[] (all maps), setPinModel(pinId, ref), describeArea(pin) -> string,
-//         getSettingsRoot(), saveSettings(), onChanged(), toast(type, msg) }
+//         getSettingsRoot(), saveSettings(), onChanged(), toast(type, msg),
+//         importShared(), exportShared()   shared dioramas (dioramaShare.js) }
 export function mountRoom3dSettings(container, deps) {
     if (!container) return null;
     container.innerHTML = `
         <div class="dangan-r3d-actions">
             <button type="button" class="settings-small-button dangan-r3d-import">Import room models…</button>
             <input type="file" class="dangan-r3d-file" accept=".zip,.glb" multiple hidden />
+            <button type="button" class="settings-small-button dangan-r3d-share-import" title="Add a room, floor or map someone else exported (.diorama.zip)">Import shared diorama…</button>
+            <button type="button" class="settings-small-button dangan-r3d-share-export" title="Pack a room, floor or map with its models and doors into one file to share">Export diorama…</button>
         </div>
         <div class="dangan-r3d-progress" hidden></div>
         <label class="dangan-r3d-slider">
@@ -127,7 +130,7 @@ export function mountRoom3dSettings(container, deps) {
 
     async function render() {
         let models = [];
-        try { models = await listModels(); } catch (err) {
+        try { models = (await listModels()).filter(m => m.meta?.kind !== 'courtroom'); } catch (err) {
             $list.innerHTML = `<div class="settings-note">3D rooms need IndexedDB, which this browser blocked (${esc(err.message)}).</div>`;
             return;
         }
@@ -162,6 +165,8 @@ export function mountRoom3dSettings(container, deps) {
     }
 
     container.querySelector('.dangan-r3d-import').addEventListener('click', () => $file.click());
+    container.querySelector('.dangan-r3d-share-import').addEventListener('click', () => deps.importShared?.());
+    container.querySelector('.dangan-r3d-share-export').addEventListener('click', () => deps.exportShared?.());
     $file.addEventListener('change', async () => {
         const files = [...($file.files || [])];
         $file.value = '';
@@ -203,7 +208,7 @@ export function mountRoom3dSettings(container, deps) {
     });
     $list.addEventListener('click', async (e) => {
         if (e.target.closest('.dangan-r3d-reprocess')) {
-            const models = (await listModels()).filter(m => (m.meta?.processVersion || 1) < PROCESS_VERSION);
+            const models = (await listModels()).filter(m => m.meta?.kind !== 'courtroom' && (m.meta?.processVersion || 1) < PROCESS_VERSION);
             $progress.hidden = false;
             for (const [i, m] of models.entries()) {
                 try {

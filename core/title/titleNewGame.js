@@ -4,6 +4,7 @@ import {
     BUILT_IN_MAP_CHOICES,
     CUSTOM_MAP_CHOICE,
     DEFAULT_ROOM_ICON,
+    SHARED_MAP_CHOICE,
     ROOM_ICON_CHOICES,
     buildMapPayload,
     emptyCustomMap,
@@ -15,13 +16,14 @@ import { VN_SKIN_CHOICES, normalizeVnSkin } from "../vnSkins.js";
 
 export const DEFAULT_STORY_CHAT_NAME = "Hope's Peak - Killing Game";
 export const DEFAULT_MAP_CHOICE = "hopes_peak";
-const STEP_ORDER = Object.freeze(["style", "group", "roster", "map", "rooms", "textbox", "summary"]);
+const STEP_ORDER = Object.freeze(["style", "group", "roster", "map", "rooms", "threed", "textbox", "summary"]);
 const STEP_TITLES = Object.freeze({
     style: "HOW DO YOU WANT TO PLAY?",
     group: "CREATE THE STORY CHAT",
     roster: "CLASS ROSTER",
     map: "CHOOSE THE MAP",
     rooms: "PLACE YOUR ROOMS",
+    threed: "3D MODE",
     textbox: "PICK A TEXT BOX",
     summary: "READY?",
 });
@@ -53,6 +55,7 @@ const STEP_HELP = Object.freeze({
         "<strong>Rooms are what make exploring work.</strong> Characters are placed in rooms, <em>Move To</em> walks you between them, and the AI is told which room you're in.",
         "<strong>This save only uses the map you pick here.</strong> Other maps stay installed but are hidden for this save. You can bring them back later with <em>SHOW ALL MAPS</em> in the MAP tab.",
         "<strong>Upload your own:</strong> use one picture per floor, as PNG, JPG or WebP. Wide pictures fit best (16:9, about 480×272 pixels or bigger). On the next step you'll click on each picture to place its rooms.",
+        "<strong>Import a shared map:</strong> a <em>.diorama.zip</em> file someone made with EXPORT in the 3D diorama. It brings its floors, rooms, 3D models, doors and walls, ready to walk around. It's checked before anything is added; nothing in it can run.",
     ],
     rooms: [
         "<strong>Click anywhere on the floor picture</strong> to put a room there. A numbered marker appears, and the room shows up in the list so you can name it.",
@@ -60,6 +63,13 @@ const STEP_HELP = Object.freeze({
         "The <strong>icon</strong> is only how the pin looks on the map. Drag a marker to move it. Use ✕ to remove a room.",
         "<strong>Starting room:</strong> where you are when the game begins. Classmates will be spread across your rooms.",
         "This step covers what you need to start. Later, open the Monopad MAP tab and use <em>Edit Pins</em> to link rooms with doors, set a background or music for each room, or add more.",
+    ],
+    threed: [
+        "<strong>3D exploration</strong> shows rooms that have a 3D model in 3D: hallways you walk with WASD, rooms you look around from one spot. Rooms without a model keep their 2D background, so it's safe to turn on before you have any models.",
+        "<strong>3D class trials</strong> stage the trials in a 3D courtroom with the camera swooping between podiums. It's separate from exploring: you can have one, both or neither.",
+        "<strong>Room models</strong> are .zip files (a room's .obj, .mtl and textures) or .glb files. When you press BEGIN they're matched to your map's rooms by name. Anything left over can be assigned in the Monopad under <em>Settings → Gameplay → 3D rooms</em>.",
+        "<strong>The diorama</strong> is where a floor's doors, start point, walls and ceiling are set up. Tick <em>Open the 3D diorama</em> to go straight there after BEGIN. A <em>shared map</em> (picked on the map step) already has all of that done.",
+        "<strong>Your own courtroom</strong> must be one self-contained .glb file. Everything here can be changed later: 3D rooms in the Monopad's settings, the courtroom in a trial's Controls Panel.",
     ],
     textbox: [
         "<strong>Visual Novel mode</strong> shows replies one line at a time in a text box over the scene, like the games, instead of as a chat log.",
@@ -117,9 +127,13 @@ export function validateStep(state) {
             return (state.roster?.size ?? 0) >= 1 ? "" : "Pick at least one classmate.";
         case "map":
             if (state.mapChoice === CUSTOM_MAP_CHOICE) return validateCustomMapDetails(state.customMap);
+            if (state.mapChoice === SHARED_MAP_CHOICE) return state.sharedMap?.pack ? "" : "Choose a .diorama.zip file, or pick another map.";
             return BUILT_IN_MAP_CHOICES[state.mapChoice] ? "" : "Pick a map.";
         case "rooms":
             return validateCustomMapRooms(state.customMap);
+        case "threed":
+            if (state.trial3d && state.courtroomChoice === "custom" && !state.courtroomFile) return "Choose your courtroom .glb, or use the built-in courtroom.";
+            return "";
         default:
             return "";
     }
@@ -149,7 +163,21 @@ export function buildFinishPayload(state) {
         persona: state.persona || "",
         vnSkin: normalizeVnSkin(state.vnSkin),
         vnMode: state.vnMode !== false,
-        map: buildMapPayload(state.mapChoice ?? DEFAULT_MAP_CHOICE, state.customMap),
+        map: buildMapPayload(state.mapChoice ?? DEFAULT_MAP_CHOICE, state.customMap, state.sharedMap),
+        threeD: buildThreeDPayload(state),
+    };
+}
+
+// The 3D step: exploring and trials are separate switches.
+export function buildThreeDPayload(state) {
+    const explore = !!state?.explore3d;
+    const trial = !!state?.trial3d;
+    return {
+        explore,
+        trial,
+        roomModelFiles: explore ? [...(state.roomModelFiles || [])] : [],
+        openDiorama: explore && !!state.openDiorama,
+        courtroomFile: trial && state.courtroomChoice === "custom" ? state.courtroomFile || null : null,
     };
 }
 
@@ -202,6 +230,15 @@ export function mountNewGamePanel(container, api) {
         persona: personas.current || "",
         mapChoice: DEFAULT_MAP_CHOICE,
         customMap: emptyCustomMap(),
+        // A read .diorama.zip: { pack, files, summary, fileName }.
+        sharedMap: null,
+        sharedMapStatus: "",
+        explore3d: !!setting("room3dEnabled"),
+        trial3d: (() => { try { return !!services.get3dTrialEnabled?.(); } catch { return false; } })(),
+        roomModelFiles: [],
+        openDiorama: false,
+        courtroomChoice: "builtin",
+        courtroomFile: null,
         vnSkin: normalizeVnSkin(setting("vnSkin")),
         // Visual Novel mode is how the text boxes are seen, so it starts on.
         vnMode: true,
@@ -319,6 +356,7 @@ export function mountNewGamePanel(container, api) {
                 </button>`;
         }).join("");
         const custom = state.mapChoice === CUSTOM_MAP_CHOICE;
+        const shared = state.mapChoice === SHARED_MAP_CHOICE;
         const m = state.customMap;
         const floorRows = m.floors.map((f, i) => `
             <li class="dgn-title-floor" data-floor="${i}">
@@ -340,7 +378,27 @@ export function mountNewGamePanel(container, api) {
                     <span class="dgn-title-mode-tag">CUSTOM</span>
                     <span class="dgn-title-mode-text">Use your own floor plan pictures. You'll name the map, add a picture for each floor, then click on the pictures to place rooms.</span>
                 </button>
+                <button type="button" class="dgn-title-mode dgn-title-mapcard${shared ? " is-on" : ""}" data-map="${SHARED_MAP_CHOICE}" aria-pressed="${shared}">
+                    <span class="dgn-title-mode-name">IMPORT A SHARED MAP</span>
+                    <span class="dgn-title-mode-tag">3D · .DIORAMA.ZIP</span>
+                    <span class="dgn-title-mode-text">A map someone exported from their 3D diorama: floors, rooms, 3D models, doors and walls, all set up.</span>
+                </button>
             </div>
+            ${shared ? `
+                <div class="dgn-title-mapsetup">
+                    <div class="dgn-title-field">
+                        <span>SHARED MAP FILE</span>
+                        <label class="dgn-title-btn is-small dgn-title-floor-upload">
+                            ${state.sharedMap ? "CHOOSE ANOTHER FILE" : "CHOOSE FILE…"}
+                            <input type="file" class="dgn-title-shared-file" accept=".zip,application/zip" hidden>
+                        </label>
+                        ${state.sharedMap ? `
+                            <p class="dgn-title-note"><strong>${escapeHtml(state.sharedMap.pack.name)}</strong> · ${escapeHtml(state.sharedMap.summary.text)}</p>
+                            <p class="dgn-title-note">Rooms: ${state.sharedMap.pack.pins.slice(0, 16).map((p) => escapeHtml(p.label)).join(", ")}${state.sharedMap.pack.pins.length > 16 ? "…" : ""}</p>` : ""}
+                        ${state.sharedMapStatus ? `<p class="dgn-title-note">${escapeHtml(state.sharedMapStatus)}</p>` : ""}
+                        <p class="dgn-title-note">Room names in it are told to the AI like your own, so only use maps from people you trust.</p>
+                    </div>
+                </div>` : ""}
             ${custom ? `
                 <div class="dgn-title-mapsetup">
                     <label class="dgn-title-field">
@@ -399,6 +457,56 @@ export function mountNewGamePanel(container, api) {
                 </div>
             </div>
             ${helpBlock("rooms")}
+        `;
+    };
+
+    const switchRow = (label, attr, on) => `
+        <div class="dgn-title-vn-mode">
+            <span>${label}</span>
+            <button type="button" class="dgn-title-switch${on ? " is-on" : ""}" ${attr} role="switch" aria-checked="${on}" aria-label="${label}"><span></span></button>
+        </div>`;
+
+    const renderThreeDStep = () => {
+        const sharedModels = state.mapChoice === SHARED_MAP_CHOICE ? state.sharedMap?.pack?.models?.length || 0 : 0;
+        const files = state.roomModelFiles.map((f, i) => `
+            <li class="dgn-title-room">
+                <span class="dgn-title-room-num">${i + 1}</span>
+                <span class="dgn-title-3d-file">${escapeHtml(f.name)}</span>
+                <button type="button" class="dgn-title-btn is-small" data-model-remove="${i}" aria-label="Remove ${escapeHtml(f.name)}">✕</button>
+            </li>`).join("");
+        bodyEl.innerHTML = `
+            ${switchRow("3D EXPLORATION", "data-3d-explore", state.explore3d)}
+            <div class="dgn-title-3d-block${state.explore3d ? "" : " is-off"}">
+                <p class="dgn-title-note">Rooms with a 3D model are explored in 3D; the rest stay 2D.${sharedModels ? ` Your shared map brings ${sharedModels} 3D model${sharedModels === 1 ? "" : "s"} with its doors already placed.` : ""}</p>
+                ${state.explore3d ? `
+                    <div class="dgn-title-field">
+                        <span>ROOM MODELS (OPTIONAL)</span>
+                        <label class="dgn-title-btn is-small dgn-title-floor-upload">
+                            IMPORT ROOM MODELS…
+                            <input type="file" class="dgn-title-3d-models" accept=".zip,.glb" multiple hidden>
+                        </label>
+                        ${files ? `<ol class="dgn-title-rooms">${files}</ol>` : ""}
+                        <p class="dgn-title-note">.zip (.obj, .mtl and textures) or .glb, one room each. They're matched to your rooms by name when you press BEGIN.</p>
+                    </div>
+                    <label class="dgn-title-3d-check"><input type="checkbox" class="dgn-title-3d-diorama"${state.openDiorama ? " checked" : ""}> Open the 3D diorama after BEGIN, to place doors, the start point and walls</label>` : ""}
+            </div>
+            ${switchRow("3D CLASS TRIALS", "data-3d-trial", state.trial3d)}
+            <div class="dgn-title-3d-block${state.trial3d ? "" : " is-off"}">
+                <p class="dgn-title-note">Trials take place in a 3D courtroom instead of the 2D panorama.</p>
+                ${state.trial3d ? `
+                    <div class="dgn-title-field">
+                        <span>COURTROOM</span>
+                        <label class="dgn-title-3d-check"><input type="radio" name="dgn-court" value="builtin"${state.courtroomChoice === "builtin" ? " checked" : ""}> The built-in courtroom</label>
+                        <label class="dgn-title-3d-check"><input type="radio" name="dgn-court" value="custom"${state.courtroomChoice === "custom" ? " checked" : ""}> My own courtroom model (.glb)</label>
+                        ${state.courtroomChoice === "custom" ? `
+                            <label class="dgn-title-btn is-small dgn-title-floor-upload">
+                                ${state.courtroomFile ? "CHOOSE ANOTHER .GLB" : "CHOOSE .GLB…"}
+                                <input type="file" class="dgn-title-3d-court" accept=".glb" hidden>
+                            </label>
+                            ${state.courtroomFile ? `<p class="dgn-title-note">${escapeHtml(state.courtroomFile.name)}</p>` : ""}` : ""}
+                    </div>` : ""}
+            </div>
+            ${helpBlock("threed")}
         `;
     };
 
@@ -465,6 +573,8 @@ export function mountNewGamePanel(container, api) {
             renderMapStep();
         } else if (state.step === "rooms") {
             renderRoomsStep();
+        } else if (state.step === "threed") {
+            renderThreeDStep();
         } else if (state.step === "textbox") {
             bodyEl.innerHTML = `
                 <div class="dgn-title-vn-mode">
@@ -488,7 +598,9 @@ export function mountNewGamePanel(container, api) {
                 ? []
                 : candidates.filter((c) => c.inRoster && !state.roster.has(c.name)).map((c) => c.name);
             const personaName = personas.list.find((p) => p.key === state.persona)?.name || "";
-            const mapText = state.mapChoice === CUSTOM_MAP_CHOICE
+            const mapText = state.mapChoice === SHARED_MAP_CHOICE
+                ? `${escapeHtml(state.sharedMap?.pack?.name || "")} <small>(shared · ${escapeHtml(state.sharedMap?.summary?.text || "")})</small>`
+                : state.mapChoice === CUSTOM_MAP_CHOICE
                 ? `${escapeHtml(state.customMap.name.trim())} <small>(your own · ${state.customMap.floors.length} floor${state.customMap.floors.length === 1 ? "" : "s"} · ${state.customMap.rooms.length} room${state.customMap.rooms.length === 1 ? "" : "s"} · start: ${escapeHtml(state.customMap.rooms[state.customMap.startIdx]?.label || "")})</small>`
                 : `${escapeHtml(BUILT_IN_MAP_CHOICES[state.mapChoice]?.name || "")} <small>(built-in)</small>`;
             bodyEl.innerHTML = `
@@ -498,6 +610,7 @@ export function mountNewGamePanel(container, api) {
                     ${state.mode === "single" ? `<dt>STORY CHAT</dt><dd>${escapeHtml(payload.groupName)} <small>(${payload.groupMembers.length} members)</small></dd>` : ""}
                     ${personaName ? `<dt>YOU</dt><dd>${escapeHtml(personaName)}</dd>` : ""}
                     <dt>MAP</dt><dd>${mapText}</dd>
+                    <dt>3D</dt><dd>${threeDText(payload.threeD)}</dd>
                     <dt>TEXT BOX</dt><dd>${escapeHtml(VN_SKIN_CHOICES.find((c) => c.value === payload.vnSkin)?.label || "")}${payload.vnMode ? "" : " <small>(Visual Novel mode off)</small>"}</dd>
                     <dt>HOSTS</dt><dd>${payload.hosts.length ? payload.hosts.map(escapeHtml).join(", ") : `Auto <small>(${escapeHtml(hostNames()[0] || "no card named Monokuma")})</small>`}${state.mode === "single" ? " <small>(in the story chat, muted until called in)</small>" : ""}</dd>
                     <dt>CLASS (${payload.roster.length})</dt>
@@ -507,6 +620,13 @@ export function mountNewGamePanel(container, api) {
                 ${helpBlock("summary")}
             `;
         }
+    };
+
+    const threeDText = (t) => {
+        const parts = [];
+        parts.push(t.explore ? `Exploration on${t.roomModelFiles.length ? ` <small>(${t.roomModelFiles.length} room model${t.roomModelFiles.length === 1 ? "" : "s"} to import)</small>` : ""}` : "Exploration off");
+        parts.push(t.trial ? `Trials on <small>(${t.courtroomFile ? escapeHtml(t.courtroomFile.name) : "built-in courtroom"})</small>` : "Trials off");
+        return parts.join(" · ");
     };
 
     const go = (step) => {
@@ -673,6 +793,9 @@ export function mountNewGamePanel(container, api) {
             renderStep();
             if (state.mapChoice === CUSTOM_MAP_CHOICE) {
                 requestAnimationFrame(() => bodyEl.querySelector(".dgn-title-map-name")?.focus({ preventScroll: false }));
+            } else if (state.mapChoice === SHARED_MAP_CHOICE) {
+                // A shared map brings 3D rooms: exploring them needs 3D on.
+                if (!state.sharedMap) bodyEl.querySelector(".dgn-title-shared-file")?.click();
             } else {
                 advance();
             }
@@ -723,6 +846,28 @@ export function mountNewGamePanel(container, api) {
             sfx("click");
             renderStep();
             focusRoomName(m.rooms.length - 1);
+            return;
+        }
+        if (t.closest?.("[data-3d-explore]")) {
+            state.explore3d = !state.explore3d;
+            sfx("click");
+            renderStep();
+            bodyEl.querySelector("[data-3d-explore]")?.focus({ preventScroll: true });
+            return;
+        }
+        if (t.closest?.("[data-3d-trial]")) {
+            state.trial3d = !state.trial3d;
+            state.error = "";
+            sfx("click");
+            renderStep();
+            bodyEl.querySelector("[data-3d-trial]")?.focus({ preventScroll: true });
+            return;
+        }
+        const modelRemove = t.closest?.("[data-model-remove]");
+        if (modelRemove) {
+            state.roomModelFiles.splice(Number(modelRemove.dataset.modelRemove), 1);
+            sfx("close");
+            renderStep();
             return;
         }
         if (t.closest?.("[data-vn-mode]")) {
@@ -828,6 +973,67 @@ export function mountNewGamePanel(container, api) {
 
     container.addEventListener("change", (ev) => {
         const t = ev.target;
+        if (t.classList.contains("dgn-title-shared-file")) {
+            const file = t.files?.[0];
+            t.value = "";
+            if (!file) return;
+            state.sharedMapStatus = `Checking ${file.name}…`;
+            state.error = "";
+            renderStep();
+            Promise.resolve()
+                .then(() => services.readDioramaFile?.(file))
+                .then((read) => {
+                    if (disposed) return;
+                    if (!read?.pack) throw new Error("shared maps aren't available");
+                    state.sharedMap = read;
+                    state.sharedMapStatus = "";
+                    if (read.pack.models.length) state.explore3d = true;
+                    sfx("click");
+                })
+                .catch((e) => {
+                    if (disposed) return;
+                    state.sharedMap = null;
+                    state.sharedMapStatus = "";
+                    state.error = `Can't use ${file.name}: ${e?.message || e}`;
+                })
+                .finally(() => { if (!disposed && state.step === "map") renderStep(); });
+            return;
+        }
+        if (t.classList.contains("dgn-title-3d-models")) {
+            const picked = [...(t.files || [])].filter((f) => /\.(zip|glb)$/i.test(f.name));
+            t.value = "";
+            const have = new Set(state.roomModelFiles.map((f) => `${f.name}|${f.size}`));
+            for (const f of picked) if (!have.has(`${f.name}|${f.size}`)) state.roomModelFiles.push(f);
+            sfx("click");
+            renderStep();
+            return;
+        }
+        if (t.classList.contains("dgn-title-3d-court")) {
+            const file = t.files?.[0];
+            t.value = "";
+            if (!file) return;
+            if (!/\.glb$/i.test(file.name)) {
+                state.error = `"${file.name}" isn't a .glb model.`;
+                errorEl.textContent = state.error;
+                return;
+            }
+            state.courtroomFile = file;
+            state.error = "";
+            sfx("click");
+            renderStep();
+            return;
+        }
+        if (t.name === "dgn-court") {
+            state.courtroomChoice = t.value === "custom" ? "custom" : "builtin";
+            state.error = "";
+            sfx("click");
+            renderStep();
+            return;
+        }
+        if (t.classList.contains("dgn-title-3d-diorama")) {
+            state.openDiorama = t.checked;
+            return;
+        }
         if (t.classList.contains("dgn-title-floor-file")) {
             const idx = Number(t.closest(".dgn-title-floor")?.dataset.floor);
             const file = t.files?.[0];

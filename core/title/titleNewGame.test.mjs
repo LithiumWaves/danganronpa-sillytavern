@@ -1,26 +1,42 @@
-import { buildFinishPayload, nextStep, prevStep, stepsFor, validateStep } from "./titleNewGame.js";
+import { buildFinishPayload, buildThreeDPayload, nextStep, prevStep, stepsFor, validateStep } from "./titleNewGame.js";
 
 function assert(cond, msg) {
     if (!cond) throw new Error(msg);
 }
 
 function run() {
-    assert(stepsFor("multi").join() === "style,roster,map,textbox,summary", "several chats skips the story chat step");
-    assert(stepsFor("single").join() === "style,group,roster,map,textbox,summary", "one main chat includes the story chat step");
-    assert(stepsFor({ mode: "single", mapChoice: "hopes_peak" }).join() === "style,group,roster,map,textbox,summary", "built-in maps skip room placing");
-    assert(stepsFor({ mode: "multi", mapChoice: "custom" }).join() === "style,roster,map,rooms,textbox,summary", "an uploaded map adds room placing");
+    assert(stepsFor("multi").join() === "style,roster,map,threed,textbox,summary", "several chats skips the story chat step");
+    assert(stepsFor("single").join() === "style,group,roster,map,threed,textbox,summary", "one main chat includes the story chat step");
+    assert(stepsFor({ mode: "single", mapChoice: "hopes_peak" }).join() === "style,group,roster,map,threed,textbox,summary", "built-in maps skip room placing");
+    assert(stepsFor({ mode: "multi", mapChoice: "custom" }).join() === "style,roster,map,rooms,threed,textbox,summary", "an uploaded map adds room placing");
 
     assert(nextStep({ step: "roster", mode: "multi" }) === "map", "roster -> map");
-    assert(nextStep({ step: "map", mode: "multi", mapChoice: "hopes_peak" }) === "textbox", "built-in map -> text box");
+    assert(nextStep({ step: "map", mode: "multi", mapChoice: "hopes_peak" }) === "threed", "built-in map -> 3D");
+    assert(nextStep({ step: "threed", mode: "multi", mapChoice: "hopes_peak" }) === "textbox", "3D -> text box");
+    assert(nextStep({ step: "rooms", mode: "multi", mapChoice: "custom" }) === "threed", "rooms -> 3D");
+    assert(stepsFor({ mode: "multi", mapChoice: "shared" }).join() === "style,roster,map,threed,textbox,summary", "a shared map needs no room placing");
     assert(nextStep({ step: "textbox", mode: "multi", mapChoice: "hopes_peak" }) === "summary", "text box -> summary");
     assert(nextStep({ step: "map", mode: "multi", mapChoice: "custom" }) === "rooms", "custom map -> rooms");
-    assert(prevStep({ step: "textbox", mode: "multi", mapChoice: "custom" }) === "rooms", "text box <- rooms");
+    assert(prevStep({ step: "textbox", mode: "multi", mapChoice: "custom" }) === "threed", "text box <- 3D");
+    assert(prevStep({ step: "threed", mode: "multi", mapChoice: "custom" }) === "rooms", "3D <- rooms");
     assert(prevStep({ step: "summary", mode: "multi", mapChoice: "custom" }) === "textbox", "summary <- text box");
 
     assert(validateStep({ step: "map", mapChoice: "hopes_peak" }) === "", "built-in map ok");
     assert(validateStep({ step: "map", mapChoice: "bogus" }) !== "", "unknown map rejected");
     assert(validateStep({ step: "map", mapChoice: "custom", customMap: { name: "X", floors: [{ label: "F1", image: "" }] } }) !== "", "custom map needs a picture");
     assert(validateStep({ step: "rooms", customMap: { rooms: [] } }) !== "", "custom map needs a room");
+    assert(validateStep({ step: "map", mapChoice: "shared" }) !== "", "shared map needs a file");
+    assert(validateStep({ step: "map", mapChoice: "shared", sharedMap: { pack: { name: "X" } } }) === "", "shared map ok once read");
+    assert(validateStep({ step: "threed", trial3d: true, courtroomChoice: "custom" }) !== "", "own courtroom needs a file");
+    assert(validateStep({ step: "threed", trial3d: true, courtroomChoice: "builtin" }) === "", "built-in courtroom ok");
+    assert(validateStep({ step: "threed", trial3d: false, courtroomChoice: "custom" }) === "", "no trials, no courtroom needed");
+
+    const t1 = buildThreeDPayload({ explore3d: true, trial3d: false, roomModelFiles: ["a"], openDiorama: true, courtroomChoice: "custom", courtroomFile: "c" });
+    assert(t1.explore && !t1.trial && t1.roomModelFiles.length === 1 && t1.openDiorama && t1.courtroomFile === null, "exploration only");
+    const t2 = buildThreeDPayload({ explore3d: false, trial3d: true, roomModelFiles: ["a"], openDiorama: true, courtroomChoice: "custom", courtroomFile: "c" });
+    assert(!t2.explore && t2.trial && t2.roomModelFiles.length === 0 && !t2.openDiorama && t2.courtroomFile === "c", "trials only, separately");
+    const shared = buildFinishPayload({ mode: "multi", groupMembers: new Set(), roster: new Map(), mapChoice: "shared", sharedMap: { pack: { name: "P" }, files: new Map() } });
+    assert(shared.map.choice === "shared" && shared.map.shared.pack.name === "P", "shared map carried in the payload");
 
     assert(nextStep({ step: "style", mode: "multi" }) === "roster", "multi: style -> roster");
     assert(nextStep({ step: "style", mode: "single" }) === "group", "single: style -> group");

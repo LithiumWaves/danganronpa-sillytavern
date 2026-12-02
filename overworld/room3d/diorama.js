@@ -58,6 +58,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 //   toast(type, msg)
 //   floors: [{ key, areaKey, floorKey, label }], floorKey   the header's floor
 //   switchFloor(floor)                picker: this diorama closes, that one opens
+//   onExport(pinId)                   SHARE: export this room, floor or map
 export async function openDiorama(opts) {
     document.getElementById(ROOT_ID)?.remove();
     const modelPins = (opts.modelPins || []).filter(p => p?.model);
@@ -78,6 +79,7 @@ export async function openDiorama(opts) {
                 ? `<select class="dangan-dio-floorpick" title="Another floor or place">${opts.floors.map(f => `<option value="${esc(f.key)}"${f.key === opts.floorKey ? ' selected' : ''}>${esc(f.label)}</option>`).join('')}</select>`
                 : `<span>${esc(opts.floorLabel || '')}</span>`}</div>
             <label class="dangan-dio-model-pick"><span>MODEL</span><select class="dangan-dio-model"></select></label>
+            ${opts.onExport ? `<button type="button" class="dangan-dio-share" data-a="share" title="Export this room, floor or map to share"><span>SHARE</span></button>` : ''}
             <button type="button" class="dangan-dio-done" data-a="close"><span>DONE</span></button>
         </header>
         <div class="dangan-dio-body">
@@ -555,6 +557,7 @@ export async function openDiorama(opts) {
         const a = e.target.closest('[data-a]')?.dataset.a;
         if (!a || !st) { if (a === 'close') close(); return; }
         if (a === 'close') close();
+        else if (a === 'share') opts.onExport?.(st.pin.id);
         else if (a === 'spawn') setMode({ kind: 'spawn' });
         else if (a === 'spawn-rot' && st.cfg.spawn) { st.cfg.spawn.yaw += Math.PI / 4; save(); rebuildMarks(); }
         else if (a === 'spawn-clear') { st.cfg.spawn = null; save(); rebuildMarks(); }
@@ -1370,6 +1373,8 @@ export async function openDiorama(opts) {
         orbit.r = Math.max(1, Math.min(5000, orbit.r * Math.exp(e.deltaY * 0.0012)));
     }, { passive: false });
     function onKey(e) {
+        // The SHARE dialog over the diorama handles its own keys.
+        if (document.querySelector('.dangan-share-modal')) return;
         const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '');
         if (!typing && tools.selected()) {
             const k = e.key.toLowerCase();

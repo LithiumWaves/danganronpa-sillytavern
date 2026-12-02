@@ -2978,6 +2978,31 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         return true;
     }
 
+    // A shared diorama (overworld/room3d/dioramaShare.js): a new map of its
+    // own, and/or pins added to a map the player has. The pack was checked
+    // and its ids re-made before it gets here.
+    function addSharedMap({ area, pins } = {}) {
+        if (area) {
+            state.customAreas.push(area);
+            saveCustomAreas();
+            addAreaToScope(area.key);
+        }
+        if (pins?.length) {
+            state.customPins.push(...pins);
+            saveCustomPins();
+        }
+        renderMapPanel();
+    }
+
+    function isBuiltInArea(areaKey) {
+        return Object.prototype.hasOwnProperty.call(MAP_AREAS, areaKey);
+    }
+
+    // Where the map panel is looking (for EXPORT / IMPORT).
+    function getViewedFloor() {
+        return { areaKey: state.area, floorKey: state.floor };
+    }
+
     // Every pin across all maps (not just the active scope), for the 3D
     // room settings, which assign models to pins on any map.
     function getEveryPin() {
@@ -3039,6 +3064,10 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         setPinBackground,
         setPinModel,
         getEveryPin,
+        getEveryArea,
+        addSharedMap,
+        isBuiltInArea,
+        getViewedFloor,
         resolveBgUrl,
         playPinBgm,
         navigateToArea,

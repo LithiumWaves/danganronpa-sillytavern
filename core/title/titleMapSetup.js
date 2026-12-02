@@ -26,6 +26,9 @@ export const BUILT_IN_MAP_CHOICES = Object.freeze({
 });
 
 export const CUSTOM_MAP_CHOICE = "custom";
+// A diorama someone exported (overworld/room3d/dioramaPack.js): its floors,
+// rooms, 3D models and doors become this save's map.
+export const SHARED_MAP_CHOICE = "shared";
 
 // A short list of room icons (files in assets/rooms/) for the Place Rooms step.
 export const ROOM_ICON_CHOICES = Object.freeze([
@@ -92,12 +95,14 @@ export function toMapPoint(localX, localY, boxWidth, boxHeight) {
     return { x: Math.round(fx * MAP_POINT.width), y: Math.round(fy * MAP_POINT.height) };
 }
 
-// The finish payload's `map` field.
-export function buildMapPayload(choice, customMap) {
-    const builtIn = BUILT_IN_MAP_CHOICES[choice];
+// The finish payload's `map` field. `shared` is a read diorama file
+// ({ pack, files }) for SHARED_MAP_CHOICE.
+export function buildMapPayload(choice, customMap, shared = null) {
+    const builtIn = Object.prototype.hasOwnProperty.call(BUILT_IN_MAP_CHOICES, choice) ? BUILT_IN_MAP_CHOICES[choice] : null;
     if (builtIn) {
         return { choice, areas: [...builtIn.areas], startLocationId: builtIn.startLocationId };
     }
+    if (choice === SHARED_MAP_CHOICE) return shared?.pack ? { choice, shared } : null;
     if (choice !== CUSTOM_MAP_CHOICE) return null;
     const floors = customMap?.floors || [];
     return {

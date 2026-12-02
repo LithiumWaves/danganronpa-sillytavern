@@ -1918,3 +1918,39 @@ body.dangan-r3d-room .dangan-ow-examine-btn { display: none !important; }
 .dangan-dio-doorsnd { gap: 8px; flex-wrap: wrap; }
 .dangan-dio-doorsnd label { display: flex; align-items: center; gap: 6px; font-size: 11px; }
 .dangan-dio-doorsnd select { font-size: 11px; padding: 1px 4px; }
+
+/* ── Shared dioramas (dioramaShareUi.js) ───────────────────────────────
+   SHARE in the diorama header, and the export / import dialogs, which sit
+   on the map's create-area modal. */
+.dangan-dio-share {
+    height: 44px;
+    padding: 0 24px;
+    border: 2px solid #fff;
+    background: #000;
+    color: #fff;
+    cursor: pointer;
+    clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+    transition: background 0.12s ease, color 0.12s ease;
+}
+.dangan-dio-share span { font: 400 18px/1 var(--dio-font); letter-spacing: 0.14em; }
+.dangan-dio-share:hover, .dangan-dio-share:focus-visible { background: #fff; color: #000; outline: none; }
+.dangan-share-box { width: 440px; }
+.dangan-share-choices { display: flex; flex-direction: column; gap: 8px; }
+.dangan-share-choice {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 8px 10px;
+    border: 1px solid rgba(138, 197, 255, 0.25);
+    border-radius: 8px;
+    cursor: pointer;
+    color: rgba(213, 238, 255, 0.95);
+}
+.dangan-share-choice:has(input:checked) { border-color: rgba(138, 197, 255, 0.8); background: rgba(138, 197, 255, 0.08); }
+.dangan-share-choice > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dangan-share-choice b, .dangan-share-summary b { font-size: 11px; letter-spacing: 0.14em; }
+.dangan-share-choice small, .dangan-share-summary small { font-size: 10px; color: rgba(170, 210, 255, 0.7); overflow-wrap: anywhere; }
+.dangan-share-choice select { margin-top: 4px; max-width: 100%; }
+.dangan-share-summary { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; color: rgba(213, 238, 255, 0.95); }
+.dangan-share-progress, .dangan-share-error { font-size: 11px; color: rgba(255, 210, 120, 0.95); }
+.dangan-share-error { color: rgba(255, 130, 130, 0.95); }

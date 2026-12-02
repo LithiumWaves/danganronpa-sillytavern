@@ -40,6 +40,10 @@
 // Positions are in model units. Pure, no DOM, so the
 // normaliser is unit-tested.
 
+// Keys that would reach Object.prototype when assigned (shared dioramas
+// come from other people).
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -104,6 +108,7 @@ export function normalizeRoomCfg(raw) {
     const examine = {};
     if (r.examine && typeof r.examine === 'object') {
         for (const [k, v] of Object.entries(r.examine)) {
+            if (BAD_KEYS.has(String(k).toLowerCase())) continue;
             const p = vec3(v);
             if (p) examine[String(k).toLowerCase()] = p;
         }
@@ -153,7 +158,7 @@ export function normalizeRoomCfg(raw) {
     if (r.assets && typeof r.assets === 'object') {
         for (const [k, v] of Object.entries(r.assets)) {
             const key = String(k).slice(0, 300);
-            if (!key || !v || typeof v !== 'object') continue;
+            if (!key || BAD_KEYS.has(key) || !v || typeof v !== 'object') continue;
             if (v.hidden === true) assets[key] = { hidden: true };
             else if (typeof v.image === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(v.image) && v.image.length <= 2_000_000) assets[key] = { image: v.image };
         }
@@ -189,7 +194,7 @@ export function normalizeRoom3dSettings(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
     const rooms = {};
     if (r.rooms && typeof r.rooms === 'object') {
-        for (const [id, cfg] of Object.entries(r.rooms)) rooms[id] = normalizeRoomCfg(cfg);
+        for (const [id, cfg] of Object.entries(r.rooms)) if (!BAD_KEYS.has(id)) rooms[id] = normalizeRoomCfg(cfg);
     }
     return {
         charScale: clamp(num(r.charScale, 1), 0.3, 3),
