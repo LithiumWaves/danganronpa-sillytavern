@@ -17,9 +17,11 @@
 //     exact numbers in the list; Delete removes it, Ctrl+D duplicates it
 //   - Start point: click the floor; you'll face the way the camera looks
 //   - Ceiling: cap on/off and colour (black like the game, or the model's own)
-//   - Map: lay the floor's map picture over the model and move / turn / size
-//     it until its rooms sit over the model's (cfg.mapFit); the Tab map's
-//     marker then follows the player. "Guess from doors" starts it off.
+//   - Map: match spots between the floor's map picture and the model (click
+//     the picture, then the same place on the model). Two pairs line it up,
+//     more bend it to fit a map that isn't drawn to scale (cfg.mapPoints);
+//     the Tab map's marker then follows the player. "From doors" starts a
+//     point at every placed door.
 // Drag to orbit, right-drag (or Shift-drag) to pan, wheel to zoom. Everything
 // saves to the same per-pin config the hallway uses (room3dConfig.js).
 
@@ -32,7 +34,7 @@ import { room3dStore, roomCfg } from './room3dConfig.js';
 import { buildBlockMeshes, disposeBlockMeshes, BLOCK_DEFAULTS, autoCeiling } from './blocks.js';
 import { createBlockTools, blockCenter, setBlockCenter } from './blockTools.js';
 import { bakeMap } from './floorMapOverlay.js';
-import { fitSimilarity, mapFitFromSimilarity, placedMapFit, mapFitAbout, MAP_W, MAP_H } from './mapFit.js';
+import { warpFit, MAP_W, MAP_H } from './mapFit.js';
 
 const ROOT_ID = 'dangan-diorama';
 const DOOR_W_M = 1.1;
@@ -122,30 +124,25 @@ export async function openDiorama(opts) {
                 </section>
                 <section class="dangan-dio-pane dangan-dio-map-sec" data-pane="map">
                     <div class="dangan-dio-head">FLOOR MAP</div>
-                    <label class="dangan-dio-check"><input type="checkbox" class="dangan-dio-mapshow"> Show the floor map on the model</label>
+                    <div class="dangan-dio-note">Match a few spots: click a place on the map picture, then the same place on the model (a corner, the end of a corridor, a doorway). Two points line it up; add more wherever it drifts. The map doesn't need to be to scale.</div>
                     <div class="dangan-dio-row">
-                        <button type="button" class="dangan-dio-btn is-gold" data-a="map-guess" title="Line it up from the placed doors">Guess from doors</button>
-                        <button type="button" class="dangan-dio-btn" data-a="map-fit" title="Stretch it over the model">Fit to model</button>
-                        <button type="button" class="dangan-dio-btn" data-a="map-clear" title="Forget the alignment and every piece">✕</button>
+                        <button type="button" class="dangan-dio-btn is-gold" data-a="mpt-add" title="Click the map picture, then the same place on the model">✚ Match a point</button>
+                        <button type="button" class="dangan-dio-btn" data-a="mpt-doors" title="A point at every placed door, on its room's pin: then drag each dot onto that doorway in the picture">From doors</button>
+                        <button type="button" class="dangan-dio-btn" data-a="mpt-clear" title="Forget every point">✕</button>
                     </div>
-                    <div class="dangan-dio-row">
-                        <button type="button" class="dangan-dio-btn is-gold" data-a="map-cut" title="Drag a rectangle over the map to cut that part out and place it on its own">✂ Cut a piece</button>
-                    </div>
-                    <div class="dangan-dio-mappieces"></div>
-                    <div class="dangan-dio-fields dangan-dio-mapfields">
-                        <label><span>X</span><input type="number" step="0.1" data-m="x"></label>
-                        <label><span>Z</span><input type="number" step="0.1" data-m="z"></label>
-                        <label><span>Turn °</span><input type="number" step="1" data-m="rot"></label>
-                        <label><span>Width (m)</span><input type="number" step="0.5" min="1" data-m="w"></label>
-                        <label class="dangan-dio-check"><input type="checkbox" data-m="mirror"> Mirror</label>
-                    </div>
-                    <div class="dangan-dio-note">Drag the map to move it, the gold ring to turn it (Shift: 15° steps) and the pink knob to size it, until its rooms sit over the model's. Where one part won't line up with the rest, cut it out as a piece and place it on its own. The Tab map's marker follows you from then on.</div>
+                    <label class="dangan-dio-check"><input type="checkbox" class="dangan-dio-mapshow"> Show the map on the model</label>
+                    <div class="dangan-dio-mappts"></div>
+                    <div class="dangan-dio-note dangan-dio-mapstate"></div>
                 </section>
             </aside>
             <div class="dangan-dio-stage">
                 <canvas></canvas>
                 <div class="dangan-dio-corner">FLOOR PLAN <b>${esc(opts.floorLabel || '')}</b></div>
                 <div class="dangan-dio-labels"></div>
+                <div class="dangan-dio-map2d" hidden>
+                    <div class="dangan-dio-map2d-bar"><span>MAP PICTURE</span><button type="button" class="dangan-dio-map2d-size" title="Bigger / smaller">⤢</button></div>
+                    <div class="dangan-dio-map2d-pic"><img alt=""><div class="dangan-dio-map2d-dots"></div><div class="dangan-dio-map2d-cursor" hidden></div></div>
+                </div>
                 <div class="dangan-dio-tools" hidden>
                     <button type="button" data-t="move" title="Move (1): drag an arrow">Move <kbd>1</kbd></button>
                     <button type="button" data-t="rotate" title="Rotate (2): drag the ring">Rotate <kbd>2</kbd></button>
@@ -469,14 +466,9 @@ export async function openDiorama(opts) {
         else if (a === 'spawn') setMode({ kind: 'spawn' });
         else if (a === 'spawn-rot' && st.cfg.spawn) { st.cfg.spawn.yaw += Math.PI / 4; save(); rebuildMarks(); }
         else if (a === 'spawn-clear') { st.cfg.spawn = null; save(); rebuildMarks(); }
-        else if (a === 'map-guess') {
-            const g = guessFromDoors();
-            if (g) setMapFit(g);
-            else flashHint('Place at least two doors first, or use Fit to model.');
-        }
-        else if (a === 'map-fit') setMapFit(fitToModel());
-        else if (a === 'map-cut') { if (st.cfg.mapFit) setMode({ kind: 'cut' }); }
-        else if (a === 'map-clear') setMapFit(null);
+        else if (a === 'mpt-add') startPoint();
+        else if (a === 'mpt-doors') pointsFromDoors();
+        else if (a === 'mpt-clear') clearPoints();
         else if (a === 'ceil-auto') setMode({ kind: 'ceilauto' });
         else if (a === 'add-wall') setMode({ kind: 'wall' });
         else if (a === 'add-floor') setMode({ kind: 'floor' });
@@ -484,6 +476,7 @@ export async function openDiorama(opts) {
 
     function setMode(m) {
         if (mode?.preview) disposeBlockMeshes(mode.preview);
+        if (mode?.kind === 'mappt' && m?.kind !== 'mappt' && st) dropEmptyPoints();
         mode = m;
         if (ghost) { marks.remove(ghost); ghost = null; }
         if (m?.kind === 'place') {
@@ -499,8 +492,12 @@ export async function openDiorama(opts) {
             hint.textContent = 'Click the floor where you start · you face the way the camera looks · Esc to cancel';
         } else if (m?.kind === 'ceilauto') {
             hint.textContent = "Click the floor of the room to give it a ceiling · Esc to cancel";
-        } else if (m?.kind === 'cut') {
-            hint.textContent = 'Drag a rectangle over the map to cut that part out · Esc to cancel';
+        } else if (m?.kind === 'mappt') {
+            const pt = points().find(p => p.id === m.id);
+            const n = points().indexOf(pt) + 1;
+            hint.textContent = !pt?.map && !pt?.at ? `Point ${n}: click a spot on the map picture, then the same spot on the model · Esc to stop`
+                : !pt.map ? `Point ${n}: now click the same spot on the map picture · Esc to stop`
+                : `Point ${n}: now click the same spot on the model · Esc to stop`;
         } else if (m?.kind === 'wall') {
             hint.textContent = 'Drag along the floor where the wall goes (a click makes a 2 m wall) · Esc to cancel';
         } else if (m?.kind === 'floor') {
@@ -532,73 +529,32 @@ export async function openDiorama(opts) {
         if (!t) return;
         activeTab = t.dataset.tab;
         setMode(null);
-        // First visit to MAP: start from the doors, else stretched over the
-        // model, so there's something to line up.
-        if (activeTab === 'map' && st?.hallway && !st.cfg.mapFit) { st.cfg.mapFit = guessFromDoors() || fitToModel(); save(); }
         syncTabs();
     });
 
-    // ── Floor map alignment ─────────────────────────────────────────────
-    // Items: the whole map (cfg.mapFit) and pieces cut out of it
-    // (cfg.mapPieces), each placed on its own. The selected one gets the
-    // ring (turn), the knob (size) and its fields; dragging any of them
-    // moves it. The base map is drawn with the pieces' parts cut out.
-    const mapView = { root: null, base: null, pieces: new Map(), ring: null, knob: null, outline: null, img: null, tex: null, baseTex: null, src: '', drag: null };
-    let mapSel = 'base';
+    // ── Floor map: matched points ───────────────────────────────────────
+    // cfg.mapPoints: [{ id, map: [mx, my] | null, at: [x, z] | null }]. The
+    // picture floats over the stage while MAP is open; numbered pink dots on
+    // it and on the model show each pair, and both can be dragged. Hovering
+    // the model shows on the picture where that spot lands. With "Show the
+    // map", the picture is laid on the floor bent through the points.
     const floorPlane = () => new THREE.Plane(new THREE.Vector3(0, 1, 0), -st.floorY);
-    function mapShown() { return !!st?.hallway && activeTab === 'map' && $('.dangan-dio-mapshow').checked && !!st.cfg.mapFit; }
-    const pieces = () => st?.cfg.mapPieces || [];
-    function selItem() {
-        if (mapSel !== 'base') {
-            const p = pieces().find(x => x.id === mapSel);
-            if (p) return { fit: p, rect: p.rect, piece: p };
-            mapSel = 'base';
-        }
-        return st.cfg.mapFit ? { fit: st.cfg.mapFit, rect: [0, 0, MAP_W, MAP_H], piece: null } : null;
+    const points = () => (st ? (st.cfg.mapPoints ||= []) : []);
+    const complete = () => points().filter(p => p.map && p.at);
+    const pic = $('.dangan-dio-map2d');
+    const picImg = pic.querySelector('img');
+    const picDots = pic.querySelector('.dangan-dio-map2d-dots');
+    const picCursor = pic.querySelector('.dangan-dio-map2d-cursor');
+    const mapView = { src: '', img: null, tex: null, mesh: null, sig: '' };
+    let fitCache = { sig: '', fit: null };
+    function liveFit() {
+        const pairs = complete().map(p => ({ a: p.at, b: p.map }));
+        const sig = JSON.stringify(pairs);
+        if (fitCache.sig !== sig) fitCache = { sig, fit: pairs.length >= 2 ? warpFit(pairs) : null };
+        return fitCache.fit;
     }
-    const rectMid = (r) => [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
-
-    // A first placement: from the doors if two or more are placed, else
-    // stretched over the model.
-    function guessFromDoors() {
-        const pins = new Map((opts.doorTargets?.(st.pin) || []).map(t => [t.pin.id, t.pin]));
-        const pairs = (st.cfg.doors || []).map(d => {
-            const pin = pins.get(d.targetPinId);
-            return pin && Number.isFinite(pin.x) && Number.isFinite(pin.y) ? { a: [d.pos[0], d.pos[2]], b: [pin.x, pin.y] } : null;
-        }).filter(Boolean);
-        return mapFitFromSimilarity(fitSimilarity(pairs));
-    }
-    function fitToModel() {
-        const c = st.box.getCenter(new THREE.Vector3());
-        const w = st.box.max.x - st.box.min.x, d = st.box.max.z - st.box.min.z;
-        return { x: c.x, z: c.z, rot: 0, scale: Math.max(w / MAP_W, d / MAP_H), mirror: false };
-    }
-
-    function mapPlane(tex, rect) {
-        const geo = new THREE.PlaneGeometry(1, 1);
-        geo.rotateX(-Math.PI / 2);              // map top toward -z: map y grows toward +z
-        const [x0, y0, x1, y1] = rect;
-        const u0 = x0 / MAP_W, u1 = x1 / MAP_W, vt = 1 - y0 / MAP_H, vb = 1 - y1 / MAP_H;
-        geo.setAttribute('uv', new THREE.Float32BufferAttribute([u0, vt, u1, vt, u0, vb, u1, vb], 2));
-        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide }));
-        mesh.renderOrder = 15;
-        return mesh;
-    }
-
-    // The base map's texture, with the pieces' parts cleared out of it.
-    function baseTexture() {
-        const img = mapView.img;
-        if (!img) return null;
-        const c = document.createElement('canvas');
-        c.width = img.naturalWidth || img.width; c.height = img.naturalHeight || img.height;
-        const g = c.getContext('2d');
-        g.drawImage(img, 0, 0, c.width, c.height);
-        const kx = c.width / MAP_W, ky = c.height / MAP_H;
-        for (const p of pieces()) g.clearRect(p.rect[0] * kx, p.rect[1] * ky, (p.rect[2] - p.rect[0]) * kx, (p.rect[3] - p.rect[1]) * ky);
-        const t = new THREE.CanvasTexture(c);
-        t.colorSpace = THREE.SRGBColorSpace;
-        return t;
-    }
+    const mapTabOn = () => !!st?.hallway && activeTab === 'map';
+    function mapShown() { return mapTabOn() && $('.dangan-dio-mapshow').checked && complete().length >= 2; }
 
     async function ensureMapImage() {
         const data = opts.getFloorMap?.(st.pin);
@@ -610,263 +566,293 @@ export async function openDiorama(opts) {
             img.src = url;
             try { await img.decode(); } catch { return false; }
             mapView.img = img;
+            picImg.src = url;
             mapView.tex?.dispose?.();
             mapView.tex = new THREE.Texture(img);
             mapView.tex.colorSpace = THREE.SRGBColorSpace;
             mapView.tex.needsUpdate = true;
+            mapView.sig = '';
         }
         return true;
     }
 
-    // Rebuild every map mesh (after a cut, a delete, or a new model).
-    function rebuildMapMeshes() {
-        if (mapView.root) {
-            scene.remove(mapView.root);
-            mapView.root.traverse((o) => { if (o.isMesh || o.isLine) { o.geometry.dispose(); if (o.material !== mapView.ring?.material && o.material !== mapView.knob?.material) o.material.dispose(); } });
-        }
-        mapView.baseTex?.dispose?.();
-        mapView.pieces.clear();
-        const root = new THREE.Group();
-        if (st?.cfg.mapFit && mapView.img) {
-            mapView.baseTex = baseTexture();
-            const g = new THREE.Group();
-            g.add(mapPlane(mapView.baseTex, [0, 0, MAP_W, MAP_H]));
-            g.userData.item = 'base';
-            root.add(g);
-            mapView.base = g;
-            for (const p of pieces()) {
-                const pg = new THREE.Group();
-                const plane = mapPlane(mapView.tex, p.rect);
-                plane.renderOrder = 16;
-                pg.add(plane);
-                pg.userData.item = p.id;
-                root.add(pg);
-                mapView.pieces.set(p.id, pg);
-            }
-        }
-        if (!mapView.ring) {
-            mapView.ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.008, 8, 128), new THREE.MeshBasicMaterial({ color: GOLD, depthTest: false }));
-            mapView.ring.rotation.x = Math.PI / 2;
-            mapView.ring.renderOrder = 22;
-            mapView.knob = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: PINK, depthTest: false }));
-            mapView.knob.renderOrder = 23;
-        }
-        mapView.outline = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([0, 1, 2, 3].map(() => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: GOLD, depthTest: false }));
-        mapView.outline.renderOrder = 22;
-        root.add(mapView.ring, mapView.knob, mapView.outline);
-        scene.add(root);
-        mapView.root = root;
-        placeMap();
-    }
-
-    // Place each item's group, and the handles on the selected one.
-    function placeItem(group, fit, rect, layer) {
-        const s = fit.scale;
-        group.position.set(fit.x, st.floorY + (0.03 + layer * 0.004) * st.u, fit.z);
-        group.rotation.set(0, fit.rot, 0);
-        group.scale.set(fit.mirror ? -1 : 1, 1, 1);
-        const plane = group.children[0];
-        const [cx, cy] = rectMid(rect);
-        plane.position.set((cx - MAP_W / 2) * s, 0, (cy - MAP_H / 2) * s);
-        plane.scale.set((rect[2] - rect[0]) * s, 1, (rect[3] - rect[1]) * s);
-    }
-    function placeMap() {
-        if (!mapView.root || !st?.cfg.mapFit) { if (mapView.root) mapView.root.visible = false; return; }
-        mapView.root.visible = mapShown();
-        if (mapView.base) placeItem(mapView.base, st.cfg.mapFit, [0, 0, MAP_W, MAP_H], 0);
-        pieces().forEach((p, i) => { const g = mapView.pieces.get(p.id); if (g) placeItem(g, p, p.rect, i + 1); });
-        const it = selItem();
-        if (it) {
-            const f = placedMapFit(it.fit);
-            const y = st.floorY + 0.05 * st.u;
-            const [px, pz] = f.toWorld(rectMid(it.rect));
-            const R = Math.hypot(it.rect[2] - it.rect[0], it.rect[3] - it.rect[1]) * it.fit.scale / 2 * 1.04;
-            mapView.ring.position.set(px, y, pz);
-            mapView.ring.scale.set(R, R, R);
-            const [kx, kz] = f.toWorld([it.rect[2], it.rect[3]]);
-            mapView.knob.position.set(kx, y, kz);
-            const pts = [[it.rect[0], it.rect[1]], [it.rect[2], it.rect[1]], [it.rect[2], it.rect[3]], [it.rect[0], it.rect[3]]].map(m => { const w = f.toWorld(m); return new THREE.Vector3(w[0], y, w[1]); });
-            mapView.outline.geometry.setFromPoints(pts);
-        }
-        touch();
-    }
-
     async function syncMap() {
-        if (mapShown()) {
-            if (!(await ensureMapImage())) { if (activeTab === 'map') flashHint('This floor has no map picture to line up.'); }
-            else if (!mapView.root || mapView.root.userData.sig !== mapSig()) { rebuildMapMeshes(); mapView.root.userData.sig = mapSig(); }
+        const on = mapTabOn();
+        pic.hidden = !on;
+        if (on && !(await ensureMapImage())) {
+            pic.hidden = true;
+            flashHint('This floor has no map picture to match.');
         }
-        placeMap();
-        syncMapFields();
-        syncPieceList();
-        if (activeTab === 'map' && st?.hallway && !mode) hint.textContent = 'Drag the map or a piece to move it · the gold ring turns it · the pink knob sizes it';
+        drawPicDots();
+        syncPointList();
+        syncOverlay();
+        rebuildMarks();
+        if (on && !mode) hint.textContent = complete().length >= 2
+            ? 'Point at the floor: the cyan cross shows where you are on the map · drag a dot to fix it'
+            : 'Match a point: click a spot on the map picture, then the same spot on the model';
         touch();
     }
-    const mapSig = () => `${mapView.src}|${st?.pin?.id}|${pieces().map(p => p.id + ':' + p.rect.join(',')).join(';')}|${!!st?.cfg.mapFit}`;
 
-    function setMapFit(mf) {
-        st.cfg.mapFit = mf;
-        if (!mf) { st.cfg.mapPieces = []; mapSel = 'base'; }
-        save();
-        syncMap();
-    }
-
-    function syncPieceList() {
-        const box = root.querySelector('.dangan-dio-mappieces');
-        if (!box || !st) return;
-        box.innerHTML = '';
-        if (!st.cfg.mapFit) return;
-        const row = (id, label, extra) => {
-            const r = document.createElement('div');
-            r.className = 'dangan-dio-door dangan-dio-block' + (mapSel === id ? ' is-selected' : '');
-            r.innerHTML = `<span class="dangan-dio-name">${esc(label)}</span>${extra || ''}`;
-            r.querySelector('.dangan-dio-name').addEventListener('click', () => { mapSel = id; placeMap(); syncMapFields(); syncPieceList(); });
-            box.appendChild(r);
-            return r;
-        };
-        row('base', 'Whole map');
-        pieces().forEach((p, i) => {
-            const r = row(p.id, `Piece ${i + 1}`, `<button type="button" class="dangan-dio-btn" data-k="reset" title="Put it back with the whole map">↺</button><button type="button" class="dangan-dio-btn" data-k="del" title="Glue it back (remove the piece)">✕</button>`);
-            r.querySelector('[data-k="reset"]').addEventListener('click', () => { Object.assign(p, { x: st.cfg.mapFit.x, z: st.cfg.mapFit.z, rot: st.cfg.mapFit.rot, scale: st.cfg.mapFit.scale, mirror: st.cfg.mapFit.mirror }); save(); syncMap(); });
-            r.querySelector('[data-k="del"]').addEventListener('click', () => { st.cfg.mapPieces = pieces().filter(x => x !== p); if (mapSel === p.id) mapSel = 'base'; save(); syncMap(); });
-        });
-    }
-
-    function syncMapFields() {
-        const el = root.querySelector('.dangan-dio-mapfields');
-        if (!el || !st) return;
-        const it = selItem();
-        const mf = it?.fit;
-        el.classList.toggle('is-off', !mf);
-        for (const inp of el.querySelectorAll('[data-m]')) {
-            if (document.activeElement === inp) continue;
-            const k = inp.dataset.m;
-            if (k === 'mirror') { inp.checked = !!mf?.mirror; continue; }
-            if (!mf) { inp.value = ''; continue; }
-            inp.value = k === 'rot' ? Math.round(((mf.rot * 180 / Math.PI) % 360 + 360) % 360)
-                : k === 'w' ? (MAP_W * mf.scale / st.u).toFixed(1)
-                : (placedMapFit(mf).toWorld(rectMid(it.rect))[k === 'x' ? 0 : 1] / st.u).toFixed(2);
+    // The picture laid on the floor through the points: a grid over the map
+    // whose corners are bent onto the model (map -> model, the pairs swapped).
+    function syncOverlay() {
+        const want = mapShown() && mapView.tex;
+        const sig = want ? JSON.stringify(complete().map(p => [p.at, p.map])) + mapView.src : '';
+        if (sig === mapView.sig) { if (mapView.mesh) mapView.mesh.visible = !!want; return; }
+        mapView.sig = sig;
+        if (mapView.mesh) { scene.remove(mapView.mesh); mapView.mesh.geometry.dispose(); mapView.mesh.material.dispose(); mapView.mesh = null; }
+        if (!want) return;
+        const back = warpFit(complete().map(p => ({ a: p.map, b: p.at })));
+        if (!back) return;
+        const NX = 48, NY = 28;
+        const pos = [], uv = [], idx = [];
+        const y = st.floorY + 0.03 * st.u;
+        for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) {
+            const mx = i / NX * MAP_W, my = j / NY * MAP_H;
+            const [wx, wz] = back.apply([mx, my]);
+            pos.push(wx, y, wz);
+            uv.push(i / NX, 1 - j / NY);
         }
-    }
-    root.querySelector('.dangan-dio-mapfields').addEventListener('change', (e) => {
-        const k = e.target.dataset.m;
-        const it = selItem();
-        if (!k || !it) return;
-        const mf = it.fit, pivot = rectMid(it.rect);
-        const v = Number(e.target.value);
-        let next = null;
-        if (k === 'mirror') next = mapFitAbout(mf, pivot, { mirror: e.target.checked });
-        else if (!Number.isFinite(v)) return;
-        else if (k === 'rot') next = mapFitAbout(mf, pivot, { rot: v * Math.PI / 180 });
-        else if (k === 'w') { if (v > 0) next = mapFitAbout(mf, pivot, { scale: v * st.u / MAP_W }); }
-        else {
-            const w = placedMapFit(mf).toWorld(pivot);
-            next = { ...mf };
-            if (k === 'x') next.x += v * st.u - w[0]; else next.z += v * st.u - w[1];
+        for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+            const a = j * (NX + 1) + i, b = a + 1, c = a + NX + 1, d = c + 1;
+            idx.push(a, c, b, b, c, d);
         }
-        if (!next) return;
-        Object.assign(mf, { x: next.x, z: next.z, rot: next.rot, scale: next.scale, mirror: next.mirror });
-        save();
-        syncMap();
-    });
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        geo.setIndex(idx);
+        mapView.mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: mapView.tex, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
+        mapView.mesh.renderOrder = 15;
+        scene.add(mapView.mesh);
+    }
     $('.dangan-dio-mapshow').checked = true;
     $('.dangan-dio-mapshow').addEventListener('change', () => syncMap());
 
+    // ── The picture ──
+    const picRect = () => pic.querySelector('.dangan-dio-map2d-pic').getBoundingClientRect();
+    function picToMap(e) {
+        const r = picRect();
+        return [Math.max(0, Math.min(MAP_W, (e.clientX - r.left) / r.width * MAP_W)), Math.max(0, Math.min(MAP_H, (e.clientY - r.top) / r.height * MAP_H))];
+    }
+    function drawPicDots() {
+        picDots.innerHTML = '';
+        points().forEach((p, i) => {
+            if (!p.map) return;
+            const d = document.createElement('div');
+            d.className = 'dangan-dio-mapdot' + (mode?.kind === 'mappt' && mode.id === p.id ? ' is-active' : '') + (p.at ? '' : ' is-half');
+            d.dataset.id = p.id;
+            d.textContent = String(i + 1);
+            d.style.left = `${p.map[0] / MAP_W * 100}%`;
+            d.style.top = `${p.map[1] / MAP_H * 100}%`;
+            d.title = 'Drag to move this point on the map';
+            picDots.appendChild(d);
+        });
+    }
+    let dotDrag = null;
+    pic.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || !st) return;
+        if (e.target.closest('.dangan-dio-map2d-size')) return;
+        if (!e.target.closest('.dangan-dio-map2d-pic')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dot = e.target.closest('.dangan-dio-mapdot');
+        if (dot) {
+            dotDrag = { id: dot.dataset.id, moved: false };
+            pic.setPointerCapture?.(e.pointerId);
+            return;
+        }
+        // A click on the picture: this point's map spot (starting one if
+        // none is being matched).
+        if (mode?.kind !== 'mappt') startPoint();
+        const pt = points().find(p => p.id === mode.id);
+        if (!pt) return;
+        pt.map = picToMap(e);
+        pointStepDone(pt);
+    });
+    pic.addEventListener('pointermove', (e) => {
+        if (!dotDrag) return;
+        const pt = points().find(p => p.id === dotDrag.id);
+        if (!pt) return;
+        pt.map = picToMap(e);
+        dotDrag.moved = true;
+        drawPicDots();
+        syncOverlay();
+        touch();
+    });
+    pic.addEventListener('pointerup', () => {
+        if (!dotDrag) return;
+        const d = dotDrag;
+        dotDrag = null;
+        if (d.moved) { save(); syncMap(); }
+        else selectPoint(d.id);
+    });
+    pic.querySelector('.dangan-dio-map2d-size').addEventListener('click', (e) => { e.stopPropagation(); pic.classList.toggle('is-big'); touch(); });
+
+    // ── The model ──
     function floorPointFrom(e) {
+        const hit = pick(e);
+        if (hit && hit.normal.y > 0.5) return hit.point;
         const r = canvas.getBoundingClientRect();
         raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
         return raycaster.ray.intersectPlane(floorPlane(), new THREE.Vector3());
     }
-    // Returns true when the press grabbed the map (knob, ring, a piece or
-    // the whole map). Grabbing an item selects it.
-    function mapPointerDown(e) {
-        if (!mapShown() || !mapView.root || e.button !== 0) return false;
+    function pointModelClick(e) {
         const p = floorPointFrom(e);
-        if (!p) return false;
-        let kind = null;
-        if (raycaster.intersectObject(mapView.knob, false).length) kind = 'scale';
-        else if (raycaster.intersectObject(mapView.ring, false).length) kind = 'rotate';
-        else {
-            // Pieces sit above the whole map: the last one drawn wins.
-            const order = [...pieces()].reverse().map(x => mapView.pieces.get(x.id)).filter(Boolean);
-            if (mapView.base) order.push(mapView.base);
-            const hit = order.find(g => raycaster.intersectObject(g, true).length);
-            if (!hit) return false;
-            if (mapSel !== hit.userData.item) { mapSel = hit.userData.item; syncPieceList(); }
-            kind = 'move';
-        }
-        const it = selItem();
-        const pivot = rectMid(it.rect);
-        const pw = placedMapFit(it.fit).toWorld(pivot);
-        mapView.drag = { kind, item: it, pivot, start: { ...it.fit }, p0: p.clone(), a0: Math.atan2(p.x - pw[0], p.z - pw[1]), d0: Math.max(1e-6, Math.hypot(p.x - pw[0], p.z - pw[1])), pw };
-        canvas.setPointerCapture?.(e.pointerId);
-        placeMap();
-        return true;
+        if (!p) { flashHint('Click the floor.'); return; }
+        const pt = points().find(x => x.id === mode.id);
+        if (!pt) return;
+        pt.at = [p.x, p.z];
+        pointStepDone(pt);
     }
-    function mapPointerMove(e) {
-        const d = mapView.drag;
-        const p = floorPointFrom(e);
-        if (!p) return;
-        let next;
-        if (d.kind === 'move') next = { ...d.start, x: d.start.x + (p.x - d.p0.x), z: d.start.z + (p.z - d.p0.z) };
-        else if (d.kind === 'rotate') {
-            let rot = d.start.rot + Math.atan2(p.x - d.pw[0], p.z - d.pw[1]) - d.a0;
-            if (e.shiftKey) rot = Math.round(rot / (Math.PI / 12)) * (Math.PI / 12);
-            next = mapFitAbout(d.start, d.pivot, { rot });
-        } else {
-            next = mapFitAbout(d.start, d.pivot, { scale: Math.max(1e-4, d.start.scale * Math.hypot(p.x - d.pw[0], p.z - d.pw[1]) / d.d0) });
-        }
-        Object.assign(d.item.fit, { x: next.x, z: next.z, rot: next.rot, scale: next.scale, mirror: next.mirror });
-        placeMap();
-        syncMapFields();
-    }
-    function mapPointerUp() {
-        if (!mapView.drag) return false;
-        mapView.drag = null;
-        save();
-        syncMapFields();
-        return true;
+    // Hovering the model: where that spot is on the map.
+    function mapHover(e) {
+        const fit = liveFit();
+        if (!fit || pic.hidden || drag || ptDrag) { picCursor.hidden = true; return; }
+        // Through the collision tree (fast enough for every move), below
+        // the cutaway; else the floor plane.
+        const r = canvas.getBoundingClientRect();
+        raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+        const { origin: o, direction: dir } = raycaster.ray;
+        let p = null;
+        // Start the ray at the cutaway plane, so the cut-off ceiling isn't hit.
+        const t0 = dir.y < -1e-6 ? Math.max(0, (cut.constant - o.y) / dir.y) : 0;
+        const h = st.probe.cast(o.x + dir.x * t0, o.y + dir.y * t0, o.z + dir.z * t0, dir.x, dir.y, dir.z, camera.far);
+        if (h) p = new THREE.Vector3(o.x + dir.x * (t0 + h.distance), 0, o.z + dir.z * (t0 + h.distance));
+        else p = raycaster.ray.intersectPlane(floorPlane(), new THREE.Vector3());
+        if (!p) { picCursor.hidden = true; return; }
+        const [mx, my] = fit.apply([p.x, p.z]);
+        const out = mx < 0 || my < 0 || mx > MAP_W || my > MAP_H;
+        picCursor.hidden = out;
+        if (!out) { picCursor.style.left = `${mx / MAP_W * 100}%`; picCursor.style.top = `${my / MAP_H * 100}%`; }
     }
 
-    // Cut a piece: drag a rectangle over the whole map.
-    function mapCutDown(e) {
-        if (e.button !== 0 || !st.cfg.mapFit) return false;
-        const p = floorPointFrom(e);
-        if (!p) return false;
-        const m = placedMapFit(st.cfg.mapFit).apply([p.x, p.z]);
-        mode.a = m;
-        mode.b = m;
-        canvas.setPointerCapture?.(e.pointerId);
-        return true;
+    // Point labels on the model (dragged to move the model spot).
+    let ptDrag = null;
+    function addPointLabels() {
+        points().forEach((p, i) => {
+            if (!p.at) return;
+            const el = document.createElement('div');
+            el.className = 'dangan-dio-label is-mappt' + (mode?.kind === 'mappt' && mode.id === p.id ? ' is-active' : '') + (p.map ? '' : ' is-half');
+            el.dataset.mappt = p.id;
+            el.textContent = String(i + 1);
+            el.title = 'Drag to move this point on the model';
+            el.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                ptDrag = { id: p.id, moved: false };
+                el.setPointerCapture?.(e.pointerId);
+            });
+            el.addEventListener('pointermove', (e) => {
+                if (!ptDrag || ptDrag.id !== p.id) return;
+                const w = floorPointFrom(e);
+                if (!w) return;
+                p.at = [w.x, w.z];
+                ptDrag.moved = true;
+                syncOverlay();
+                touch();
+            });
+            el.addEventListener('pointerup', () => {
+                if (!ptDrag) return;
+                const d = ptDrag;
+                ptDrag = null;
+                if (d.moved) { save(); syncMap(); } else selectPoint(p.id);
+            });
+            labels.appendChild(el);
+        });
     }
-    function mapCutMove(e) {
-        const p = floorPointFrom(e);
-        if (!p || !mode.a) return;
-        mode.b = placedMapFit(st.cfg.mapFit).apply([p.x, p.z]);
-        // Preview: the outline follows the rectangle being cut.
-        const f = placedMapFit(st.cfg.mapFit);
-        const r = cutRect();
-        const y = st.floorY + 0.05 * st.u;
-        mapView.outline.geometry.setFromPoints([[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(m => { const w = f.toWorld(m); return new THREE.Vector3(w[0], y, w[1]); }));
-        touch();
+
+    // ── Steps ──
+    function startPoint() {
+        if (!st?.hallway) return;
+        // Carry on with a half-matched one rather than start another.
+        const half = points().find(p => !(p.map && p.at));
+        const pt = half || { id: `pt${Date.now().toString(36)}`, map: null, at: null };
+        if (!half) points().push(pt);
+        setMode({ kind: 'mappt', id: pt.id });
+        drawPicDots();
+        syncPointList();
     }
-    const clampM = (v, hi) => Math.max(0, Math.min(hi, v));
-    function cutRect() {
-        const [a, b] = [mode.a, mode.b];
-        return [clampM(Math.min(a[0], b[0]), MAP_W), clampM(Math.min(a[1], b[1]), MAP_H), clampM(Math.max(a[0], b[0]), MAP_W), clampM(Math.max(a[1], b[1]), MAP_H)];
+    function selectPoint(id) {
+        setMode({ kind: 'mappt', id });
+        syncMap();
     }
-    function mapCutUp() {
-        if (!mode?.a) return;
-        const r = cutRect().map(v => Math.round(v));
+    function pointStepDone(pt) {
+        save();
+        if (pt.map && pt.at) {
+            // Matched: straight on to the next one.
+            const n = complete().length;
+            if (n === 2) flashHint('Lined up. Add points wherever the cross drifts from where you point.');
+            const next = { id: `pt${Date.now().toString(36)}`, map: null, at: null };
+            points().push(next);
+            mode = null;
+            setMode({ kind: 'mappt', id: next.id });
+        } else {
+            setMode({ kind: 'mappt', id: pt.id });
+        }
+        syncMap();
+    }
+    function dropEmptyPoints() {
+        const before = points().length;
+        st.cfg.mapPoints = points().filter(p => p.map || p.at);
+        if (st.cfg.mapPoints.length !== before) save();
+    }
+    function clearPoints() {
+        st.cfg.mapPoints = [];
+        // The older hand placement goes too.
+        st.cfg.mapFit = null;
+        st.cfg.mapPieces = [];
         setMode(null);
-        if (r[2] - r[0] < 6 || r[3] - r[1] < 6) { flashHint('Drag a bigger rectangle over the map.'); placeMap(); return; }
-        const id = `piece${Date.now().toString(36)}`;
-        const b = st.cfg.mapFit;
-        st.cfg.mapPieces = [...pieces(), { id, rect: r, x: b.x, z: b.z, rot: b.rot, scale: b.scale, mirror: b.mirror }];
-        mapSel = id;
         save();
         syncMap();
-        flashHint('Cut. Drag the piece where it belongs; the ring turns it, the knob sizes it.');
+    }
+    function pointsFromDoors() {
+        const pins = new Map((opts.doorTargets?.(st.pin) || []).map(t => [t.pin.id, t.pin]));
+        let added = 0;
+        for (const d of st.cfg.doors || []) {
+            const pin = pins.get(d.targetPinId);
+            if (!pin || !Number.isFinite(pin.x) || !Number.isFinite(pin.y)) continue;
+            if (points().some(p => p.door === d.id)) continue;
+            points().push({ id: `pt${Date.now().toString(36)}${added}`, map: [pin.x, pin.y], at: [d.pos[0], d.pos[2]], door: d.id });
+            added++;
+        }
+        if (!added) { flashHint('Place doors first (the DOORS tab), or match points by hand.'); return; }
+        save();
+        setMode(null);
+        syncMap();
+        flashHint(`${added} point${added === 1 ? '' : 's'} from doors. Each sits on its room's pin: drag the dots onto the doorways in the picture.`);
+    }
+
+    function syncPointList() {
+        const box = root.querySelector('.dangan-dio-mappts');
+        const state = root.querySelector('.dangan-dio-mapstate');
+        if (!box || !st) return;
+        box.innerHTML = '';
+        points().forEach((p, i) => {
+            const r = document.createElement('div');
+            r.className = 'dangan-dio-door dangan-dio-block' + (mode?.kind === 'mappt' && mode.id === p.id ? ' is-selected' : '');
+            const status = p.map && p.at ? 'matched' : p.map ? 'needs a spot on the model' : p.at ? 'needs a spot on the map' : 'click the map, then the model';
+            r.innerHTML = `<span class="dangan-dio-mapnum">${i + 1}</span><span class="dangan-dio-name">Point ${i + 1}<small>${esc(status)}</small></span>`;
+            r.querySelector('.dangan-dio-name').addEventListener('click', () => selectPoint(p.id));
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'dangan-dio-btn';
+            del.textContent = '✕';
+            del.title = 'Remove this point';
+            del.addEventListener('click', () => {
+                st.cfg.mapPoints = points().filter(x => x !== p);
+                if (mode?.kind === 'mappt' && mode.id === p.id) setMode(null);
+                save();
+                syncMap();
+            });
+            r.appendChild(del);
+            box.appendChild(r);
+        });
+        const n = complete().length;
+        state.textContent = n >= 2 ? `${n} points matched: the Tab map's marker follows you.`
+            : st.cfg.mapFit ? 'Your earlier hand placement is used until two points are matched.'
+            : n === 1 ? 'One more point and the map is lined up.'
+            : 'No points yet: the marker is placed from the doors, if any.';
     }
 
     // ── Markers ─────────────────────────────────────────────────────────
@@ -915,6 +901,7 @@ export async function openDiorama(opts) {
         for (const o of [...marks.children]) if (o !== ghost) marks.remove(o);
         labels.innerHTML = '';
         if (!st?.hallway) return;
+        if (activeTab === 'map') addPointLabels();
         for (const d of st.cfg.doors) {
             const g = doorFrame(selectedDoor === d.id ? CYAN : GOLD);
             placeDoorMesh(g, d.pos, d.normal);
@@ -957,6 +944,14 @@ export async function openDiorama(opts) {
             if (el.dataset.doorId) {
                 const d = st.cfg.doors.find(x => x.id === el.dataset.doorId);
                 if (d) p = [d.pos[0], d.pos[1] + DOOR_H_M * 1.15 * st.u, d.pos[2]];
+            } else if (el.dataset.mappt) {
+                const pt = points().find(x => x.id === el.dataset.mappt);
+                if (!pt?.at) { el.style.display = 'none'; continue; }
+                v.set(pt.at[0], st.floorY + 0.05 * st.u, pt.at[1]).project(camera);
+                if (v.z > 1) { el.style.display = 'none'; continue; }
+                el.style.display = '';
+                el.style.transform = `translate(${(v.x + 1) / 2 * r.width}px, ${(1 - v.y) / 2 * r.height}px) translate(-50%, -50%)`;
+                continue;
             } else if (el.dataset.start && st.cfg.spawn) {
                 p = [st.cfg.spawn.pos[0], st.cfg.spawn.pos[1] + 0.9 * st.u, st.cfg.spawn.pos[2]];
             }
@@ -1021,7 +1016,7 @@ export async function openDiorama(opts) {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
         if (!st) return;
-        if (mode?.kind === 'cut') { mapCutDown(e); return; }
+        if (mode?.kind === 'mappt' && e.button === 0 && !e.shiftKey) { pointModelClick(e); return; }
         if (mode?.kind === 'ceilauto' && e.button === 0) {
             const hit = pick(e);
             if (!hit) { flashHint('Click the floor of a room.'); return; }
@@ -1045,7 +1040,6 @@ export async function openDiorama(opts) {
             flashHint('Ceiling built. Move, turn or resize it, or change its colour in the list.');
             return;
         }
-        if (!mode && mapPointerDown(e)) return;
         if (!mode && tools.pointerDown(e)) return;
         // Click a wall or floor patch to select it.
         if (!mode && e.button === 0 && st.blocks) {
@@ -1089,8 +1083,7 @@ export async function openDiorama(opts) {
         canvas.setPointerCapture?.(e.pointerId);
     });
     canvas.addEventListener('pointermove', (e) => {
-        if (mode?.kind === 'cut' && mode.a) { mapCutMove(e); return; }
-        if (mapView.drag) { mapPointerMove(e); return; }
+        if (activeTab === 'map') mapHover(e);
         if (tools.pointerMove(e)) return;
         if (drag) {
             const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -1132,8 +1125,6 @@ export async function openDiorama(opts) {
         drag = null;
     };
     canvas.addEventListener('pointerup', (e) => {
-        if (mode?.kind === 'cut') { mapCutUp(); return; }
-        if (mapPointerUp()) return;
         if (tools.pointerUp()) return;
         if ((mode?.kind === 'wall' || mode?.kind === 'floor') && mode.a) {
             const b = onLevel(e, mode.a.y) || mode.a;
@@ -1200,7 +1191,6 @@ export async function openDiorama(opts) {
         camera.far = rad * 20 + st.size.length() * 4;
         camera.updateProjectionMatrix();
         tools.update();
-        if (mapView.root?.visible) mapView.knob.scale.setScalar(camera.position.distanceTo(mapView.knob.position) * 0.02);
         renderer.render(scene, camera);
         updateLabels();
     }
@@ -1225,5 +1215,5 @@ export async function openDiorama(opts) {
         close();
         return null;
     }
-    return { close, _state: () => ({ mode, pin: st?.pin?.id, orbit, cut: cut.constant }), _pick: pick, _camera: () => camera, _tools: tools };
+    return { close, _state: () => ({ mode, pin: st?.pin?.id, orbit, cut: cut.constant }), _pick: pick, _camera: () => camera, _tools: tools, _probe: () => st?.probe };
 }

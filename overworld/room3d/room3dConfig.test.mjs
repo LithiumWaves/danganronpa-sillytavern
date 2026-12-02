@@ -49,6 +49,8 @@ console.log('room3dConfig: all tests passed');
     assert(normalizeRoomCfg({ ceiling: { color: 'auto' } }).ceiling.color === 'auto', 'auto colour kept');
     assert(normalizeRoomCfg({ ceiling: { color: 'red' } }).ceiling.color === '#050505', 'bad colour falls back to black');
     assert(normalizeRoom3dSettings({}).showMapOnArrival === false && normalizeRoom3dSettings({ showMapOnArrival: true }).showMapOnArrival === true, 'map on arrival default off, can be turned on');
+    assert(normalizeRoomCfg({ mapPoints: [{ id: 'a', map: [1, 2], at: [3, '4'] }, { map: [1] }, { at: [5, 6] }] }).mapPoints.length === 2, 'map points: bad ones dropped, half-set kept');
+    assert(normalizeRoomCfg({ mapPoints: [{ id: 'a', map: [1, 2], at: [3, '4'] }] }).mapPoints[0].at[1] === 4, 'map point numbers parsed');
     console.log('room3dConfig: turn speed and ceiling ok');
 }
 

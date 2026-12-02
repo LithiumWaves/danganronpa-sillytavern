@@ -1138,7 +1138,83 @@ body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !importan
 .dangan-dio-fields input { width: 100%; }
 .dangan-dio-fields .dangan-dio-check { flex-direction: row; align-items: center; font: 600 13px/1 "Rajdhani", Arial, sans-serif; letter-spacing: 0; color: #e6e6e6; }
 .dangan-dio-fields.is-off { opacity: 0.4; pointer-events: none; }
-.dangan-dio-mapfields { padding-left: 0; }
+/* MAP: the picture floats top right over the stage; numbered pink dots
+   on it and on the model are the matched points. */
+.dangan-dio-map2d {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    z-index: 3;
+    width: clamp(240px, 36%, 520px);
+    background: rgba(8, 8, 10, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-top: 3px solid var(--dio-red);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+.dangan-dio-map2d.is-big { width: min(72%, 980px); }
+.dangan-dio-map2d[hidden] { display: none; }
+.dangan-dio-map2d-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 6px 5px 10px;
+    font: 400 12px/1 var(--dio-font);
+    letter-spacing: 0.14em;
+    color: #fff;
+}
+.dangan-dio-map2d-size { border: 0; background: #222; color: var(--dio-gold); width: 24px; height: 22px; cursor: pointer; font-size: 14px; line-height: 1; }
+.dangan-dio-map2d-size:hover { background: var(--dio-red); color: #fff; }
+.dangan-dio-map2d-pic { position: relative; aspect-ratio: 480 / 272; margin: 0 6px 6px; cursor: crosshair; user-select: none; touch-action: none; }
+.dangan-dio-map2d-pic img { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; image-rendering: auto; }
+.dangan-dio-map2d-dots { position: absolute; inset: 0; }
+.dangan-dio-mapdot,
+.dangan-dio-label.is-mappt {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: #ff3fa4;
+    color: #fff;
+    font: 700 12px/1 "Rajdhani", Arial, sans-serif;
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6), 0 0 10px #ff3fa4;
+    clip-path: none;
+    cursor: grab;
+    touch-action: none;
+}
+.dangan-dio-mapdot { transform: translate(-50%, -50%); }
+.dangan-dio-mapdot.is-half,
+.dangan-dio-label.is-mappt.is-half { background: #555; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6); }
+.dangan-dio-mapdot.is-active,
+.dangan-dio-label.is-mappt.is-active { background: var(--dio-gold); color: #111; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6), 0 0 12px var(--dio-gold); }
+.dangan-dio-map2d-cursor {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    background:
+        linear-gradient(#45e0ff, #45e0ff) center / 2px 100% no-repeat,
+        linear-gradient(#45e0ff, #45e0ff) center / 100% 2px no-repeat;
+    filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 4px #45e0ff);
+}
+.dangan-dio-map2d-cursor[hidden] { display: none; }
+.dangan-dio-mapnum {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    flex: none;
+    border-radius: 50%;
+    background: #ff3fa4;
+    color: #fff;
+    font: 700 11px/1 "Rajdhani", Arial, sans-serif;
+}
+.dangan-dio-mappts { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 6px; }
+.dangan-dio-mappts .dangan-dio-name small { display: block; margin: 2px 0 0; }
 
 /* Stage: a red frame, a corner badge, DR-styled tools and hint. */
 .dangan-dio-stage { position: relative; flex: 1; min-width: 0; background: #08080a; }

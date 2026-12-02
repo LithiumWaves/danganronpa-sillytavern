@@ -136,3 +136,65 @@ export function mapFitAbout(mf, pivot, change) {
     next.z += before[1] - now[1];
     return next;
 }
+
+// ── Matched points (the diorama's MAP points) ──────────────────────────────
+// The game's floor maps are drawn, not surveyed: corridors are the wrong
+// length and turn at the wrong angles, so no single move / turn / size lays
+// one over the model. Instead the player matches spots: this corner of the
+// picture is that corner of the model. warpFit() bends the model onto the
+// map through those pairs: exact at each pair, and in between it follows
+// the nearest pairs most (moving least squares, similarity flavour, after a
+// best overall fit that also finds a mirrored map).
+// pairs: [{ a: [x, z], b: [mx, my] }]. Returns null with fewer than two
+// distinct points, else { apply([x, z]) -> [mx, my], warped: true }.
+export function warpFit(pairs) {
+    const pts = (pairs || []).filter(p => p && p.a && p.b && p.a.every(Number.isFinite) && p.b.every(Number.isFinite));
+    const base = fitSimilarity(pts);
+    if (!base) return null;
+    if (pts.length < 3) return { ...base, warped: true };
+    // In map space after the overall fit: what's left to bend is small.
+    const P = pts.map(p => base.apply(p.a));
+    const Q = pts.map(p => p.b);
+    const n = pts.length;
+    // Spread of the points: weights fall off with distance relative to it.
+    let span = 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) span = Math.max(span, Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]));
+    const eps = Math.max(1e-6, span * 1e-6);
+    const apply = (w) => {
+        const v = base.apply(w);
+        let sw = 0, px = 0, py = 0, qx = 0, qy = 0;
+        const wts = new Array(n);
+        for (let i = 0; i < n; i++) {
+            const d2 = (P[i][0] - v[0]) ** 2 + (P[i][1] - v[1]) ** 2;
+            if (d2 < eps * eps) return [Q[i][0], Q[i][1]];
+            const wi = 1 / d2;
+            wts[i] = wi;
+            sw += wi; px += wi * P[i][0]; py += wi * P[i][1]; qx += wi * Q[i][0]; qy += wi * Q[i][1];
+        }
+        px /= sw; py /= sw; qx /= sw; qy /= sw;
+        // The weighted similarity (a complex scale-and-turn m) taking the
+        // points around v onto their map spots.
+        let re = 0, im = 0, den = 0;
+        for (let i = 0; i < n; i++) {
+            const ax = P[i][0] - px, ay = P[i][1] - py;
+            const bx = Q[i][0] - qx, by = Q[i][1] - qy;
+            re += wts[i] * (ax * bx + ay * by);
+            im += wts[i] * (ax * by - ay * bx);
+            den += wts[i] * (ax * ax + ay * ay);
+        }
+        if (den < 1e-12) return [qx + v[0] - px, qy + v[1] - py];
+        const mr = re / den, mi = im / den;
+        const dx = v[0] - px, dy = v[1] - py;
+        return [qx + mr * dx - mi * dy, qy + mi * dx + mr * dy];
+    };
+    return { apply, mirror: base.mirror, warped: true };
+}
+
+// The live fit for a hallway's config: matched points first (two or more
+// complete pairs), else the older laid-on placement (and its pieces).
+export function hallwayFit(cfg) {
+    const pairs = (cfg?.mapPoints || []).filter(p => p.map && p.at).map(p => ({ a: p.at, b: p.map }));
+    if (pairs.length >= 2) return warpFit(pairs);
+    if (cfg?.mapFit) return composeMapFit(cfg.mapFit, cfg.mapPieces);
+    return null;
+}

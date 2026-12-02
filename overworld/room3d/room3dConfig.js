@@ -22,6 +22,9 @@
 //                     map's player marker
 //         mapPieces: [{ id, rect: [x0,y0,x1,y1], x, z, rot, scale, mirror }],
 //                     parts of the map cut out and placed on their own
+//         mapPoints: [{ id, map: [mx,my] | null, at: [x,z] | null }],
+//                     matched spots, picture <-> model (diorama MAP); two
+//                     or more complete ones win over mapFit / mapPieces
 //         blocks:  [{ id, kind: 'wall' | 'floor', pos: [x,y,z], size: [w,h,d],
 //                     yaw, visible, color, shape? }],  // walls, floor patches and
 //                     ceilings (shape: their outline, [x, z] in a -0.5..0.5 box;
@@ -106,6 +109,12 @@ export function normalizeRoomCfg(raw) {
         if (!f || !rect || !rect.every(Number.isFinite) || rect[2] <= rect[0] || rect[3] <= rect[1]) return null;
         return { id: String(p.id || `piece${i}`), rect, ...f };
     }).filter(Boolean) : [];
+    const pair = (v) => (Array.isArray(v) && v.length === 2 && v.every(x => Number.isFinite(Number(x))) ? v.map(Number) : null);
+    const mapPoints = Array.isArray(r.mapPoints) ? r.mapPoints.map((p, i) => {
+        const map = pair(p?.map), at = pair(p?.at);
+        if (!map && !at) return null;
+        return { id: String(p.id || `pt${i}`), map, at };
+    }).filter(Boolean).slice(0, 64) : [];
     let ceiling = null;
     if (r.ceiling && typeof r.ceiling === 'object') {
         const c = String(r.ceiling.color || '');
@@ -124,6 +133,7 @@ export function normalizeRoomCfg(raw) {
         blocks,
         mapFit,
         mapPieces,
+        mapPoints,
     };
 }
 

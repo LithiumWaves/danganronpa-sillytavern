@@ -72,3 +72,29 @@ console.log('mapFit: all tests passed');
     assert(mapHeading(f, 0, onPiece) !== undefined, 'heading over a piece');
     console.log('mapFit: pieces ok');
 }
+
+// Matched points: exact at each pair, smooth between, mirror found.
+{
+    const { warpFit, hallwayFit } = await import('./mapFit.js');
+    const close = (p, q, tol = 1e-6) => Math.hypot(p[0] - q[0], p[1] - q[1]) < tol;
+    // An L-shaped corridor whose map draws the second leg half as long.
+    const pairs = [
+        { a: [0, 0], b: [100, 100] },
+        { a: [20, 0], b: [300, 100] },
+        { a: [20, 20], b: [300, 200] },   // second leg: 20 m -> 100 points
+    ];
+    const f = warpFit(pairs);
+    for (const p of pairs) assert(close(f.apply(p.a), p.b), 'exact at each pair');
+    const mid1 = f.apply([10, 0]), mid2 = f.apply([20, 10]);
+    assert(Math.abs(mid1[0] - 200) < 15 && Math.abs(mid1[1] - 100) < 15, 'halfway down the first leg: ' + mid1);
+    assert(Math.abs(mid2[0] - 300) < 15 && Math.abs(mid2[1] - 150) < 15, 'halfway down the second leg: ' + mid2);
+    // Mirrored map.
+    const m = warpFit([{ a: [0, 0], b: [0, 0] }, { a: [10, 0], b: [-10, 0] }, { a: [0, 10], b: [0, 10] }]);
+    assert(close(m.apply([5, 5]), [-5, 5], 1e-3) && m.mirror, 'mirror found: ' + m.apply([5, 5]));
+    assert(warpFit([{ a: [0, 0], b: [0, 0] }]) === null, 'one pair is not enough');
+    // hallwayFit: points win over a placement; a half-set point is skipped.
+    const cfg = { mapPoints: [{ at: [0, 0], map: [1, 1] }, { at: [1, 0], map: [2, 1] }, { at: [5, 5] }], mapFit: { x: 0, z: 0, rot: 0, scale: 1 } };
+    assert(hallwayFit(cfg).warped && close(hallwayFit(cfg).apply([1, 0]), [2, 1]), 'points win');
+    assert(!hallwayFit({ mapPoints: [], mapFit: { x: 0, z: 0, rot: 0, scale: 1 } }).warped, 'else the placement');
+    console.log('mapFit: matched points ok');
+}

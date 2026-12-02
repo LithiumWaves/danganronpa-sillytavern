@@ -36,7 +36,7 @@ import { estimateUnitsPerMeter, sharedUnitsPerMeter } from './modelMeta.js';
 import { buildWalkGrid, findFloorAt, moveWithCollision, keepClear, createProbe, placeGroups, nearestCell, bestViewpoint, mainFloorMask, roomViewpoint, gridCacheKey, partsView, clearCells } from './walkGrid.js';
 import { createFloorMapOverlay } from './floorMapOverlay.js';
 import { figureBounds, fitSprite } from './spriteFit.js';
-import { fitSimilarity, mapHeading, composeMapFit } from './mapFit.js';
+import { fitSimilarity, mapHeading, hallwayFit } from './mapFit.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 import { createReticle } from './reticle.js';
 import { createPauseMenu } from './pauseMenu.js';
@@ -1466,10 +1466,11 @@ export function createRoom3d(deps) {
     let mapFitCache = { sig: '', fit: null };
     function hallwayMapFit() {
         // The map laid on the floor in the diorama wins; else the doors.
-        const placed = current?.cfg?.mapFit;
-        if (placed) {
-            const k = 'placed:' + JSON.stringify([placed, current.cfg.mapPieces || []]);
-            if (mapFitCache.sig !== k) mapFitCache = { sig: k, fit: composeMapFit(placed, current.cfg.mapPieces) };
+        // Matched points (or the older laid-on map) win over the doors.
+        const cfg = current?.cfg;
+        if (cfg && ((cfg.mapPoints || []).filter(p => p.map && p.at).length >= 2 || cfg.mapFit)) {
+            const k = 'cfg:' + JSON.stringify([cfg.mapPoints, cfg.mapFit, cfg.mapPieces || []]);
+            if (mapFitCache.sig !== k) mapFitCache = { sig: k, fit: hallwayFit(cfg) };
             return mapFitCache.fit;
         }
         const doors = current?.cfg?.doors || [];
