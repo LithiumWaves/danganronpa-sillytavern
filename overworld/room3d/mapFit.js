@@ -50,11 +50,14 @@ function fitOne(pts, mirror) {
 
 // The map heading (radians, 0 = up on the map, clockwise positive) for a
 // player facing `yaw` in the hallway (yaw 0 looks down -Z).
-export function mapHeading(fit, yaw) {
+// `at` is where the player stands (a map cut into pieces turns each piece
+// its own way).
+export function mapHeading(fit, yaw, at = [0, 0]) {
     if (!fit) return 0;
+    const f = fit.pick ? fit.pick(at) : fit;
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-    const p0 = fit.apply([0, 0]);
-    const p1 = fit.apply([fx, fz]);
+    const p0 = f.apply(at);
+    const p1 = f.apply([at[0] + fx, at[1] + fz]);
     // Screen y grows downward, so "up" is -y.
     return Math.atan2(p1[0] - p0[0], -(p1[1] - p0[1]));
 }
@@ -101,4 +104,35 @@ export function mapFitFromSimilarity(fit, w = MAP_W, h = MAP_H) {
     // Where the map's centre is in the world.
     const mx = w / 2 - o[0], my = h / 2 - o[1];
     return { x: ix[0] * mx + iy[0] * my, z: ix[1] * mx + iy[1] * my, rot, scale, mirror };
+}
+
+// ── A map cut into pieces ("frankenstein") ──────────────────────────────────
+// pieces: [{ rect: [x0, y0, x1, y1] (map points), x, z, rot, scale, mirror }]:
+// each is the whole map placed its own way, of which only `rect` is drawn.
+// The player is on the piece whose rect their spot falls in (later pieces
+// first), else on the base placement.
+export function composeMapFit(base, pieces = []) {
+    const baseFit = placedMapFit(base);
+    const subs = (pieces || []).map(p => ({ rect: p.rect, fit: placedMapFit(p) })).filter(x => x.fit && Array.isArray(x.rect));
+    if (!subs.length) return baseFit;
+    const inside = (m, r) => m[0] >= r[0] && m[0] <= r[2] && m[1] >= r[1] && m[1] <= r[3];
+    const pick = (w) => {
+        for (let i = subs.length - 1; i >= 0; i--) {
+            const m = subs[i].fit.apply(w);
+            if (inside(m, subs[i].rect)) return subs[i].fit;
+        }
+        return baseFit || subs[subs.length - 1].fit;
+    };
+    return { apply: (w) => pick(w).apply(w), pick, placed: true };
+}
+
+// A placement turned / scaled / mirrored about map point `pivot`, so that
+// point stays where it is in the world: pieces turn about their own middle.
+export function mapFitAbout(mf, pivot, change) {
+    const before = placedMapFit(mf).toWorld(pivot);
+    const next = { ...mf, ...change };
+    const now = placedMapFit(next).toWorld(pivot);
+    next.x += before[0] - now[0];
+    next.z += before[1] - now[1];
+    return next;
 }

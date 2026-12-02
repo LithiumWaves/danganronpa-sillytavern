@@ -52,3 +52,23 @@ console.log('mapFit: all tests passed');
     assert(placedMapFit({ x: 0, z: 0, scale: 0 }) === null, 'no scale, no fit');
     console.log('mapFit: placed map ok');
 }
+
+// A map in pieces: the spot picks its piece; turning about a piece's middle
+// keeps that middle in place.
+{
+    const { placedMapFit, composeMapFit, mapFitAbout } = await import('./mapFit.js');
+    const base = { x: 0, z: 0, rot: 0, scale: 0.1, mirror: false };
+    const piece = { rect: [0, 0, 100, 100], x: 50, z: 0, rot: 0, scale: 0.1, mirror: false };
+    const f = composeMapFit(base, [piece]);
+    const onPiece = placedMapFit(piece).toWorld([50, 50]);
+    const m = f.apply(onPiece);
+    assert(near(m[0], 50, 1e-9) && near(m[1], 50, 1e-9), 'a spot over the piece maps through the piece');
+    const elsewhere = placedMapFit(base).toWorld([300, 200]);
+    const m2 = f.apply(elsewhere);
+    assert(near(m2[0], 300, 1e-9) && near(m2[1], 200, 1e-9), 'elsewhere maps through the base');
+    const turned = mapFitAbout(piece, [50, 50], { rot: 1.2, scale: 0.2 });
+    const c0 = placedMapFit(piece).toWorld([50, 50]), c1 = placedMapFit(turned).toWorld([50, 50]);
+    assert(near(c0[0], c1[0], 1e-9) && near(c0[1], c1[1], 1e-9), 'turning about the middle keeps it put');
+    assert(mapHeading(f, 0, onPiece) !== undefined, 'heading over a piece');
+    console.log('mapFit: pieces ok');
+}

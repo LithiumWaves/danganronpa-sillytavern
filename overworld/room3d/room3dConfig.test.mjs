@@ -74,3 +74,10 @@ console.log('room3dConfig: all tests passed');
     assert(normalizeRoomCfg({ mapFit: { x: 0, z: 0, scale: 0 } }).mapFit === null, 'zero scale dropped');
     console.log('room3dConfig: mapFit ok');
 }
+
+// Map pieces.
+{
+    const c = normalizeRoomCfg({ mapPieces: [{ rect: [0, 0, 50, 40], x: 1, z: 2, rot: 0, scale: 0.1 }, { rect: [5, 5, 1, 1], scale: 0.1 }, { rect: [0, 0, 1, 1] }] });
+    assert(c.mapPieces.length === 1 && c.mapPieces[0].id === 'piece0' && c.mapPieces[0].rect[2] === 50, 'good piece kept, bad ones dropped');
+    console.log('room3dConfig: mapPieces ok');
+}

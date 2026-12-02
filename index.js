@@ -4823,6 +4823,8 @@ function createVnModeController() {
         // belong to the room (notice, go through a door).
         const bc = document.body.classList;
         if ((bc.contains('dangan-r3d-hallway') || bc.contains('dangan-r3d-room')) && !bc.contains('dangan-r3d-talk') && !transcriptOpen) return;
+        // The 3D Talk / Gift / Tag Along menu takes arrows and Enter.
+        if (document.getElementById('dangan-r3d-talkmenu')) return;
         if (transcriptOpen) {
             if (event.key !== 'Escape') return;
             if (transcriptSelecting) setTranscriptSelecting(false);
@@ -22135,6 +22137,7 @@ function runKeybind(binding, target) {
     // (Space) and show the map (Tab): they mustn't also open the expression
     // picker or anything else bound to them.
     if (ROOM3D_KEYS.has(binding) && (document.body.classList.contains("dangan-r3d-hallway") || document.body.classList.contains("dangan-r3d-room"))) return false;
+    if (document.getElementById("dangan-r3d-talkmenu")) return false;
     const action = actionForBinding(getKeybinds(), binding);
     if (!action) return false;
     try { return KEYBIND_RUNNERS[action]?.() !== false; } catch (e) {

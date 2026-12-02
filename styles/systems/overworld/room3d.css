@@ -85,6 +85,9 @@
 :root {
     /* The house Danganronpa type (the VN nameplate's). */
     --r3d-font: "Quickend", "Boldonse", "Orbitron", sans-serif;
+    /* In-game labels and buttons: a clean condensed game-UI face. The
+       Quickend title type is kept for the diorama's headings. */
+    --r3d-ui-font: "Barlow Condensed", "Rajdhani", "Noto Sans", Arial, sans-serif;
     --r3d-red: #e0103a;
     --r3d-gold: #f6c81f;
     --r3d-ink: rgba(10, 8, 0, 0.82);
@@ -219,7 +222,7 @@
     letter-spacing: 0.06em;
     color: #1a1400 !important;
 }
-.dangan-r3d-exit .dangan-ow-room-btn-label { font-family: var(--r3d-font); font-weight: 400; letter-spacing: 0.14em; }
+.dangan-r3d-exit .dangan-ow-room-btn-label { font-family: var(--r3d-ui-font); font-weight: 700; font-size: max(15px, 3.3vh); letter-spacing: 0.16em; }
 .dangan-r3d-exit::after {
     content: attr(data-key);
     display: grid;
@@ -532,10 +535,10 @@ body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
     top: max(4px, 0.9vh);
     white-space: nowrap;
     color: #ffc928;
-    font-family: var(--r3d-font);
-    font-weight: 400;
-    font-size: max(14px, 3.1vh);
-    letter-spacing: 0.04em;
+    font-family: var(--r3d-ui-font);
+    font-weight: 700;
+    font-size: max(15px, 3.3vh);
+    letter-spacing: 0.03em;
     text-shadow: 0 0 0.2vh #000, 0 0 0.6vh rgba(0, 0, 0, 0.9);
     animation: r3d-fade 0.15s 0.25s ease-out both;
 }
@@ -661,9 +664,10 @@ body.dangan-r3d-locked #top-settings-holder { opacity: 0 !important; pointer-eve
 }
 .dangan-r3d-edit-btn .dangan-ow-room-btn-label {
     transform: none !important;
-    font-family: var(--r3d-font);
-    font-size: max(12px, 2.3vh);
-    letter-spacing: 0.12em;
+    font-family: var(--r3d-ui-font);
+    font-weight: 700;
+    font-size: max(13px, 2.5vh);
+    letter-spacing: 0.14em;
     color: #fff;
 }
 .dangan-r3d-edit-btn:hover, .dangan-r3d-edit-btn:focus-visible { background: linear-gradient(100deg, var(--r3d-gold) 0 82%, rgba(246, 200, 31, 0.7)) !important; outline: none; }
@@ -749,8 +753,8 @@ body.dangan-r3d-hallway #dangan_monopad_button { display: none !important; }
 #dangan-r3d-talkmenu.is-left .dangan-r3d-talkmenu-name { align-self: flex-end; padding: 0.5vh 1.4vh 0.5vh 2.6vh; border-left: 0; border-right: max(3px, 0.6vh) solid var(--r3d-red); clip-path: polygon(1.8vh 0, 100% 0, 100% 100%, 0 100%); }
 .dangan-r3d-talkmenu-name span {
     color: #fff;
-    font: 400 max(13px, 2.6vh) / 1.1 var(--r3d-font);
-    letter-spacing: 0.06em;
+    font: 700 max(14px, 2.8vh) / 1.1 var(--r3d-ui-font);
+    letter-spacing: 0.04em;
 }
 #dangan-r3d-talkmenu button {
     position: relative;
@@ -781,7 +785,7 @@ body.dangan-r3d-hallway #dangan_monopad_button { display: none !important; }
     width: max(34px, 6vh);
     background: var(--r3d-red);
     color: #fff;
-    font: 400 max(12px, 2.2vh) / 1 var(--r3d-font);
+    font: 700 max(13px, 2.4vh) / 1 var(--r3d-ui-font);
     clip-path: polygon(0 0, 100% 0, calc(100% - 1.2vh) 100%, 0 100%);
 }
 #dangan-r3d-talkmenu.is-left .dangan-r3d-talkmenu-num { clip-path: polygon(1.2vh 0, 100% 0, 100% 100%, 0 100%); }
@@ -794,8 +798,8 @@ body.dangan-r3d-hallway #dangan_monopad_button { display: none !important; }
 }
 .dangan-r3d-talkmenu-icon svg { width: 100%; height: 100%; fill: currentColor; opacity: 0.9; }
 .dangan-r3d-talkmenu-label {
-    font: 400 max(13px, 2.5vh) / 1 var(--r3d-font);
-    letter-spacing: 0.16em;
+    font: 700 max(15px, 2.9vh) / 1 var(--r3d-ui-font);
+    letter-spacing: 0.14em;
     white-space: nowrap;
 }
 #dangan-r3d-talkmenu button.is-sel {
@@ -1198,7 +1202,7 @@ body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !importan
 .dangan-dio-hint.is-warn { border-left-color: #ff8fc6; color: #ffb3d6; }
 .dangan-dio-tools {
     position: absolute;
-    top: 14px;
+    top: 46px;
     left: 50%;
     transform: translateX(-50%);
     display: flex;

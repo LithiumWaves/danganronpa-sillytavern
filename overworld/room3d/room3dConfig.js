@@ -19,8 +19,12 @@
 //         mapFit:  { x, z, rot, scale, mirror } | null,  // hallways: where the
 //                     floor map lies on the model (diorama MAP), for the Tab
 //                     map's player marker
+//         mapPieces: [{ id, rect: [x0,y0,x1,y1], x, z, rot, scale, mirror }],
+//                     parts of the map cut out and placed on their own
 //         blocks:  [{ id, kind: 'wall' | 'floor', pos: [x,y,z], size: [w,h,d],
-//                     yaw, visible, color }],  // walls and floor patches you add:
+//                     yaw, visible, color, shape? }],  // walls, floor patches and
+//                     ceilings (shape: their outline, [x, z] in a -0.5..0.5 box;
+//                     pos is the underside) you add:
 //                     solid to walk into, drawn only when visible. A wall
 //                     stands on pos (w long, h high, d thick); a floor patch's
 //                     top is at pos (w by d, h thick).
@@ -72,9 +76,15 @@ export function normalizeRoomCfg(raw) {
         const size = vec3(b?.size);
         if (!pos || !size || !size.every(v => v > 0)) return null;
         const c = String(b.color || '');
+        const kind = b.kind === 'floor' || b.kind === 'ceiling' ? b.kind : 'wall';
+        // A ceiling's outline: [x, z] points in its own -0.5..0.5 box.
+        const shape = kind === 'ceiling' && Array.isArray(b.shape)
+            ? b.shape.map(vec2).filter(Boolean).map(([x, z]) => [clamp(x, -0.5, 0.5), clamp(z, -0.5, 0.5)]) : null;
+        if (kind === 'ceiling' && (!shape || shape.length < 3)) return null;
         return {
             id: String(b.id || `block${i}`),
-            kind: b.kind === 'floor' ? 'floor' : 'wall',
+            kind,
+            ...(shape ? { shape } : {}),
             pos,
             size,
             yaw: num(b.yaw, 0),
@@ -87,6 +97,14 @@ export function normalizeRoomCfg(raw) {
         && ['x', 'z', 'rot'].every(k => Number.isFinite(Number(r.mapFit[k] ?? 0)))) {
         mapFit = { x: num(r.mapFit.x, 0), z: num(r.mapFit.z, 0), rot: num(r.mapFit.rot, 0), scale: Number(r.mapFit.scale), mirror: r.mapFit.mirror === true };
     }
+    const fitOf = (m) => (m && typeof m === 'object' && Number(m.scale) > 0
+        ? { x: num(m.x, 0), z: num(m.z, 0), rot: num(m.rot, 0), scale: Number(m.scale), mirror: m.mirror === true } : null);
+    const mapPieces = Array.isArray(r.mapPieces) ? r.mapPieces.map((p, i) => {
+        const f = fitOf(p);
+        const rect = Array.isArray(p?.rect) && p.rect.length === 4 ? p.rect.map(Number) : null;
+        if (!f || !rect || !rect.every(Number.isFinite) || rect[2] <= rect[0] || rect[3] <= rect[1]) return null;
+        return { id: String(p.id || `piece${i}`), rect, ...f };
+    }).filter(Boolean) : [];
     let ceiling = null;
     if (r.ceiling && typeof r.ceiling === 'object') {
         const c = String(r.ceiling.color || '');
@@ -104,6 +122,7 @@ export function normalizeRoomCfg(raw) {
         ceiling,
         blocks,
         mapFit,
+        mapPieces,
     };
 }
 

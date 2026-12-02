@@ -2461,7 +2461,7 @@ export function createOverworldSceneController({
             menu.id = "";
             setTimeout(() => menu.remove(), 160);
         }
-        document.removeEventListener("keydown", onTalkMenuKey, true);
+        window.removeEventListener("keydown", onTalkMenuKey, true);
         document.removeEventListener("pointerdown", onTalkMenuOutside, true);
     }
     function onTalkMenuKey(e) {
@@ -2476,9 +2476,9 @@ export function createOverworldSceneController({
             playOwSfx?.("cursor_move");
         };
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeTalkGiftMenu(); return; }
-        if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); pick(i - 1); return; }
-        if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); pick(i + 1); return; }
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); items[Math.max(0, i)]?.click(); }
+        if (e.key === "ArrowUp" || e.key === "ArrowLeft" || e.key === "w" || e.key === "W") { e.preventDefault(); e.stopImmediatePropagation(); pick(i - 1); return; }
+        if (e.key === "ArrowDown" || e.key === "ArrowRight" || e.key === "s" || e.key === "S") { e.preventDefault(); e.stopImmediatePropagation(); pick(i + 1); return; }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) items[Math.max(0, i)]?.click(); }
     }
     function onTalkMenuOutside(e) {
         // With the mouse captured in 3D, the room decides (its cursor may be
@@ -2558,7 +2558,7 @@ export function createOverworldSceneController({
         });
         document.body.appendChild(menu);
         setTimeout(() => {
-            document.addEventListener("keydown", onTalkMenuKey, true);
+            window.addEventListener("keydown", onTalkMenuKey, true);
             document.addEventListener("pointerdown", onTalkMenuOutside, true);
         }, 0);
         menu.querySelector("button")?.focus({ preventScroll: true });

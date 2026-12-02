@@ -36,7 +36,7 @@ import { estimateUnitsPerMeter, sharedUnitsPerMeter } from './modelMeta.js';
 import { buildWalkGrid, findFloorAt, moveWithCollision, keepClear, createProbe, placeGroups, nearestCell, bestViewpoint, mainFloorMask, roomViewpoint, gridCacheKey, partsView, clearCells } from './walkGrid.js';
 import { createFloorMapOverlay } from './floorMapOverlay.js';
 import { figureBounds, fitSprite } from './spriteFit.js';
-import { fitSimilarity, mapHeading, placedMapFit } from './mapFit.js';
+import { fitSimilarity, mapHeading, composeMapFit } from './mapFit.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 import { createReticle } from './reticle.js';
 import { buildBlockMeshes, disposeBlockMeshes } from './blocks.js';
@@ -1427,8 +1427,8 @@ export function createRoom3d(deps) {
         // The map laid on the floor in the diorama wins; else the doors.
         const placed = current?.cfg?.mapFit;
         if (placed) {
-            const k = `placed:${placed.x},${placed.z},${placed.rot},${placed.scale},${placed.mirror}`;
-            if (mapFitCache.sig !== k) mapFitCache = { sig: k, fit: placedMapFit(placed) };
+            const k = 'placed:' + JSON.stringify([placed, current.cfg.mapPieces || []]);
+            if (mapFitCache.sig !== k) mapFitCache = { sig: k, fit: composeMapFit(placed, current.cfg.mapPieces) };
             return mapFitCache.fit;
         }
         const doors = current?.cfg?.doors || [];
@@ -1448,7 +1448,7 @@ export function createRoom3d(deps) {
         const fit = hallwayMapFit();
         if (fit) {
             const [x, y] = fit.apply([player.pos.x, player.pos.z]);
-            floorMap.setPlayer({ x, y, heading: mapHeading(fit, yaw) });
+            floorMap.setPlayer({ x, y, heading: mapHeading(fit, yaw, [player.pos.x, player.pos.z]) });
         } else {
             // Without a way to place you, no marker (not a fixed one).
             floorMap.setPlayer(null);
