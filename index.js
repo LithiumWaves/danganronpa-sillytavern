@@ -744,6 +744,7 @@ function getRoom3dLayer() {
         prepareRoom: (pin) => syncRoom3dSpots(pin),
         onRoomReady: (pin) => { void syncRoom3dSpots(pin); },
         onSpotAdd: (label, point) => editRoom3dSpots({ add: { label, point } }),
+        onSpotsRebuild: () => rebuildRoom3dSpots(),
         onSpotMove: (id, point) => editRoom3dSpots({ move: { id, point } }),
         onSpotRename: (id, label) => editRoom3dSpots({ rename: { id, label } }),
         onSpotDelete: (id) => editRoom3dSpots({ remove: { id } }),
@@ -7160,6 +7161,30 @@ function moveExamineSpot(spot, x, y) {
 // from a picture of it) and hands them to the 3D layer, where the cursor
 // finds them and Tab rings them.
 let room3dSpotsToken = 0;
+// Edit 3D › Rebuild spots: this room's spots made again from a fresh look at
+// it (as /examine regenerate; evidence you found stays found).
+let room3dRebuilding = false;
+async function rebuildRoom3dSpots() {
+    if (room3dRebuilding) return;
+    if (!activeRoom3d() || !canExamineHere()) {
+        notify({ tone: "warn", title: "REBUILD SPOTS", message: "Spots can be made in daily life or during an investigation, in a room." });
+        return;
+    }
+    room3dRebuilding = true;
+    setExamineBusy(true);
+    try {
+        await loadExamineSpots({ again: true });
+        await syncRoom3dSpots();
+        notify({ title: "SPOTS REBUILT", message: `${getCurrentRoomLabel() || "This room"} has new things to look at.` });
+    } catch (err) {
+        console.warn("[Dangan][Examine] rebuilding 3D spots failed:", err);
+        notify({ tone: "error", title: "REBUILD SPOTS", message: err?.message || String(err) });
+    } finally {
+        setExamineBusy(false);
+        room3dRebuilding = false;
+    }
+}
+
 async function syncRoom3dSpots(pin = null) {
     const r3 = activeRoom3d();
     if (!r3) return;

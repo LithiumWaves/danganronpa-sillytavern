@@ -1434,6 +1434,8 @@ export function createRoom3d(deps) {
         if (!el?.closest?.('.dangan-ow-sprite, button, a, [role="button"], #dangan-r3d-talkmenu')) {
             const s = spotAt(vcur.x, vcur.y);
             if (s) { examineSpotAt(s, vcur.x, vcur.y); return; }
+            const d = roomDoorAt(vcur.x, vcur.y);
+            if (d) { enterDoor(d, { x: vcur.x, y: vcur.y }); return; }
         }
         if (!el) return;
         fire(el, 'mousedown', vcur.x, vcur.y);
@@ -1471,6 +1473,10 @@ export function createRoom3d(deps) {
         if (!target && !onButton) {
             const s = spotAt(vcur.x, vcur.y);
             if (s) target = { kind: 'thing', id: `spot:${s.id}`, label: s.examined ? `${s.label} ✓` : s.label };
+        }
+        if (!target && !onButton) {
+            const d = roomDoorAt(vcur.x, vcur.y);
+            if (d) target = { kind: 'door', id: d.id, label: d.label || deps.getPinById?.(d.targetPinId)?.label || 'Door' };
         }
         reticle.update({ visible: true, x: vcur.x, y: vcur.y, target, hot: onButton });
     }
@@ -1991,10 +1997,13 @@ export function createRoom3d(deps) {
                     deps.saveSettings?.();
                     deps.toast?.('success', 'Room view saved.');
                 }));
-                const tip = document.createElement('span');
-                tip.className = 'dangan-r3d-edit-tip';
-                tip.textContent = tip.dataset.base = 'WASD move · R/F up/down · drag to look · wheel over someone to resize them · drag a spot to move it, click it to rename or delete';
-                bar.appendChild(tip);
+                if (deps.onSpotsRebuild) {
+                    bar.appendChild(btn('Rebuild spots', 'Make this room\'s examine spots again from a fresh look at it (evidence you found stays found)', () => {
+                        closeSpotForm();
+                        setSpotAdding(false);
+                        deps.onSpotsRebuild();
+                    }));
+                }
                 if (deps.onSpotAdd) {
                     bar.appendChild(btn('Add spot', 'Place an examine spot: click on the room where it goes', () => {
                         closeSpotForm();
@@ -2008,6 +2017,13 @@ export function createRoom3d(deps) {
                     lastActorSig = '';
                     wake();
                 }));
+                // Empty until resizing someone shows their size there.
+                const tip = document.createElement('span');
+                tip.className = 'dangan-r3d-edit-tip';
+                tip.dataset.base = '';
+                bar.appendChild(tip);
+                // The controls, on hover rather than as a banner.
+                bar.appendChild(btn('?', 'WASD move · R/F up/down · drag to look · mouse wheel over someone to resize them · drag a spot to move it, click it to rename or delete', () => {}, 'dangan-r3d-edit-help'));
             }
         }
         if (editing) ui.appendChild(bar);
@@ -2091,6 +2107,21 @@ export function createRoom3d(deps) {
         return { minX, minY, maxX, maxY };
     }
 
+    // Rooms: the door under the room's cursor (a room leading on to another,
+    // like a kitchen off the dining hall). The nearest one if they overlap.
+    function roomDoorAt(x, y) {
+        if (!current || current.hallway || !current.cfg.doors?.length) return null;
+        let best = null;
+        for (const door of current.cfg.doors) {
+            if (!door.targetPinId) continue;
+            const r = doorScreenRect(door);
+            if (!r || x < r.minX || x > r.maxX || y < r.minY || y > r.maxY) continue;
+            const d = camera.position.distanceTo(tmpV().set(door.pos[0], door.pos[1], door.pos[2]));
+            if (!best || d < best.d) best = { door, d };
+        }
+        return best?.door || null;
+    }
+
     function aimAt(x, y) {
         if (!current?.hallway || !player.pos) return null;
         const u = current.u;
@@ -2142,16 +2173,17 @@ export function createRoom3d(deps) {
     // ── Going through a door ─────────────────────────────────────────────
     // The camera turns to the door and pushes toward it, then the normal
     // arrival fade takes over (the door opening is the fade's job).
-    async function enterDoor(door) {
+    async function enterDoor(door, at = null) {
         const target = deps.getPinById?.(door.targetPinId);
-        if (!target || entering || flying) return;
+        if (!target || entering || flying || examining) return;
         deps.playSfx?.('door_click');
         // Locked or closed: no walking in; the app plays the lock and says why.
         if (deps.isDoorBlocked?.(target, door)) { deps.onEnterDoor?.(target, door); return; }
         keys.clear();
         // The neon "?" flies into the door, bursts, then it opens.
-        await flyQuestion(window.innerWidth / 2, window.innerHeight / 2);
+        await flyQuestion(at?.x ?? window.innerWidth / 2, at?.y ?? window.innerHeight / 2);
         if (!current || entering) return;
+        if (!current.hallway) { enterRoomDoor(door, target); return; }
         const toYaw = Math.atan2(-(door.pos[0] - player.pos.x), -(door.pos[2] - player.pos.z));
         entering = {
             t0: performance.now(), dur: reducedMotion() ? 0 : 650,
@@ -2164,10 +2196,50 @@ export function createRoom3d(deps) {
         wake();
     }
 
+    // A room's door: from where the room's camera stands, it turns to the
+    // door and pushes part of the way in; the arrival fade takes over, and
+    // behind the black the view goes back to exactly how it was.
+    function enterRoomDoor(door, target) {
+        const mid = new THREE.Vector3(door.pos[0], door.pos[1] + 0.5 * (door.size?.[1] || 2.1) * current.u, door.pos[2]);
+        const from = camera.position.clone();
+        const dir = mid.clone().sub(from);
+        const toYaw = Math.atan2(-dir.x, -dir.z);
+        const toPitch = Math.atan2(dir.y, Math.hypot(dir.x, dir.z));
+        entering = {
+            room: true, t0: performance.now(), dur: reducedMotion() ? 0 : 650,
+            from, to: from.clone().lerp(mid, 0.45),
+            fromYaw: yaw, toYaw, fromPitch: pitch, toPitch,
+            target, door,
+        };
+        wake();
+    }
+
     function stepEnter(now) {
         const e = entering;
         const t = e.dur ? Math.min(1, (now - e.t0) / e.dur) : 1;
         const k = 1 - Math.pow(1 - t, 3);
+        if (e.room) {
+            camera.position.lerpVectors(e.from, e.to, k);
+            const turn = Math.min(1, k * 1.6);
+            let d = e.toYaw - e.fromYaw;
+            d = Math.atan2(Math.sin(d), Math.cos(d));
+            yaw = e.fromYaw + d * turn;
+            pitch = e.fromPitch + (e.toPitch - e.fromPitch) * turn;
+            if (t >= 1) {
+                entering = null;
+                const pinId = current?.pin?.id;
+                deps.onEnterDoor?.(e.target, e.door);
+                // Once the fade has covered it, put this room's view back.
+                setTimeout(() => {
+                    if (current?.pin?.id !== pinId) return;
+                    camera.position.copy(e.from);
+                    yaw = e.fromYaw;
+                    pitch = e.fromPitch;
+                    wake();
+                }, 260);
+            }
+            return;
+        }
         player.pos.lerpVectors(e.from, e.to, k);
         let d = e.toYaw - e.fromYaw;
         d = Math.atan2(Math.sin(d), Math.cos(d));

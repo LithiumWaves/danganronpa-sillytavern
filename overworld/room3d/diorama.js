@@ -316,7 +316,7 @@ export async function openDiorama(opts) {
         const floorY = Number.isFinite(meta.floorY) ? meta.floorY : box.min.y;
         disposeBlockMeshes(st?.blocks);
         tools.select(null);
-        st = { pin, cfg, model, box, size, u, floorY, probe: createProbe(THREE, model), hallway: !!meta.hallway || !!cfg.doors.length, blocks: null };
+        st = { pin, cfg, model, box, size, u, floorY, probe: createProbe(THREE, model), hallway: !!meta.hallway, blocks: null };
         rebuildBlocks();
         const c = box.getCenter(new THREE.Vector3());
         orbit = { theta: 0.6, phi: 0.95, r: Math.max(size.x, size.z) * 0.9, target: new THREE.Vector3(c.x, floorY, c.z) };
@@ -346,7 +346,7 @@ export async function openDiorama(opts) {
         const { pin, cfg } = st;
         $('.dangan-dio-kind').textContent = st.hallway
             ? 'A hallway: you walk around it, and its doors lead to the rooms below.'
-            : 'A room: you look around it from a fixed spot. Doors are set in the hallway outside it.';
+            : 'A room: you look around it from a fixed spot. Its doors to the hallway are set in the hallway; here, add doors to rooms that open off this one (a kitchen off the dining hall).';
         // Doors
         const targets = opts.doorTargets?.(pin) || [];
         const groups = [['room', 'Rooms'], ['exit', 'Ways off this floor']];
@@ -590,9 +590,10 @@ export async function openDiorama(opts) {
     }
 
     // ── Tabs ────────────────────────────────────────────────────────────
-    // Doors, start point and map are for hallways only.
+    // Start point and map are for hallways only; rooms get doors too (to the
+    // rooms that open off them).
     let activeTab = 'doors';
-    const HALL_ONLY = { doors: true, start: true, map: true };
+    const HALL_ONLY = { start: true, map: true };
     function syncTabs() {
         if (!st) return;
         if (HALL_ONLY[activeTab] && !st.hallway) activeTab = 'blocks';
@@ -991,8 +992,8 @@ export async function openDiorama(opts) {
     function rebuildMarks() {
         for (const o of [...marks.children]) if (o !== ghost) marks.remove(o);
         labels.innerHTML = '';
-        if (!st?.hallway) return;
-        if (activeTab === 'map') addPointLabels();
+        if (!st) return;
+        if (st.hallway && activeTab === 'map') addPointLabels();
         for (const d of st.cfg.doors) {
             const g = doorFrame(selectedDoor === d.id ? CYAN : GOLD, 1, d.size);
             placeDoorMesh(g, d.pos, d.normal);
