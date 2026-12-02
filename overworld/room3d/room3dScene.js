@@ -134,10 +134,33 @@ export function createRoom3d(deps) {
     const player = { pos: null };       // hallway feet position (Vector3)
     const hallwayMemory = new Map();    // hub pin id -> { pos: [x,y,z], yaw }
     let pendingSpawnFrom = null;        // room pin id we exited from
-    // A door just used (gone through, or just come out of): it doesn't take
-    // the cursor until the aim has left it once, so its hover sound doesn't
-    // fire again on its own.
-    let quietDoorId = null;
+    // A door just used (gone through, or just come out of, facing it): its
+    // hover sound stays off until you've walked or turned away from where
+    // you stood and the cursor is off it. The cursor still targets it.
+    let quietDoor = null;               // { id, pos: Vector3 | null, yaw }
+    function quietenDoor(id) { quietDoor = id ? { id, pos: player.pos ? player.pos.clone() : null, yaw } : null; }
+    // The door in reach straight ahead, on the side it opens onto.
+    function facingDoor() {
+        if (!current?.hallway || !player.pos) return null;
+        const u = current.u, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+        let best = null;
+        for (const door of current.cfg.doors) {
+            const dx = door.pos[0] - player.pos.x, dz = door.pos[2] - player.pos.z;
+            const d = Math.hypot(dx, dz);
+            if (d > DOOR_REACH_M * u * 1.5 || (best && d >= best.d)) continue;
+            if (dx * door.normal[0] + dz * door.normal[1] > 0) continue;
+            if (d > 1e-6 && (dx * fx + dz * fz) / d < Math.cos(0.7)) continue;
+            best = { id: door.id, d };
+        }
+        return best;
+    }
+    function releaseQuietDoor() {
+        if (!quietDoor || !current?.hallway || !player.pos) return;
+        if (!quietDoor.pos) { quietDoor.pos = player.pos.clone(); quietDoor.yaw = yaw; return; }
+        const moved = Math.hypot(player.pos.x - quietDoor.pos.x, player.pos.z - quietDoor.pos.z) > 0.4 * current.u;
+        const dy = Math.atan2(Math.sin(yaw - quietDoor.yaw), Math.cos(yaw - quietDoor.yaw));
+        if ((moved || Math.abs(dy) > 0.35) && aim?.door?.id !== quietDoor.id) quietDoor = null;
+    }
     // Run once the next arrival has finished showing (a room: when it has
     // assembled; a hallway: when the cover lifts). For the door-close sound.
     let arrivalCb = null;
@@ -650,7 +673,6 @@ export function createRoom3d(deps) {
             if (pendingSpawnFrom) {
                 const door = cfg.doors.find(d => d.targetPinId === pendingSpawnFrom);
                 if (door) {
-                    quietDoorId = door.id;
                     // Just outside the door, facing it, as the game leaves you
                     // out of a room; coming up or down stairs you face away.
                     const nx = door.normal[0] || 0, nz = door.normal[1] || 0;
@@ -676,6 +698,9 @@ export function createRoom3d(deps) {
             yaw = face ?? 0;
             turnLag = 0;
             pitch = HALL_PITCH;
+            // Arriving facing a door (out of a room, however you left it):
+            // its hover sound waits.
+            quietenDoor(facingDoor()?.id);
         } else if (cfg.camera) {
             camera.position.fromArray(cfg.camera.pos);
             yaw = cfg.camera.yaw;
@@ -1969,7 +1994,7 @@ export function createRoom3d(deps) {
             }
         }
         if (editing) ui.appendChild(bar);
-        reticle = createReticle(ui, { onTarget: (t) => { if (t.kind === 'thing') deps.playSfx?.('thing_hover'); else if (t.kind === 'door') deps.playSfx?.('door_hover'); else if (t.kind === 'person') deps.playSfx?.('person_hover'); } });
+        reticle = createReticle(ui, { onTarget: (t) => { if (t.kind === 'thing') deps.playSfx?.('thing_hover'); else if (t.kind === 'door') { if (t.id !== quietDoor?.id) deps.playSfx?.('door_hover'); } else if (t.kind === 'person') deps.playSfx?.('person_hover'); } });
         // Editing the live view (room camera, people's spots): a small pencil
         // that only shows while the mouse is free, so play stays clean.
         if (!editing) ui.appendChild(btn('EDIT 3D', 'Edit this 3D view (camera, people\'s spots)', () => toggleEditing(), 'dangan-r3d-edit-btn'));
@@ -2062,7 +2087,6 @@ export function createRoom3d(deps) {
             if (!r || !r.w || x < r.x + r.w * 0.2 || x > r.x + r.w * 0.8 || y < r.y || y > r.y + r.h) continue;
             best = { kind: 'person', key: a.key, el: a.el, d };
         }
-        let quietSeen = false;
         for (const door of current.cfg.doors) {
             const d = Math.hypot(door.pos[0] - player.pos.x, door.pos[2] - player.pos.z);
             if (d > DOOR_REACH_M * u || (best && d >= best.d)) continue;
@@ -2070,11 +2094,8 @@ export function createRoom3d(deps) {
             if ((player.pos.x - door.pos[0]) * door.normal[0] + (player.pos.z - door.pos[2]) * door.normal[1] < 0) continue;
             const r = doorScreenRect(door);
             if (!r || x < r.minX || x > r.maxX || y < r.minY || y > r.maxY) continue;
-            if (door.id === quietDoorId) { quietSeen = true; continue; }
             best = { kind: 'door', door, d };
         }
-        // The aim has left the door just used: it takes the cursor again.
-        if (quietDoorId && !quietSeen) quietDoorId = null;
         return best;
     }
 
@@ -2082,6 +2103,7 @@ export function createRoom3d(deps) {
         if (!ui || !current?.hallway) return;
         aim = (editing || entering || build || talk) ? null : aimAt(window.innerWidth / 2, window.innerHeight / 2);
         activeDoor = aim?.door || null;
+        releaseQuietDoor();
         const w = window.innerWidth, h = window.innerHeight;
         for (const door of current.cfg.doors) {
             const el = ui.querySelector(`.dangan-r3d-door[data-door-id="${CSS.escape(door.id)}"]`);
@@ -2134,7 +2156,7 @@ export function createRoom3d(deps) {
         pitch *= 1 - k;
         if (t >= 1) {
             entering = null;
-            quietDoorId = e.door.id;
+            quietenDoor(e.door.id);
             rememberHallwayAt(e.from, e.toYaw);
             deps.onEnterDoor?.(e.target, e.door);
         }

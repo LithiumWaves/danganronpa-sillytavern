@@ -22171,7 +22171,8 @@ function performPinArrivalWithFade(pin, { door = false, doorSfx = null } = {}) {
     requestAnimationFrame(() => requestAnimationFrame(() => {
         fade.classList.add('on');
         document.body.classList.add('dangan-ow-fading');
-        if (audio) playSfx(audio);
+        // Footsteps: a door can turn them off (a small door, not a corridor).
+        if (audio && !(door && doorSfx?.steps === false)) playSfx(audio);
         // Through a door: it opens as you go in, shuts behind you.
         if (door) playDoorSfx(doorSfx?.sfxOpen || 'door_open');
     }));

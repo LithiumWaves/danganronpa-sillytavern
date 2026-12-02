@@ -14,7 +14,7 @@
 //         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
 //         spawn:   { pos: [x,y,z], yaw } | null,          // hallways: start point
 //         scale:   1,           // multiplier on the model's units-per-metre
-//         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label, size: [w,h] metres, sfxOpen, sfxClose }],
+//         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label, size: [w,h] metres, sfxOpen, sfxClose, steps (footsteps going through; default on) }],
 //         examine: { [labelLower]: [x,y,z] },             // examine spots in 3D
 //         ceiling: { cap: true, color: '#050505' | 'auto' } | null, // ceiling cap
 //         mapFit:  { x, z, rot, scale, mirror } | null,  // hallways: where the
@@ -96,6 +96,7 @@ export function normalizeRoomCfg(raw) {
             size: doorSize(d.size),
             sfxOpen: doorSfx(d.sfxOpen, 'door_open'),
             sfxClose: doorSfx(d.sfxClose, 'door_close'),
+            steps: d.steps !== false,
         };
     }).filter(Boolean) : [];
     const examine = {};

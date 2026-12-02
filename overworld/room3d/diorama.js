@@ -391,6 +391,15 @@ export async function openDiorama(opts) {
                     };
                     pick('Opens', 'sfxOpen', ['door_open', 'door_creakopen', 'movingdoor_open', 'locked_door'], 'door_open');
                     pick('Closes', 'sfxClose', ['door_close', 'door_creakclose'], 'door_close');
+                    // Footsteps going through: right for corridors, odd for a small door.
+                    const stepsL = document.createElement('label');
+                    stepsL.title = 'Play the footsteps sound when going through this door';
+                    const steps = document.createElement('input');
+                    steps.type = 'checkbox';
+                    steps.checked = d.steps !== false;
+                    steps.addEventListener('change', () => { d.steps = steps.checked; save(); });
+                    stepsL.append(steps, ' Footsteps');
+                    snd.appendChild(stepsL);
                     box.appendChild(snd);
                 }
             }
