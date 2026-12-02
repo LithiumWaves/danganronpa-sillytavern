@@ -1272,7 +1272,7 @@ export function createRoom3d(deps) {
     function blockers() {
         // The Leave prompt and the Talk menu keep the mouse: the room's own
         // cursor (or, in hallways, the mouse moving up/down) works them.
-        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open], #dangan-r3d-pause, .dangan-grab-modal')
+        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open], #dangan-r3d-pause, .dangan-grab-modal, #dangan-diorama')
             || isTyping(document.activeElement);
     }
 
@@ -1301,6 +1301,9 @@ export function createRoom3d(deps) {
     // person still talks).
     function onAnyPointerDown(e) {
         if (spotsBusy) return;
+        // The diorama over the view works its own mouse (a middle drag
+        // orbits it): nothing here frees or captures the mouse meanwhile.
+        if (document.getElementById('dangan-diorama')) return;
         // Middle click frees the mouse, or takes it back (Esc still frees it
         // too: browsers always let Esc out of a captured mouse).
         if (e.button === 1 && current && !editing) {
@@ -1611,7 +1614,7 @@ export function createRoom3d(deps) {
         // The pause menu works its own keys.
         if (pause?.isOpen()) return;
         // Don't steal keys from an open dialog, the Monopad or examine mode.
-        if (document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, #dangan-examine, .dangan-grab-modal')) return;
+        if (document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, #dangan-examine, .dangan-grab-modal, #dangan-diorama')) return;
         const k = e.key.toLowerCase();
         // The Talk / Gift menu takes the keys while it's open; R backs out
         // of it as Esc does.
