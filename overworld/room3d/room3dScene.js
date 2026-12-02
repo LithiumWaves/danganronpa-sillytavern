@@ -2012,8 +2012,8 @@ export function createRoom3d(deps) {
     function doorScreenRect(door) {
         const u = current.u;
         const tx = -door.normal[1], tz = door.normal[0];        // along the wall
-        const k = door.scale || 1;
-        const hw = 0.6 * u * k, top = 2.15 * u * k;
+        const sz = door.size || [1.1, 2.1];
+        const hw = (sz[0] / 2 + 0.05) * u, top = (sz[1] + 0.05) * u;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         const v = tmpV();
         const w = window.innerWidth, h = window.innerHeight;
@@ -2433,7 +2433,13 @@ export function createRoom3d(deps) {
         if (!pin) return;
         if (deps.canExitToHallway?.(pin)) {
             spawnAtDoor(pin.id, { out: false });
-            deps.onExitToHallway?.(pin);
+            // The door you came in by: its sounds play again going out.
+            let door = null;
+            for (const r of Object.values(store().rooms || {})) {
+                door = (r.doors || []).find(d => d.targetPinId === pin.id);
+                if (door) break;
+            }
+            deps.onExitToHallway?.(pin, door);
         } else {
             deps.onLeaveRoom?.(pin);
         }

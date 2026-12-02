@@ -30,7 +30,7 @@ import { resolveModelUrlAsync, loadModel } from '../../vfx/three/modelUtils.js';
 import { getModel, idFromRef } from './modelStore.js';
 import { estimateUnitsPerMeter } from './modelMeta.js';
 import { createProbe } from './walkGrid.js';
-import { room3dStore, roomCfg, DOOR_SFX_LABELS } from './room3dConfig.js';
+import { room3dStore, roomCfg, DOOR_SFX_LABELS, DOOR_SIZE_DEFAULT } from './room3dConfig.js';
 import { buildBlockMeshes, disposeBlockMeshes, BLOCK_DEFAULTS, autoCeiling } from './blocks.js';
 import { createBlockTools, blockCenter, setBlockCenter } from './blockTools.js';
 import { bakeMap } from './floorMapOverlay.js';
@@ -179,8 +179,51 @@ export async function openDiorama(opts) {
         getU: () => st?.u || 1,
         getBlocks: () => st?.cfg.blocks || [],
         onChange: (final) => { rebuildBlocks(); if (final) { save(); syncBlockList(); } else syncBlockFields(); },
-        onSelect: () => { syncTools(); syncBlockList(); },
+        onSelect: (b) => { if (b && selectedDoor) deselectDoor(); syncTools(); syncBlockList(); },
     });
+    function deselectDoor() {
+        if (!selectedDoor) return;
+        selectedDoor = null;
+        doorTools.select(null);
+        rebuildMarks();
+    }
+    // A door resizes with the same knobs as a wall: it stands in as a thin
+    // block (width, height, depth) whose size and spot are written back.
+    const doorProxies = new Map();
+    const doorBlock = (d) => {
+        const u = st.u;
+        const b = { id: d.id, kind: 'wall', yaw: Math.atan2(d.normal[0], d.normal[1]),
+            pos: d.pos.slice(), size: [d.size[0] * u, d.size[1] * u, 0.08 * u] };
+        doorProxies.set(d.id, b);
+        return b;
+    };
+    const doorTools = createBlockTools({
+        THREE, scene, camera, canvas,
+        axes: [0, 1], initialTool: 'scale',
+        getU: () => st?.u || 1,
+        getBlocks: () => {
+            const d = selectedDoor && st?.cfg.doors.find(x => x.id === selectedDoor);
+            if (!d) return [];
+            // Fresh from the door, except mid-drag (the drag owns the proxy).
+            return [doorTools.isDragging() && doorProxies.get(d.id) ? doorProxies.get(d.id) : doorBlock(d)];
+        },
+        onChange: (final) => {
+            const d = st.cfg.doors.find(x => x.id === selectedDoor), b = doorProxies.get(selectedDoor);
+            if (!d || !b) return;
+            d.size = [Math.min(8, Math.max(0.2, b.size[0] / st.u)), Math.min(8, Math.max(0.2, b.size[1] / st.u))];
+            d.pos = b.pos.slice();
+            rebuildMarks();
+            if (final) { save(); syncSide(); }
+        },
+    });
+    function selectDoor(id) {
+        tools.select(null);
+        selectedDoor = id;
+        doorTools.select(id);
+        rebuildMarks();
+        syncSide();
+        flashHint('Drag a knob to resize the door: red is its width, green its height. Click empty space when done.');
+    }
     function syncTools() {
         const sel = tools.selected();
         toolbar.hidden = !sel;
@@ -329,14 +372,7 @@ export async function openDiorama(opts) {
                         sub.appendChild(b);
                     };
                     mk('Move', 'Click a wall to move this door', () => setMode({ kind: 'place', targetPinId: t.pin.id, doorId: d.id }));
-                    const size = document.createElement('span');
-                    size.className = 'dangan-dio-doorsize';
-                    size.textContent = `${Math.round((d.scale || 1) * 100)}%`;
-                    size.title = 'This door\'s size';
-                    sub.appendChild(size);
-                    const resize = (f) => { d.scale = Math.min(3, Math.max(0.4, Math.round(((d.scale || 1) * f) * 100) / 100)); save(); syncSide(); rebuildMarks(); };
-                    mk('−', 'Smaller door', () => resize(1 / 1.1));
-                    mk('+', 'Bigger door', () => resize(1.1));
+                    mk('Resize', 'Drag the knobs on the door: width and height (same as walls)', () => selectDoor(d.id));
                     mk('Flip', 'Face the other way (which side you come out on)', () => { d.normal = [-d.normal[0], -d.normal[1]]; save(); rebuildMarks(); });
                     mk('✕', 'Remove this door', () => { cfg.doors = cfg.doors.filter(x => x !== d); save(); syncSide(); rebuildMarks(); });
                     box.appendChild(sub);
@@ -880,10 +916,10 @@ export async function openDiorama(opts) {
     }
 
     // ── Markers ─────────────────────────────────────────────────────────
-    function doorFrame(color, opacity = 1, k = 1) {
+    function doorFrame(color, opacity = 1, size = DOOR_SIZE_DEFAULT) {
         const g = new THREE.Group();
         const mat = new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, depthTest: false });
-        const w = DOOR_W_M * st.u * k, h = DOOR_H_M * st.u * k, t = 0.08 * st.u;
+        const w = size[0] * st.u, h = size[1] * st.u, t = 0.08 * st.u;
         const bar = (sx, sy, x, y) => {
             const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, t), mat);
             m.position.set(x, y, 0);
@@ -927,7 +963,7 @@ export async function openDiorama(opts) {
         if (!st?.hallway) return;
         if (activeTab === 'map') addPointLabels();
         for (const d of st.cfg.doors) {
-            const g = doorFrame(selectedDoor === d.id ? CYAN : GOLD, 1, d.scale || 1);
+            const g = doorFrame(selectedDoor === d.id ? CYAN : GOLD, 1, d.size);
             placeDoorMesh(g, d.pos, d.normal);
             g.userData.doorId = d.id;
             marks.add(g);
@@ -967,7 +1003,7 @@ export async function openDiorama(opts) {
             let p = null;
             if (el.dataset.doorId) {
                 const d = st.cfg.doors.find(x => x.id === el.dataset.doorId);
-                if (d) p = [d.pos[0], d.pos[1] + DOOR_H_M * (d.scale || 1) * 1.15 * st.u, d.pos[2]];
+                if (d) p = [d.pos[0], d.pos[1] + d.size[1] * 1.15 * st.u, d.pos[2]];
             } else if (el.dataset.mappt) {
                 const pt = points().find(x => x.id === el.dataset.mappt);
                 if (!pt?.at) { el.style.display = 'none'; continue; }
@@ -1064,7 +1100,7 @@ export async function openDiorama(opts) {
             flashHint('Ceiling built. Move, turn or resize it, or change its colour in the list.');
             return;
         }
-        if (!mode && tools.pointerDown(e)) return;
+        if (!mode && (tools.pointerDown(e) || doorTools.pointerDown(e))) return;
         // Click a wall or floor patch to select it.
         if (!mode && e.button === 0 && st.blocks) {
             const r = canvas.getBoundingClientRect();
@@ -1098,7 +1134,7 @@ export async function openDiorama(opts) {
                 st.cfg.spawn = s;
             }
             save();
-            selectedDoor = null;
+            selectedDoor = null; doorTools.select(null);
             setMode(null);
             rebuildMarks();
             return;
@@ -1108,7 +1144,7 @@ export async function openDiorama(opts) {
     });
     canvas.addEventListener('pointermove', (e) => {
         if (activeTab === 'map') mapHover(e);
-        if (tools.pointerMove(e)) return;
+        if (tools.pointerMove(e) || doorTools.pointerMove(e)) return;
         if (drag) {
             const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
             drag.x = e.clientX; drag.y = e.clientY;
@@ -1145,11 +1181,11 @@ export async function openDiorama(opts) {
     });
     const endDrag = (e) => {
         // A click on empty space (no orbiting) drops the selection.
-        if (drag && e && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4 && !drag.pan && tools.selected()) tools.select(null);
+        if (drag && e && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4 && !drag.pan) { if (tools.selected()) tools.select(null); else deselectDoor(); }
         drag = null;
     };
     canvas.addEventListener('pointerup', (e) => {
-        if (tools.pointerUp()) return;
+        if (tools.pointerUp() || doorTools.pointerUp()) return;
         if ((mode?.kind === 'wall' || mode?.kind === 'floor') && mode.a) {
             const b = onLevel(e, mode.a.y) || mode.a;
             disposeBlockMeshes(mode.preview);
@@ -1178,7 +1214,7 @@ export async function openDiorama(opts) {
         if (e.key !== 'Escape') return;
         e.preventDefault();
         e.stopPropagation();
-        if (mode) { selectedDoor = null; setMode(null); rebuildMarks(); }
+        if (mode) { selectedDoor = null; doorTools.select(null); setMode(null); rebuildMarks(); }
         else if (tools.selected()) tools.select(null);
         else close();
     }
@@ -1215,6 +1251,7 @@ export async function openDiorama(opts) {
         camera.far = rad * 20 + st.size.length() * 4;
         camera.updateProjectionMatrix();
         tools.update();
+        doorTools.update();
         renderer.render(scene, camera);
         updateLabels();
     }
@@ -1224,6 +1261,7 @@ export async function openDiorama(opts) {
         closed = true;
         window.removeEventListener('resize', touch);
         tools.dispose();
+        doorTools.dispose();
         cancelAnimationFrame(raf);
         window.removeEventListener('keydown', onKey, true);
         renderer.dispose();

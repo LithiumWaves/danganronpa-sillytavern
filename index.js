@@ -710,9 +710,9 @@ function getRoom3dLayer() {
             performPinArrivalWithFade(pin, { door: true, doorSfx: door });
         },
         canExitToHallway: (pin) => !!mapPanelController.getHallwayFor?.(pin),
-        onExitToHallway: (pin) => {
+        onExitToHallway: (pin, door) => {
             const hall = mapPanelController.getHallwayFor?.(pin);
-            if (hall && !isMovementBlocked()) performPinArrivalWithFade(hall, { door: true });
+            if (hall && !isMovementBlocked()) performPinArrivalWithFade(hall, { door: true, doorSfx: door });
         },
         // No 3D hallway to step out into: open the map to pick where to go.
         onLeaveRoom: () => { setActiveMonopadTab("map"); },

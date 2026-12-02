@@ -1738,7 +1738,6 @@ body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff
 /* No EXAMINE button in a 3D room: its spots are found with the cursor. */
 body.dangan-r3d-room .dangan-ow-examine-btn { display: none !important; }
 
-.dangan-dio-doorsize { margin-left: auto; font-size: 11px; opacity: 0.8; align-self: center; }
 .dangan-dio-doorsnd { gap: 8px; flex-wrap: wrap; }
 .dangan-dio-doorsnd label { display: flex; align-items: center; gap: 6px; font-size: 11px; }
 .dangan-dio-doorsnd select { font-size: 11px; padding: 1px 4px; }

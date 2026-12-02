@@ -14,7 +14,7 @@
 //         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
 //         spawn:   { pos: [x,y,z], yaw } | null,          // hallways: start point
 //         scale:   1,           // multiplier on the model's units-per-metre
-//         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label, scale, sfxOpen, sfxClose }],
+//         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label, size: [w,h] metres, sfxOpen, sfxClose }],
 //         examine: { [labelLower]: [x,y,z] },             // examine spots in 3D
 //         ceiling: { cap: true, color: '#050505' | 'auto' } | null, // ceiling cap
 //         mapFit:  { x, z, rot, scale, mirror } | null,  // hallways: where the
@@ -72,6 +72,12 @@ export const DOOR_SFX_LABELS = {
     door_close: 'Door close',
     door_creakclose: 'Creaky close',
 };
+// A door's opening in metres: [width, height].
+export const DOOR_SIZE_DEFAULT = [1.1, 2.1];
+const doorSize = (v) => {
+    const f = (x, d) => (Number.isFinite(Number(x)) && Number(x) > 0 ? Math.min(8, Math.max(0.2, Number(x))) : d);
+    return Array.isArray(v) ? [f(v[0], DOOR_SIZE_DEFAULT[0]), f(v[1], DOOR_SIZE_DEFAULT[1])] : DOOR_SIZE_DEFAULT.slice();
+};
 const doorSfx = (v, fallback) => (v === 'none' || Object.hasOwn(DOOR_SFX, v) ? v : fallback);
 
 export function normalizeRoomCfg(raw) {
@@ -87,7 +93,7 @@ export function normalizeRoomCfg(raw) {
             normal: vec2(d.normal) || [0, 0],
             targetPinId: String(d.targetPinId || ''),
             label: String(d.label || '').slice(0, 60),
-            scale: Math.min(3, Math.max(0.4, Number(d.scale) || 1)),
+            size: doorSize(d.size),
             sfxOpen: doorSfx(d.sfxOpen, 'door_open'),
             sfxClose: doorSfx(d.sfxClose, 'door_close'),
         };

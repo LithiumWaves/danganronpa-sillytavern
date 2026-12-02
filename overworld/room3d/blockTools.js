@@ -81,8 +81,8 @@ export function resizeBlock(b, start, axis, sign, t, { snap = false, u = 1 } = {
 
 const AXIS_COLORS = [0xff4040, 0x40ff60, 0x4080ff];
 
-export function createBlockTools({ THREE, scene, camera, canvas, getU, getBlocks, onChange, onSelect }) {
-    let tool = 'move';
+export function createBlockTools({ THREE, scene, camera, canvas, getU, getBlocks, onChange, onSelect, axes = [0, 1, 2], initialTool = 'move' }) {
+    let tool = initialTool;
     let snap = true;
     let selectedId = null;
     let drag = null;
@@ -149,7 +149,6 @@ export function createBlockTools({ THREE, scene, camera, canvas, getU, getBlocks
             gizmo.add(ring);
         } else if (tool === 'scale') {
             gizmo.rotation.y = b.yaw || 0;
-            const axes = [0, 1, 2];
             for (const axis of axes) {
                 for (const sign of [1, -1]) {
                     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), mat(AXIS_COLORS[axis]));
