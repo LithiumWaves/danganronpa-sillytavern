@@ -134,6 +134,7 @@ export function createRoom3d(deps) {
     const player = { pos: null };       // hallway feet position (Vector3)
     const hallwayMemory = new Map();    // hub pin id -> { pos: [x,y,z], yaw }
     let pendingSpawnFrom = null;        // room pin id we exited from
+    let examining = false;              // a spot's narration is under way
     // A door just used (gone through, or just come out of, facing it): its
     // hover sound stays off until you've walked or turned away from where
     // you stood and the cursor is off it. The cursor still targets it.
@@ -1330,6 +1331,9 @@ export function createRoom3d(deps) {
             return;
         }
         if (!isLocked()) return;
+        // Examining: a click moves the VN box on (the narration); nothing
+        // else in the room takes clicks until it's done.
+        if (examining) { deps.advanceAside?.(); return; }
         // The Talk menu is open: a click picks (hallway: the selected one;
         // room: whatever the cursor is on, or closes it when that's not
         // the menu).
@@ -1446,7 +1450,7 @@ export function createRoom3d(deps) {
     function updateReticle() {
         if (!reticle) return;
         const locked = isLocked();
-        if (!current || editing || entering || build || talkLock) { reticle.update({ visible: false }); return; }
+        if (!current || editing || entering || build || talkLock || examining) { reticle.update({ visible: false }); return; }
         if (current.hallway) {
             const w = window.innerWidth, h = window.innerHeight;
             let target = null;
@@ -2602,18 +2606,20 @@ export function createRoom3d(deps) {
         return best;
     }
 
-    let examining = false;
     async function examineSpotAt(sp, x, y) {
         if (examining || flying || talk) return;
         examining = true;
         deps.playSfx?.('thing_click');
-        // The mouse comes free for the dialogue box; EDIT 3D and the
-        // "click to look around" note stay hidden until the examining ends.
+        // EDIT 3D and the "click to look around" note stay hidden until the
+        // examining ends.
         document.body.classList.add('dangan-r3d-examining');
+        updateReticle();
         try {
             await flyQuestion(x, y);
-            // The narration shows in the dialogue box, which needs the mouse.
-            release();
+            // The narration shows in the VN box: nothing to type, so the mouse
+            // stays captured and a click moves it on. Without the VN box it
+            // shows in the examine panel, which needs the mouse.
+            if (!deps.canShowAside?.()) release();
             sp.examined = true;
             updateReticle();
             await spotHandlers.onExamine?.(sp);
@@ -2622,6 +2628,7 @@ export function createRoom3d(deps) {
         } finally {
             examining = false;
             document.body.classList.remove('dangan-r3d-examining');
+            updateReticle();
         }
     }
 

@@ -736,6 +736,10 @@ function getRoom3dLayer() {
         onSpotMove: (id, point) => editRoom3dSpots({ move: { id, point } }),
         onSpotRename: (id, label) => editRoom3dSpots({ rename: { id, label } }),
         onSpotDelete: (id) => editRoom3dSpots({ remove: { id } }),
+        // Examining in a room: the narration shows in the VN box and the
+        // mouse stays captured; a left click moves the box on.
+        canShowAside: () => !!vnModeController?.canShowAside?.(),
+        advanceAside: () => !!vnModeController?.advanceAside?.(),
         // The pause menu opens silently (not the Monopad's open sound).
         playSfx: (name) => {
             const key = {
@@ -5078,6 +5082,17 @@ function createVnModeController() {
             const latest = splitIntoChunks(stripV3CMarkersFromText(messages[messages.length - 1]?.text || ''));
             return chunkIndex >= Math.max(0, latest.length - 1);
         },
+        // True while the box can show an aside line (it's on and showing).
+        canShowAside() {
+            return !!vnEnabled && host.classList.contains('active');
+        },
+        // A click on the box, without the mouse: finishes the typing or moves
+        // to the next bit of the aside line. False when no aside is up.
+        advanceAside() {
+            if (!aside) return false;
+            stepForward();
+            return true;
+        },
         // Ends an aside line early (Escape in examine mode).
         dismissAside() {
             if (aside) endAside();
@@ -6713,7 +6728,7 @@ async function examineLookDaily(look, claim = {}) {
             notify({ title: "ALL HIDDEN MONOKUMAS FOUND", message: `Every hidden Monokuma this chapter! +${ALL_MONOKUMAS_BONUS} Monocoins.`, durationMs: 9000 });
         }
     }
-    caseDebug("EXAMINED", `${look.label}${claim.coins ? ` → ${claim.coins} coins` : ""}${claim.monokuma ? " → hidden Monokuma" : ""}`);
+    console.log(`[Dangan][Case] EXAMINED: ${look.label}${claim.coins ? ` → ${claim.coins} coins` : ""}${claim.monokuma ? " → hidden Monokuma" : ""}`);
 
     const name = getCharacterDisplayName?.(player) || player || "";
     examineController?.doneThinking?.();
@@ -6961,7 +6976,7 @@ async function examineLook(look) {
         pinBulletToRoom(bullet);
         found.push(bullet.title);
     }
-    caseDebug("EXAMINED", `${look.label}${found.length ? ` → ${found.join(", ")}` : ""}`);
+    console.log(`[Dangan][Case] EXAMINED: ${look.label}${found.length ? ` → ${found.join(", ")}` : ""}`);
 
     const name = getCharacterDisplayName?.(player) || player || "";
     examineController?.doneThinking?.();
@@ -6983,7 +6998,7 @@ async function maybePartnerReaction({ label, narration, found, isClue, player })
     if (!partners.length) return;
     const speaker = partners[Math.floor(Math.random() * partners.length)];
     setCaseFile({ ...getCaseFile(), pendingReaction: { speaker, player, label, narration, found } });
-    caseDebug("PARTNER", `${speaker} reacts to ${label}.`);
+    console.log(`[Dangan][Case] PARTNER: ${speaker} reacts to ${label}.`);
     if (getMonopadSetting("examinePartnerReactionStyle") === "aside") {
         await showTemporaryPartnerReaction(speaker);
         return;
