@@ -721,8 +721,50 @@ function getRoom3dLayer() {
         getFloorMap: () => mapPanelController?.getMinimapState?.(getCurrentLocationId()) || null,
         getLocationId: () => getCurrentLocationId(),
         toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 6000 }),
+        // The pause menu (Esc).
+        getTravelPlaces: () => room3dTravelPlaces(),
+        travelTo: (pin) => room3dTravelTo(pin),
+        openCall: () => overworldSceneController?.showCallToRoomModal?.(),
+        openTagAlong: () => overworldSceneController?.showTagAlongModal?.(),
+        setRoom3dEnabled: (on) => setTitleToggleSetting("room3dEnabled", on),
+        playSfx: (name) => {
+            const key = { move: "hover", pick: "click", back: "click", open: "open", close: "close" }[name];
+            if (key && sfx[key]) playSfx(sfx[key]);
+        },
     });
     return room3dLayer;
+}
+
+// The pause menu's Fast travel: every room in the current area you could
+// walk to, by floor. Stairs and pins inside a hallway are doorways, not
+// places; locked rooms are left out and rooms shut at night shown closed.
+function room3dTravelPlaces() {
+    const here = mapPanelController?.getPinByLocationId?.(getCurrentLocationId());
+    if (!here) return [];
+    const areas = mapPanelController?.getAllAreas?.() || [];
+    const area = (Array.isArray(areas) ? areas : Object.values(areas)).find(a => (a.key || a.areaKey) === here.areaKey);
+    const floorOrder = (area?.floors || []).map(f => f.key);
+    const floorLabel = (key) => area?.floors?.find(f => f.key === key)?.label || key || "";
+    return (mapPanelController?.getEveryPin?.() || [])
+        .filter(p => p.type === "room" && !p.hidden && !p._generated && p.areaKey === here.areaKey && p.id !== here.id)
+        .filter(p => !mapPanelController.isTransitionPin?.(p) && !mapPanelController.getPinParent?.(p))
+        .filter(p => !mapPanelController.isPinLocked?.(p))
+        .map(p => ({ pin: p, floor: floorLabel(p.floorKey), floorIndex: floorOrder.indexOf(p.floorKey), closed: !!mapPanelController.isPinClosedNow?.(p) }))
+        .sort((a, b) => a.floorIndex - b.floorIndex || String(a.pin.label || "").localeCompare(String(b.pin.label || ""), undefined, { numeric: true }));
+}
+
+function room3dTravelTo(pin) {
+    if (!pin || isMovementBlocked()) return false;
+    if (mapPanelController.isPinLocked?.(pin)) {
+        toastr.info(`${pin.label || "That room"} is locked for now.`, "Danganronpa");
+        return false;
+    }
+    if (mapPanelController.isPinClosedNow?.(pin)) {
+        toastr.info(`${pin.label || "That room"} is closed at night.`, "Danganronpa");
+        return false;
+    }
+    performPinArrivalWithFade(pin);
+    return true;
 }
 
 // Where a hallway's doors may lead: every room on its floor (dorm rooms
@@ -22108,7 +22150,19 @@ const KEYBIND_RUNNERS = {
     },
     trialHideButtons: () => toggleTrialHideFromKeybind('dangan-trial-hide-buttons'),
     trialHideInput: () => toggleTrialHideFromKeybind('dangan-trial-hide-input'),
+    callHere: () => {
+        if (!overworldSceneController?.showCallToRoomModal) return false;
+        if (!isRoomLocationIdForCall()) return false;
+        room3dLayer?.releaseMouse?.();
+        overworldSceneController.showCallToRoomModal();
+        return true;
+    },
 };
+// Calling someone needs a room to call them to (not the map's open areas).
+function isRoomLocationIdForCall() {
+    const id = getCurrentLocationId();
+    return !!id && !!mapPanelController?.getPinByLocationId?.(id);
+}
 // Trial-only toggles: they do nothing outside a trial, and the CSS is scoped
 // to body.dangan-trial-active (trialManager clears the classes on exit).
 function toggleTrialHideFromKeybind(cls) {
@@ -22137,7 +22191,7 @@ function runKeybind(binding, target) {
     // (Space) and show the map (Tab): they mustn't also open the expression
     // picker or anything else bound to them.
     if (ROOM3D_KEYS.has(binding) && (document.body.classList.contains("dangan-r3d-hallway") || document.body.classList.contains("dangan-r3d-room"))) return false;
-    if (document.getElementById("dangan-r3d-talkmenu")) return false;
+    if (document.getElementById("dangan-r3d-talkmenu") || document.getElementById("dangan-r3d-pause")) return false;
     const action = actionForBinding(getKeybinds(), binding);
     if (!action) return false;
     try { return KEYBIND_RUNNERS[action]?.() !== false; } catch (e) {

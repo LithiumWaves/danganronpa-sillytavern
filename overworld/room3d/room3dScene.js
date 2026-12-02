@@ -39,6 +39,7 @@ import { figureBounds, fitSprite } from './spriteFit.js';
 import { fitSimilarity, mapHeading, composeMapFit } from './mapFit.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
 import { createReticle } from './reticle.js';
+import { createPauseMenu } from './pauseMenu.js';
 import { buildBlockMeshes, disposeBlockMeshes } from './blocks.js';
 import { keysWithinEarshot } from '../roomPresence.js';
 
@@ -138,6 +139,9 @@ export function createRoom3d(deps) {
     let blockMeshes = null;             // the player's walls and floor patches
     let unlockedAt = 0;
     let lockWatch = 0;
+    let freeing = false;                // we asked for the mouse back (not Esc)
+    let pause = null;                   // the Esc menu, while open
+    let lastShownId = null;             // the last place shown (refresh keeps it)
     const floorMap = createFloorMapOverlay({ getState: () => deps.getFloorMap?.(), getHere: () => deps.getLocationId?.() });
 
     // actors: key -> { key, gid, url, heightCm, customScale, mesh, aspect }
@@ -232,7 +236,9 @@ export function createRoom3d(deps) {
         activeDoor = null;
         floorMap.destroy();
         if (capMesh) { capMesh.geometry.dispose(); capMesh.material.dispose(); capMesh = null; }
-        if (document.pointerLockElement) document.exitPointerLock?.();
+        pause?.close({ silent: true });
+        pause = null;
+        if (document.pointerLockElement) { freeing = true; document.exitPointerLock?.(); }
         document.removeEventListener('pointerlockchange', onLockChange);
         setBodyMode(null);
         probe = null;
@@ -473,6 +479,9 @@ export function createRoom3d(deps) {
             setCeilingCap(model, box, cfg);
             const floorY = Number.isFinite(info.floorY) ? info.floorY : box.min.y;
             const floorMask = mainFloorMask(grid, floorY, u);
+            // A new hallway opens with the floor map shown or not, as set.
+            if (info.hallway && lastShownId !== pin.id) mapOpen = store().mapOnArrival !== false;
+            lastShownId = pin.id;
             current = { pin, ref, model, u, hallway: info.hallway, grid, box, cfg, floorY, floorMask, mask: floorMask };
             setBodyMode(info.hallway ? 'hallway' : 'room');
             // Arriving in a room with the mouse still captured: its cursor
@@ -886,7 +895,8 @@ export function createRoom3d(deps) {
                 const fit = fitSprite(m.bounds, m.aspect || 0.5, actorHeight(m));
                 m.mesh.position.set(x, y + fit.lift, z);
                 m.mesh.scale.set(fit.planeW, fit.planeH, 1);
-                if (m.mesh.material.map) m.mesh.visible = !build;
+                // The one you're talking to stands in the talk sprite instead.
+                if (m.mesh.material.map) m.mesh.visible = !build && m.key !== talk?.key;
             });
         }
     }
@@ -1068,7 +1078,7 @@ export function createRoom3d(deps) {
     function blockers() {
         // The Leave prompt and the Talk menu keep the mouse: the room's own
         // cursor (or, in hallways, the mouse moving up/down) works them.
-        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open]')
+        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open], #dangan-r3d-pause, .dangan-grab-modal')
             || isTyping(document.activeElement);
     }
 
@@ -1087,7 +1097,9 @@ export function createRoom3d(deps) {
     }
 
     function release() {
-        if (isLocked()) document.exitPointerLock?.();
+        if (!isLocked()) return;
+        freeing = true;
+        document.exitPointerLock?.();
     }
 
     // Capture phase on window: the click is caught even when the HUD or the
@@ -1098,6 +1110,7 @@ export function createRoom3d(deps) {
         // too: browsers always let Esc out of a captured mouse).
         if (e.button === 1 && current && !editing) {
             e.preventDefault();
+            if (pause?.isOpen()) { closePause(); capture({ x: e.clientX, y: e.clientY }); return; }
             if (isLocked()) release();
             else if (!blockers()) capture({ x: e.clientX, y: e.clientY });
             return;
@@ -1158,9 +1171,27 @@ export function createRoom3d(deps) {
             unlockedAt = performance.now();
             setVHover(null);
             edge = { x: 0, y: 0 };
+            // Freed without us asking: Esc (browsers keep that key to
+            // themselves while the mouse is captured), or the window lost
+            // focus. Either way, the game pauses.
+            const asked = freeing;
+            freeing = false;
+            if (!asked) onEscFree();
         }
+        if (locked) freeing = false;
         updateCursorUi();
         wake();
+    }
+
+    // Esc, as the browser lets us see it: it closes whatever is open
+    // (the Talk menu, the Leave prompt) and otherwise opens the pause menu.
+    function onEscFree() {
+        if (!current || disposed) return;
+        if (document.getElementById('dangan-r3d-talkmenu')) { menuKey('Escape'); return; }
+        if (ui?.querySelector('.dangan-r3d-leave')) { closeLeave(); return; }
+        if (talk || editing || perf || entering) return;
+        if (document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open], .dangan-grab-modal')) return;
+        openPause();
     }
 
     // ── Rooms: the on-screen cursor ──────────────────────────────────────
@@ -1321,33 +1352,43 @@ export function createRoom3d(deps) {
     const WALK_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'r', 'f']);
     function onKeyDown(e) {
         if (!current || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+        // The pause menu works its own keys.
+        if (pause?.isOpen()) return;
         // Don't steal keys from an open dialog, the Monopad or examine mode.
-        if (document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, #dangan-examine')) return;
+        if (document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, #dangan-examine, .dangan-grab-modal')) return;
         const k = e.key.toLowerCase();
-        // The Talk / Gift menu takes the keys while it's open.
-        if (document.getElementById('dangan-r3d-talkmenu')) return;
+        // The Talk / Gift menu takes the keys while it's open; R backs out
+        // of it as Esc does.
+        if (document.getElementById('dangan-r3d-talkmenu')) {
+            if (k === 'r' && !e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); menuKey('Escape'); }
+            return;
+        }
         // Talking: Esc ends it; every other key belongs to the dialogue box.
         if (talk) {
             if (k === 'escape') { e.preventDefault(); e.stopPropagation(); endTalk(); capture(null); }
             return;
         }
-        // The Esc that just freed the cursor shouldn't also leave the room.
+        // The Esc that just freed the cursor has already been dealt with.
         if (k === 'escape' && performance.now() - unlockedAt < 400) return;
-        if (k === 'escape' && document.querySelector('.dangan-r3d-leave')) { e.preventDefault(); closeLeave(); return; }
-        // Leave the area? Y / Enter = yes, N = no (the mouse stays captured).
-        if (document.querySelector('.dangan-r3d-leave') && (k === 'y' || k === 'enter' || k === 'n')) {
+        // Leave the area? Y / Enter = yes, N / R / Esc = no (the mouse stays
+        // captured).
+        if (document.querySelector('.dangan-r3d-leave') && ['y', 'enter', 'n', 'r', 'escape'].includes(k)) {
             e.preventDefault();
+            e.stopImmediatePropagation();
             closeLeave();
-            if (k !== 'n') leaveRoom();
+            if (k === 'y' || k === 'enter') leaveRoom();
             return;
         }
+        // Esc with the mouse already free: the pause menu.
+        if (k === 'escape' && !editing && !perf) { e.preventDefault(); openPause(); return; }
         if (entering || build) return;
         if (current.hallway) {
             if (k === 'tab') { e.preventDefault(); mapOpen = !mapOpen; syncFloorMap(); return; }
             if (k === 'enter') { e.preventDefault(); interact(); return; }
         } else {
             if (k === ' ') { e.preventDefault(); notice(); return; }
-            if (k === 'escape') { e.preventDefault(); askLeave(); return; }
+            // R leaves, as in THH (in edit mode it flies the camera up).
+            if (k === 'r' && !editing) { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) askLeave(); return; }
         }
         if (!WALK_KEYS.has(k)) return;
         // Movement keys are ours alone while exploring: held down they
@@ -1607,6 +1648,7 @@ export function createRoom3d(deps) {
         observer?.observe(nameEl, { childList: true, characterData: true, subtree: true });
         talk = { key, onEnd, el, observer, heard };
         talkLock = true;
+        layoutActors();
         document.body.classList.add('dangan-r3d-talk');
         updateReticle();
         wake();
@@ -1620,6 +1662,7 @@ export function createRoom3d(deps) {
         talkLock = false;
         t.observer?.disconnect();
         t.el.remove();
+        layoutActors();
         document.body.classList.remove('dangan-r3d-talk');
         updateReticle();
         wake();
@@ -1745,8 +1788,8 @@ export function createRoom3d(deps) {
             // EXIT (bottom right), NOTICE (bottom left) and edge chevrons,
             // as in the game's room view. The overworld's own cursor names
             // whoever you point at.
-            const exit = btn('EXIT', 'Leave this room (Esc)', () => askLeave(), 'dangan-r3d-exit');
-            exit.dataset.key = 'Esc';
+            const exit = btn('EXIT', 'Leave this room (R)', () => askLeave(), 'dangan-r3d-exit');
+            exit.dataset.key = 'R';
             ui.appendChild(exit);
             const badge = btn('NOTICE', 'Show everything you can look at or talk to (Q)', () => notice(), 'dangan-r3d-notice-btn');
             ui.appendChild(badge);
@@ -2021,6 +2064,154 @@ export function createRoom3d(deps) {
         }
     }
 
+    // Settings changed (scale, camera height, character size): re-place the
+    // camera and the people now, where you stand.
+    async function refreshView() {
+        if (!isActive()) return;
+        applyQuality();
+        rememberHallway();
+        const pin = current.pin;
+        current = null;
+        await show(pin, { quiet: true });
+    }
+
+    function applyQuality() {
+        if (!renderer) return;
+        resScale = startScale();
+        renderer.setPixelRatio(resScale);
+        onResize();
+        wake();
+    }
+
+    // ── Pause menu (Esc) ─────────────────────────────────────────────────
+    function openPause(startTab = 0) {
+        if (!current || disposed || pause?.isOpen()) return;
+        if (talk || editing || perf) return;
+        keys.clear();
+        closeLeave();
+        release();
+        pause = createPauseMenu({
+            sections: pauseSections(),
+            onClose: () => { pause = null; updateCursorUi(); wake(); },
+            onResume: (e) => resumeFromPause(e),
+            sfx: (name) => deps.playSfx?.(name),
+        });
+        pause.open(startTab);
+        updateCursorUi();
+        wake();
+    }
+
+    function closePause() {
+        pause?.close({ silent: true });
+        pause = null;
+        updateCursorUi();
+        wake();
+    }
+
+    // Resume: back to looking around (a click or Enter may take the mouse).
+    function resumeFromPause(e) {
+        closePause();
+        deps.playSfx?.('close');
+        capture(e?.clientX != null ? { x: e.clientX, y: e.clientY } : null);
+    }
+
+    // Close the menu, then do `fn` (another picker, a trip, a mode).
+    const thenDo = (fn) => () => { closePause(); fn(); };
+
+    function settingsSave() { deps.saveSettings?.(); }
+
+    function pauseSections() {
+        const st = () => store();
+        const pct = (v) => `${Math.round(v * 100)}%`;
+        const room = !!current && !current.hallway;
+        const pin = () => current?.pin;
+        const play = () => {
+            const rows = [
+                { kind: 'action', label: 'Resume', key: 'Esc', run: () => resumeFromPause() },
+            ];
+            if (deps.getTravelPlaces) rows.push({ kind: 'page', label: 'Fast travel', note: 'Go straight to a room', title: 'FAST TRAVEL', rows: travelRows });
+            if (deps.openCall) rows.push({ kind: 'action', label: 'Call someone here', key: 'C', run: thenDo(() => deps.openCall()) });
+            if (deps.openTagAlong) rows.push({ kind: 'action', label: 'Tag Along', note: 'Who walks with you', run: thenDo(() => deps.openTagAlong()) });
+            if (room) rows.push({ kind: 'action', label: 'Leave area', key: 'R', run: thenDo(() => leaveRoom()) });
+            return rows;
+        };
+        const settings = () => [
+            { kind: 'heading', label: 'View' },
+            {
+                kind: 'choice', label: '3D quality',
+                options: [{ value: 'auto', label: 'Auto' }, { value: 'high', label: 'High' }, { value: 'balanced', label: 'Balanced' }, { value: 'low', label: 'Low' }],
+                get: () => st().quality || 'auto',
+                set: (v) => { st().quality = v; settingsSave(); applyQuality(); },
+            },
+            {
+                kind: 'slider', label: 'Camera height', min: 0.6, max: 2.2, step: 0.05,
+                get: () => st().cameraHeight || EYE_M,
+                set: (v) => { st().cameraHeight = Math.abs(v - EYE_M) < 0.001 ? 0 : v; },
+                format: (v) => `${Number(v).toFixed(2)} m`,
+                commit: () => { settingsSave(); refreshView(); },
+            },
+            {
+                kind: 'slider', label: 'People size', min: 0.5, max: 1.6, step: 0.05,
+                get: () => st().charScale || 1,
+                set: (v) => { st().charScale = v; },
+                format: pct,
+                commit: () => { settingsSave(); refreshView(); },
+            },
+            { kind: 'heading', label: 'Controls' },
+            {
+                kind: 'slider', label: 'Turn speed', min: 0.4, max: 2.5, step: 0.05,
+                get: () => st().turnSpeed || 1,
+                set: (v) => { st().turnSpeed = v; },
+                format: pct,
+                commit: settingsSave,
+            },
+            { kind: 'heading', label: 'Exploring' },
+            {
+                kind: 'slider', label: 'Earshot', min: 2, max: 20, step: 0.5,
+                get: () => st().earshotM || 6,
+                set: (v) => { st().earshotM = v; },
+                format: (v) => `${Number(v).toFixed(1)} m`,
+                commit: settingsSave,
+            },
+            {
+                kind: 'toggle', label: 'Floor map on arrival', note: 'Tab shows or hides it',
+                get: () => st().mapOnArrival !== false,
+                set: (on) => { st().mapOnArrival = on; settingsSave(); mapOpen = on; syncFloorMap(); },
+            },
+            { kind: 'heading', label: 'Mode' },
+            ...(deps.setRoom3dEnabled ? [{ kind: 'action', label: 'Switch to 2D', note: 'Turn the 3D rooms off', run: thenDo(() => deps.setRoom3dEnabled(false)) }] : []),
+            ...(deps.openDiorama ? [{ kind: 'action', label: 'Open diorama', note: 'Doors, ceilings, the floor map', run: thenDo(() => deps.openDiorama(pin())) }] : []),
+        ];
+        const buildRows = () => [
+            { kind: 'action', label: 'Edit 3D view', note: room ? 'Camera, people\'s spots' : 'People\'s spots', run: thenDo(() => toggleEditing()) },
+            ...(deps.openDiorama ? [{ kind: 'action', label: 'Diorama', note: 'This floor in miniature', run: thenDo(() => deps.openDiorama(pin())) }] : []),
+            { kind: 'action', label: 'Performance check', note: 'Find what slows walking down', run: thenDo(() => perfCheck()) },
+        ];
+        return [
+            { id: 'play', label: 'PLAY', rows: play },
+            { id: 'settings', label: 'SETTINGS', rows: settings },
+            { id: 'build', label: 'BUILD', rows: buildRows },
+        ];
+    }
+
+    function travelRows() {
+        const places = deps.getTravelPlaces?.() || [];
+        if (!places.length) return [{ kind: 'heading', label: 'Nowhere else to go from here' }];
+        const rows = [];
+        let floor = null;
+        for (const p of places) {
+            if (p.floor !== floor) { floor = p.floor; if (floor) rows.push({ kind: 'heading', label: floor }); }
+            rows.push({
+                kind: 'action',
+                label: p.pin.label || 'Room',
+                note: p.closed ? 'Closed at night' : '',
+                disabled: p.closed,
+                run: thenDo(() => deps.travelTo?.(p.pin)),
+            });
+        }
+        return rows;
+    }
+
     // ── Leaving a room ───────────────────────────────────────────────────
     function askLeave() {
         if (!ui || !current || current.hallway || build) return;
@@ -2141,14 +2332,12 @@ export function createRoom3d(deps) {
         refreshUi: () => { syncBlocks(); renderUi(); wake(); },
         // Settings changed (scale, camera height, character size): re-place
         // the camera and the people now.
-        refresh: async () => {
-            if (!isActive()) return;
-            // The quality setting may have changed.
-            if (renderer) { resScale = startScale(); renderer.setPixelRatio(resScale); onResize(); }
-            const pin = current.pin;
-            current = null;
-            await show(pin, { quiet: true });
-        },
+        refresh: refreshView,
+        // Free the mouse for something else (the Call key's picker), without
+        // that counting as Esc.
+        releaseMouse: release,
+        openPause,
+        isPaused: () => !!pause?.isOpen(),
         wake,
         // Test/debug hooks.
         _debug: () => ({

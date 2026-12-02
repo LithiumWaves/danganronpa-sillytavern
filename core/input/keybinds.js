@@ -10,6 +10,7 @@ export const KEYBIND_ACTIONS = Object.freeze([
     { id: "expressions", label: "Expression picker", fallback: "KeyE" },
     { id: "hideUi", label: "Hide the interface", note: "Any click brings it back.", fallback: "KeyH" },
     { id: "trialHideButtons", label: "Hide trial buttons", note: "In trials: the control panel, 3D courtroom, Monopad and debug buttons.", fallback: "KeyJ" },
+    { id: "callHere", label: "Call someone here", note: "Calls a classmate, a group or a host to where you are.", fallback: "KeyC" },
     { id: "trialHideInput", label: "Hide trial text box", note: "In trials: hides the box you type in, keeps the dialogue box.", fallback: "KeyK" },
 ]);
 

@@ -3423,6 +3423,9 @@ export function createOverworldSceneController({
 
     return {
         render: scheduleRender,
+        // The 3D pause menu and the Call key open these too.
+        showCallToRoomModal,
+        showTagAlongModal,
         setPickedExpression,
         randomizeLocations,
         notifyPlayerMovedTo,
