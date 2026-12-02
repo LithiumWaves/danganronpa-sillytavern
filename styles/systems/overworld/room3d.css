@@ -1237,3 +1237,388 @@ body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !importan
     .dangan-dio-body { flex-direction: column-reverse; }
     .dangan-dio-side { width: auto; max-width: none; max-height: 48vh; border-right: 0; border-top: 3px solid var(--dio-red); }
 }
+
+/* ── Pause menu (Esc) ─────────────────────────────────────────────────
+   A black halftone panel down the left with a Monokuma-red edge, over a
+   dimmed view. PAUSE in the house type; everything else in the game-UI
+   face. Rows are the Talk menu's slanted plates: numbered, red when
+   chosen, with a key cap on the right. */
+body.dangan-r3d-paused #dangan-room3d,
+body.dangan-r3d-paused #dangan-overworld {
+    filter: brightness(0.42) saturate(0.55);
+    transition: filter 0.25s ease;
+}
+body.dangan-r3d-paused .dangan-r3d-free,
+body.dangan-r3d-paused .dangan-r3d-reticle,
+body.dangan-r3d-paused #dangan-r3d-floormap,
+body.dangan-r3d-paused .dangan-r3d-edit-btn,
+body.dangan-r3d-paused .dangan-r3d-door { opacity: 0 !important; pointer-events: none !important; }
+
+#dangan-r3d-pause {
+    position: fixed;
+    inset: 0;
+    z-index: 2600;
+    font-family: var(--r3d-ui-font);
+    color: #f4f4f4;
+}
+.dangan-r3d-pause-backdrop {
+    position: absolute;
+    inset: 0;
+    background:
+        linear-gradient(90deg, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.1) 60%, rgba(0, 0, 0, 0.35)),
+        repeating-linear-gradient(-55deg, rgba(224, 16, 58, 0.05) 0 2px, transparent 2px 14px);
+    animation: dangan-r3d-pause-fade 0.2s ease-out both;
+}
+.dangan-r3d-pause-panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(470px, 42vw);
+    min-width: min(360px, 100vw);
+    display: flex;
+    flex-direction: column;
+    padding: max(18px, 4.5vh) max(26px, 4.5vh) max(14px, 2.6vh) max(22px, 3.6vh);
+    box-sizing: border-box;
+    background:
+        radial-gradient(circle, rgba(255, 255, 255, 0.06) 1px, transparent 1.5px) 0 0 / 7px 7px,
+        linear-gradient(180deg, #0c0c0e, #121215 55%, #0a0a0b);
+    clip-path: polygon(0 0, 100% 0, calc(100% - max(34px, 6vh)) 100%, 0 100%);
+    box-shadow: 0 0 4vh rgba(0, 0, 0, 0.8);
+    overflow: hidden;
+    animation: dangan-r3d-pause-in 0.28s cubic-bezier(.2, .9, .25, 1) both;
+}
+/* The red edge stripe, following the slant. */
+.dangan-r3d-pause-panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(var(--r3d-red), var(--r3d-red)) no-repeat;
+    clip-path: polygon(calc(100% - 9px) 0, 100% 0, calc(100% - max(34px, 6vh)) 100%, calc(100% - max(34px, 6vh) - 9px) 100%);
+    pointer-events: none;
+}
+/* A faint Monokuma half-and-half disc, low behind the rows. */
+.dangan-r3d-pause-panel::after {
+    content: "";
+    position: absolute;
+    right: -14vh;
+    bottom: -12vh;
+    width: 52vh;
+    height: 52vh;
+    border-radius: 50%;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0 50%, rgba(224, 16, 58, 0.1) 50% 100%);
+    box-shadow: inset 0 0 0 1.2vh rgba(255, 255, 255, 0.03);
+    pointer-events: none;
+}
+.dangan-r3d-pause-panel > * { position: relative; z-index: 1; }
+
+.dangan-r3d-pause-title {
+    font: 400 max(34px, 8.4vh) / 0.95 var(--r3d-font);
+    letter-spacing: 0.06em;
+    color: #fff;
+    text-shadow: 0.55vh 0.55vh 0 var(--r3d-red);
+    transform: skewX(-6deg);
+    margin: 0 0 max(10px, 2.2vh) 0.4vh;
+    animation: dangan-r3d-pause-title 0.36s cubic-bezier(.2, 1.3, .4, 1) 0.05s both;
+}
+
+.dangan-r3d-pause-tabs { display: flex; gap: 0.5vh; margin-bottom: max(10px, 2vh); }
+.dangan-r3d-pause-tab {
+    flex: 1;
+    padding: max(6px, 1.1vh) 1.2vh;
+    border: 0;
+    background: #1f1f24;
+    color: #9a9aa3;
+    font: 700 max(13px, 2.3vh) / 1 var(--r3d-ui-font);
+    letter-spacing: 0.16em;
+    cursor: pointer;
+    clip-path: polygon(1vh 0, 100% 0, calc(100% - 1vh) 100%, 0 100%);
+    transition: background 0.12s ease, color 0.12s ease;
+}
+.dangan-r3d-pause-tab:hover { background: #2c2c33; color: #fff; }
+.dangan-r3d-pause-tab.is-on { background: var(--r3d-red); color: #fff; box-shadow: inset 0 -0.35vh 0 #fff; }
+.dangan-r3d-pause-tab:focus-visible { outline: 2px solid var(--r3d-gold); }
+
+.dangan-r3d-pause-crumb:empty { display: none; }
+.dangan-r3d-pause-crumb { margin-bottom: max(6px, 1.2vh); }
+.dangan-r3d-pause-back {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--r3d-gold);
+    font: 700 max(14px, 2.5vh) / 1 var(--r3d-ui-font);
+    letter-spacing: 0.14em;
+    cursor: pointer;
+}
+.dangan-r3d-pause-back span { font-size: 1.3em; margin-right: 0.3em; }
+
+.dangan-r3d-pause-list {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: max(5px, 0.9vh);
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0.4vh 3.2vh 1vh 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--r3d-red) transparent;
+}
+.dangan-r3d-pause-list.is-page { animation: dangan-r3d-pause-page 0.22s ease-out both; }
+
+.dangan-r3d-pause-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 1.3vh;
+    min-height: max(34px, 5.8vh);
+    padding: 0 2.6vh 0 0;
+    flex: none;
+    background:
+        radial-gradient(circle, rgba(255, 255, 255, 0.07) 1px, transparent 1.4px) 0 0 / 0.7vh 0.7vh,
+        linear-gradient(90deg, #18181b, #1f1f23 70%, #151517);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 2vh) 100%, 0 100%);
+    box-shadow: inset 0 -0.3vh 0 rgba(224, 16, 58, 0.5);
+    cursor: pointer;
+    animation: dangan-r3d-menu-slide 0.26s cubic-bezier(.2, .9, .3, 1.15) both;
+    animation-delay: calc(var(--n, 0) * 0.035s + 0.06s);
+    transition: background 0.12s ease, transform 0.14s ease;
+}
+.dangan-r3d-pause-row.is-slider,
+.dangan-r3d-pause-row.is-choice,
+.dangan-r3d-pause-row.is-toggle { padding-left: 1.8vh; cursor: default; }
+.dangan-r3d-pause-row.is-toggle { cursor: pointer; }
+.dangan-r3d-pause-row.is-heading {
+    min-height: 0;
+    margin: max(6px, 1.2vh) 0 0;
+    padding: 0 0 0.4vh 0.2vh;
+    background: none;
+    clip-path: none;
+    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.12);
+    color: var(--r3d-gold);
+    font: 700 max(12px, 1.9vh) / 1 var(--r3d-ui-font);
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    cursor: default;
+    animation: dangan-r3d-pause-fade 0.3s ease-out both;
+}
+.dangan-r3d-pause-row.is-heading:first-child { margin-top: 0; }
+.dangan-r3d-pause-num {
+    display: grid;
+    place-items: center;
+    align-self: stretch;
+    width: max(34px, 5.8vh);
+    flex: none;
+    background: var(--r3d-red);
+    color: #fff;
+    font: 700 max(13px, 2.3vh) / 1 var(--r3d-ui-font);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 1.1vh) 100%, 0 100%);
+}
+.dangan-r3d-pause-text { display: flex; flex-direction: column; justify-content: center; gap: 0.25vh; flex: 1; min-width: 0; }
+.dangan-r3d-pause-label {
+    font: 700 max(15px, 2.7vh) / 1.05 var(--r3d-ui-font);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dangan-r3d-pause-row.is-slider .dangan-r3d-pause-label,
+.dangan-r3d-pause-row.is-choice .dangan-r3d-pause-label { flex: 0 0 38%; font-size: max(13px, 2.2vh); }
+.dangan-r3d-pause-note {
+    color: #8d8d96;
+    font: 500 max(11px, 1.75vh) / 1.1 var(--r3d-ui-font);
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dangan-r3d-pause-more { color: var(--r3d-red); font: 700 max(20px, 3.6vh) / 1 var(--r3d-ui-font); margin-left: auto; }
+.dangan-r3d-pause-key,
+.dangan-r3d-pause-hint kbd {
+    display: inline-grid;
+    place-items: center;
+    min-width: max(20px, 3.2vh);
+    height: max(20px, 3.2vh);
+    padding: 0 0.6vh;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-bottom-width: 3px;
+    border-radius: 3px;
+    background: #0b0b0c;
+    color: #fff;
+    font: 700 max(11px, 1.7vh) / 1 var(--r3d-ui-font);
+    letter-spacing: 0.06em;
+}
+.dangan-r3d-pause-key { margin-left: auto; flex: none; }
+.dangan-r3d-pause-more + .dangan-r3d-pause-key { margin-left: 0.8vh; }
+
+.dangan-r3d-pause-row.is-sel {
+    background:
+        repeating-linear-gradient(-55deg, rgba(255, 255, 255, 0.08) 0 0.7vh, transparent 0.7vh 1.6vh),
+        linear-gradient(90deg, #c4002f, var(--r3d-red) 60%, #ff3d6a);
+    transform: translateX(1.4vh);
+    box-shadow: inset 0 -0.3vh 0 #fff;
+}
+.dangan-r3d-pause-row.is-sel .dangan-r3d-pause-num { background: #fff; color: var(--r3d-red); }
+.dangan-r3d-pause-row.is-sel .dangan-r3d-pause-note { color: rgba(255, 255, 255, 0.82); }
+.dangan-r3d-pause-row.is-sel .dangan-r3d-pause-more { color: #fff; }
+.dangan-r3d-pause-row.is-sel .dangan-r3d-pause-key { border-color: #fff; background: #fff; color: var(--r3d-red); }
+.dangan-r3d-pause-row.is-disabled { cursor: not-allowed; opacity: 0.42; box-shadow: none; }
+.dangan-r3d-pause-row.is-disabled .dangan-r3d-pause-num { background: #444; }
+
+/* Sliders: a gold track with a red, slanted thumb. */
+.dangan-r3d-pause-row input[type="range"] {
+    flex: 1;
+    min-width: 0;
+    height: max(18px, 3vh);
+    margin: 0;
+    background: transparent;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+}
+.dangan-r3d-pause-row input[type="range"]::-webkit-slider-runnable-track { height: max(4px, 0.6vh); background: linear-gradient(90deg, var(--r3d-gold), #b8901a); border-radius: 0; }
+.dangan-r3d-pause-row input[type="range"]::-moz-range-track { height: max(4px, 0.6vh); background: linear-gradient(90deg, var(--r3d-gold), #b8901a); }
+.dangan-r3d-pause-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: max(12px, 1.9vh);
+    height: max(18px, 3vh);
+    margin-top: calc((max(4px, 0.6vh) - max(18px, 3vh)) / 2);
+    background: var(--r3d-red);
+    border: 2px solid #fff;
+    border-radius: 0;
+    transform: skewX(-12deg);
+}
+.dangan-r3d-pause-row input[type="range"]::-moz-range-thumb { width: max(10px, 1.6vh); height: max(16px, 2.7vh); background: var(--r3d-red); border: 2px solid #fff; border-radius: 0; }
+.dangan-r3d-pause-row.is-sel input[type="range"]::-webkit-slider-runnable-track { background: #fff; }
+.dangan-r3d-pause-row.is-sel input[type="range"]::-webkit-slider-thumb { background: #111; }
+.dangan-r3d-pause-val {
+    flex: none;
+    min-width: max(58px, 9vh);
+    padding: 0.4vh 0.8vh;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-bottom-width: 3px;
+    border-radius: 3px;
+    background: #0b0b0c;
+    font: 700 max(12px, 1.95vh) / 1 var(--r3d-ui-font);
+    letter-spacing: 0.06em;
+    text-align: center;
+}
+.dangan-r3d-pause-choice { display: flex; align-items: center; gap: 0.6vh; margin-left: auto; }
+.dangan-r3d-pause-choice .dangan-r3d-pause-val { min-width: max(92px, 14vh); text-transform: uppercase; }
+.dangan-r3d-pause-choice button {
+    width: max(22px, 3.4vh);
+    height: max(22px, 3.4vh);
+    border: 0;
+    background: none;
+    color: var(--r3d-gold);
+    font: 700 max(18px, 3vh) / 1 var(--r3d-ui-font);
+    cursor: pointer;
+}
+.dangan-r3d-pause-row.is-sel .dangan-r3d-pause-choice button { color: #fff; }
+.dangan-r3d-pause-row.is-sel .dangan-r3d-pause-val { border-color: #fff; }
+
+/* ON / OFF: a slanted two-state plate. */
+.dangan-r3d-pause-switch {
+    flex: none;
+    margin-left: auto;
+    width: max(64px, 10vh);
+    height: max(22px, 3.4vh);
+    display: grid;
+    place-items: center;
+    background: #3a3a40;
+    color: #bbb;
+    font: 700 max(12px, 1.95vh) / 1 var(--r3d-ui-font);
+    letter-spacing: 0.16em;
+    clip-path: polygon(0.9vh 0, 100% 0, calc(100% - 0.9vh) 100%, 0 100%);
+}
+.dangan-r3d-pause-switch.is-on { background: var(--r3d-gold); color: #1a1400; }
+.dangan-r3d-pause-row.is-sel .dangan-r3d-pause-switch:not(.is-on) { background: rgba(0, 0, 0, 0.45); color: #fff; }
+
+.dangan-r3d-pause-hint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5vh 0.6vh;
+    margin-top: max(8px, 1.6vh);
+    padding-right: 4vh;
+    color: #7c7c86;
+    font: 600 max(11px, 1.7vh) / 1 var(--r3d-ui-font);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+.dangan-r3d-pause-hint kbd { min-width: max(18px, 2.7vh); height: max(18px, 2.7vh); }
+.dangan-r3d-pause-hint kbd + kbd { margin-left: -0.2vh; }
+
+@keyframes dangan-r3d-pause-in { from { transform: translateX(-104%); } }
+@keyframes dangan-r3d-pause-fade { from { opacity: 0; } }
+@keyframes dangan-r3d-pause-title { from { opacity: 0; transform: skewX(-6deg) translateX(-4vh) scale(1.15); } }
+@keyframes dangan-r3d-pause-page { from { opacity: 0; transform: translateX(4vh); } }
+
+@media (max-width: 640px) {
+    .dangan-r3d-pause-panel { width: 100vw; clip-path: none; padding-right: 20px; }
+    .dangan-r3d-pause-panel::before { display: none; }
+    .dangan-r3d-pause-hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #dangan-r3d-pause *,
+    .dangan-r3d-pause-panel,
+    .dangan-r3d-pause-backdrop { animation: none !important; transition: none !important; }
+}
+
+/* Call to Room and Tag Along, opened while exploring in 3D: the pause
+   menu's look (2D keeps its own). */
+body.dangan-r3d-hallway .dangan-grab-card,
+body.dangan-r3d-room .dangan-grab-card {
+    border: 0;
+    border-left: max(4px, 0.7vh) solid var(--r3d-red);
+    border-radius: 0;
+    background:
+        radial-gradient(circle, rgba(255, 255, 255, 0.06) 1px, transparent 1.5px) 0 0 / 7px 7px,
+        linear-gradient(180deg, #0c0c0e, #141417);
+    box-shadow: 0 2vh 5vh rgba(0, 0, 0, 0.7);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 2.4vh), calc(100% - 2.4vh) 100%, 0 100%);
+    font-family: var(--r3d-ui-font);
+    animation: dangan-r3d-menu-slide 0.24s cubic-bezier(.2, .9, .3, 1.15) both;
+}
+body.dangan-r3d-hallway .dangan-grab-header,
+body.dangan-r3d-room .dangan-grab-header {
+    background: var(--r3d-red);
+    font-family: var(--r3d-ui-font);
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+}
+body.dangan-r3d-hallway .dangan-grab-list li,
+body.dangan-r3d-room .dangan-grab-list li {
+    border-radius: 0;
+    background: #1c1c20;
+    clip-path: polygon(0 0, 100% 0, calc(100% - 1.4vh) 100%, 0 100%);
+    box-shadow: inset 0 -2px 0 rgba(224, 16, 58, 0.45);
+}
+body.dangan-r3d-hallway .dangan-grab-list li:hover,
+body.dangan-r3d-room .dangan-grab-list li:hover { background: #2a2a30; }
+body.dangan-r3d-hallway .dangan-grab-list label,
+body.dangan-r3d-room .dangan-grab-list label { font-family: var(--r3d-ui-font); font-size: max(14px, 2.3vh); letter-spacing: 0.06em; }
+body.dangan-r3d-hallway .dangan-grab-list input[type="checkbox"],
+body.dangan-r3d-room .dangan-grab-list input[type="checkbox"] { accent-color: var(--r3d-red); }
+body.dangan-r3d-hallway .dangan-grab-cancel,
+body.dangan-r3d-hallway .dangan-grab-confirm,
+body.dangan-r3d-room .dangan-grab-cancel,
+body.dangan-r3d-room .dangan-grab-confirm {
+    border: 0;
+    border-radius: 0;
+    font-family: var(--r3d-ui-font);
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    clip-path: polygon(0.9vh 0, 100% 0, calc(100% - 0.9vh) 100%, 0 100%);
+}
+body.dangan-r3d-hallway .dangan-grab-cancel,
+body.dangan-r3d-room .dangan-grab-cancel { background: #2c2c32; color: #ddd; }
+body.dangan-r3d-hallway .dangan-grab-confirm,
+body.dangan-r3d-room .dangan-grab-confirm { background: var(--r3d-red); color: #fff; }
+body.dangan-r3d-hallway .dangan-grab-confirm:hover:not(:disabled),
+body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff2a55; }

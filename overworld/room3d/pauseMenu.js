@@ -39,7 +39,7 @@ export function createPauseMenu({ sections, title = 'PAUSE', onClose, onResume, 
         root.innerHTML = `
             <div class="dangan-r3d-pause-backdrop"></div>
             <div class="dangan-r3d-pause-panel">
-                <div class="dangan-r3d-pause-title">${esc(title)}</div>
+                <div class="dangan-r3d-pause-title" data-text="${esc(title)}">${esc(title)}</div>
                 <div class="dangan-r3d-pause-tabs" role="tablist"></div>
                 <div class="dangan-r3d-pause-crumb"></div>
                 <div class="dangan-r3d-pause-list" role="menu"></div>
@@ -104,7 +104,7 @@ export function createPauseMenu({ sections, title = 'PAUSE', onClose, onResume, 
             const keyCap = r.key ? `<kbd class="dangan-r3d-pause-key">${esc(r.key)}</kbd>` : '';
             const note = r.note ? `<span class="dangan-r3d-pause-note">${esc(r.note)}</span>` : '';
             if (r.kind === 'action' || r.kind === 'page') {
-                el.innerHTML = `<span class="dangan-r3d-pause-label">${esc(r.label)}</span>${note}${r.kind === 'page' ? '<span class="dangan-r3d-pause-more">›</span>' : ''}${keyCap}`;
+                el.innerHTML = `<span class="dangan-r3d-pause-num">${String(n).padStart(2, '0')}</span><span class="dangan-r3d-pause-text"><span class="dangan-r3d-pause-label">${esc(r.label)}</span>${note}</span>${r.kind === 'page' ? '<span class="dangan-r3d-pause-more">›</span>' : ''}${keyCap}`;
                 el.addEventListener('click', (e) => { e.stopPropagation(); select(i); activate(); });
             } else if (r.kind === 'slider') {
                 el.innerHTML = `<span class="dangan-r3d-pause-label">${esc(r.label)}</span>
@@ -121,7 +121,7 @@ export function createPauseMenu({ sections, title = 'PAUSE', onClose, onResume, 
                 el.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); select(i); adjust(Number(b.dataset.d)); }));
                 el.addEventListener('click', () => select(i));
             } else if (r.kind === 'toggle') {
-                el.innerHTML = `<span class="dangan-r3d-pause-label">${esc(r.label)}</span>${note}<span class="dangan-r3d-pause-switch${r.get() ? ' is-on' : ''}"><span>${r.get() ? 'ON' : 'OFF'}</span></span>`;
+                el.innerHTML = `<span class="dangan-r3d-pause-text"><span class="dangan-r3d-pause-label">${esc(r.label)}</span>${note}</span><span class="dangan-r3d-pause-switch${r.get() ? ' is-on' : ''}"><span>${r.get() ? 'ON' : 'OFF'}</span></span>`;
                 el.addEventListener('click', (e) => { e.stopPropagation(); select(i); activate(); });
             }
             el.addEventListener('mouseenter', () => select(i, { quiet: true }));
