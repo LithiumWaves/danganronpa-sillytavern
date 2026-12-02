@@ -62,6 +62,12 @@ const TURN_TAU = 0.028;          // s: just enough easing to take the edge off, 
 const WALL_GAP_M = 0.45;
 const KEY_PAN = 0.7;             // rad/s with WASD/arrows (rooms)
 const HALL_PITCH = -0.06;        // hallways look level, a touch down
+const HALL_LOOK_UP = 0.14;       // rad the mouse may tilt the view up from there
+const HALL_LOOK_DOWN = 0.42;     //   and down (enough to point at Monokuma)
+const MOUSE_PITCH = 0.0016;      // rad per pixel, a little stiffer than turning
+const HOST_RISE_MS = 600;        // hosts come up through the floor (2D: dgn-host-rise)
+const HOST_SINK_MS = 380;
+const ARRIVE_NEAR_M = 2.4;       // called-in people stand this far in front of you
 const ROOM_PITCH = -0.08;        // and nearly level
 const PITCH_LIMIT = 35 * Math.PI / 180;
 const DOOR_REACH_M = 4.5;
@@ -142,6 +148,8 @@ export function createRoom3d(deps) {
     let freeing = false;                // we asked for the mouse back (not Esc)
     let pause = null;                   // the Esc menu, while open
     let lastShownId = null;             // the last place shown (refresh keeps it)
+    let shownAt = 0;                    // when this place was shown
+    let actorsPinId = null;             // the place the actors were laid out for
     const floorMap = createFloorMapOverlay({ getState: () => deps.getFloorMap?.(), getHere: () => deps.getLocationId?.() });
 
     // actors: key -> { key, gid, url, heightCm, customScale, mesh, aspect }
@@ -481,6 +489,7 @@ export function createRoom3d(deps) {
             const floorMask = mainFloorMask(grid, floorY, u);
             // A new hallway opens with the floor map shown or not, as set.
             if (info.hallway && lastShownId !== pin.id) mapOpen = store().showMapOnArrival === true;
+            if (lastShownId !== pin.id) shownAt = performance.now();
             lastShownId = pin.id;
             current = { pin, ref, model, u, hallway: info.hallway, grid, box, cfg, floorY, floorMask, mask: floorMask };
             setBodyMode(info.hallway ? 'hallway' : 'room');
@@ -800,9 +809,13 @@ export function createRoom3d(deps) {
     // list: [{ key, gid, name, url, heightCm, customScale, pos3d: [x, z] | null }]
     function setActors(list) {
         if (!isActive()) return;
-        const sig = JSON.stringify(list.map(a => [a.key, a.gid, a.url, a.heightCm, a.customScale, a.pos3d]));
+        const sig = JSON.stringify(list.map(a => [a.key, a.gid, a.url, a.heightCm, a.customScale, a.pos3d, !!a.isHost]));
         if (sig === lastActorSig) { wake(); return; }
         lastActorSig = sig;
+        // Whoever turns up while you're already here (called in, a host)
+        // isn't part of the room as you found it.
+        const settled = performance.now() - shownAt > 1500 && actorsPinId === current.pin.id;
+        actorsPinId = current.pin.id;
         const keep = new Set(list.map(a => a.key));
         for (const [k, a] of actors) {
             if (!keep.has(k)) { castGroup.remove(a.mesh); a.mesh.material.dispose(); actors.delete(k); }
@@ -817,7 +830,13 @@ export function createRoom3d(deps) {
                 act = { key: a.key, mesh, aspect: 0.5 };
                 actors.set(a.key, act);
             }
-            Object.assign(act, { gid: a.gid, heightCm: a.heightCm, customScale: a.customScale || 1, pos3d: a.pos3d || null });
+            Object.assign(act, { gid: a.gid, heightCm: a.heightCm, customScale: a.customScale || 1, pos3d: a.pos3d || null, isHost: !!a.isHost });
+            // A host coming on stage rises through the floor, from the
+            // moment their sprite is first drawn (or as far in as 2D is).
+            if (a.isHost && a.enterMs != null && !act.anim && !act.risen) {
+                act.anim = { kind: 'rise', t0: null, skip: Number(a.enterMs) || 0 };
+            }
+            act.risen = true;
             if (act.url !== a.url) {
                 act.url = a.url;
                 const want = a.url;
@@ -829,6 +848,7 @@ export function createRoom3d(deps) {
                     if (img?.width && img?.height) act.aspect = img.width / img.height;
                     act.bounds = spriteBounds(want, img);
                     act.mesh.visible = !build;
+                    if (act.anim && act.anim.t0 == null) act.anim.t0 = performance.now() - act.anim.skip;
                     layoutActors();
                     wake();
                 }).catch(() => {});
@@ -843,8 +863,83 @@ export function createRoom3d(deps) {
             if (a.pos3d && !g.fixed) g.fixed = a.pos3d;
         }
         const view = current.hallway ? null : { pos: camera.position.toArray(), yaw: baseYaw, fovDeg: FOV, aspect: camera.aspect || 16 / 9 };
-        groupSpots = placeGroups(current.grid, [...groups.values()], { seed: current.pin.id, view, u: current.u, mask: current.mask });
+        const fresh = placeGroups(current.grid, [...groups.values()], { seed: current.pin.id, view, u: current.u, mask: current.mask });
+        const before = groupSpots;
+        groupSpots = new Map();
+        for (const g of groups.values()) {
+            // Everyone already standing somewhere stays put.
+            if (!g.fixed && before.has(g.gid)) { groupSpots.set(g.gid, before.get(g.gid)); continue; }
+            // New arrivals in a hallway: just in front of you.
+            const near = !g.fixed && settled && current.hallway ? spotNearPlayer([...groupSpots.values(), ...fresh.values()]) : null;
+            groupSpots.set(g.gid, near || fresh.get(g.gid));
+        }
         layoutActors();
+        wake();
+    }
+
+    // A free spot a couple of metres in front of you, in sight, clear of
+    // the others: where someone you called in walks up to.
+    function spotNearPlayer(taken) {
+        if (!player.pos || !probe) return null;
+        const u = current.u;
+        const eyeY = player.pos.y + eyeM() * u;
+        for (const dist of [ARRIVE_NEAR_M, ARRIVE_NEAR_M * 0.75, ARRIVE_NEAR_M * 1.4, ARRIVE_NEAR_M * 0.55]) {
+            for (const off of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
+                const a = yaw + off;
+                const x = player.pos.x - Math.sin(a) * dist * u, z = player.pos.z - Math.cos(a) * dist * u;
+                const c = nearestCell(current.grid, x, z);
+                if (!c || Math.hypot(c[0] - x, c[2] - z) > 0.6 * u) continue;
+                const idx = current.grid.cells.indexOf(c);
+                if (current.mask && idx >= 0 && !current.mask[idx]) continue;
+                if (taken.some(t => Math.hypot(t[0] - c[0], t[2] - c[2]) < 1.1 * u)) continue;
+                // In sight: nothing between your eyes and their chest.
+                const dx = c[0] - player.pos.x, dy = c[1] + 1.2 * u - eyeY, dz = c[2] - player.pos.z;
+                const len = Math.hypot(dx, dy, dz);
+                const hit = probe.cast(player.pos.x, eyeY, player.pos.z, dx / len, dy / len, dz / len, len);
+                if (hit && hit.distance < len - 0.3 * u) continue;
+                return [c[0], c[1], c[2]];
+            }
+        }
+        return null;
+    }
+
+    // Hosts entering or leaving: { dy (fraction of the plane's height),
+    // sx, sy } for this moment; null once it's over.
+    function actorAnim(a, now) {
+        const an = a.anim;
+        if (!an || an.t0 == null) return an ? { dy: -1.1, sx: 1, sy: 1 } : null;
+        const t = now - an.t0;
+        if (an.kind === 'sink') {
+            const k = Math.min(1, t / HOST_SINK_MS);
+            if (k >= 1) { a.anim = null; a.sunk = true; }
+            return { dy: -1.1 * k * k, sx: 1, sy: 1 };
+        }
+        const bounce = document.body.classList.contains('dangan-host-bounce');
+        const riseMs = bounce ? 400 : HOST_RISE_MS;
+        if (t >= riseMs + (bounce ? 550 : 0)) { a.anim = null; return null; }
+        if (t < riseMs) {
+            // Up with a little overshoot (2D's cubic-bezier(0.2, 1.35, 0.4, 1)).
+            const k = t / riseMs, c1 = bounce ? 0.6 : 1.4, c3 = c1 + 1;
+            const e = 1 + c3 * (k - 1) ** 3 + c1 * (k - 1) ** 2;
+            return { dy: -1.1 * (1 - e), sx: 1, sy: 1 };
+        }
+        // Land squashed, spring up taller, dip, settle (dgn-host-bounce).
+        const k = (t - riseMs) / 550;
+        const sy = 1 - 0.16 * Math.exp(-5 * k) * Math.cos(k * Math.PI * 3.2);
+        return { dy: 0, sx: 2 - sy, sy };
+    }
+    function actorsAnimating() {
+        for (const a of actors.values()) if (a.anim) return true;
+        return false;
+    }
+
+    // Dismissed hosts sink back through the floor, then go.
+    function sinkActors(keys) {
+        const now = performance.now();
+        for (const k of keys || []) {
+            const a = actors.get(k);
+            if (a) a.anim = { kind: 'sink', t0: now };
+        }
         wake();
     }
 
@@ -872,7 +967,7 @@ export function createRoom3d(deps) {
         return b;
     }
 
-    function layoutActors() {
+    function layoutActors(now = performance.now()) {
         if (!current) return;
         const byGroup = new Map();
         for (const a of actors.values()) {
@@ -892,11 +987,16 @@ export function createRoom3d(deps) {
                 const y = c && Math.hypot(c[0] - x, c[2] - z) < current.grid.cell * 1.5 ? c[1] : spot[1];
                 // The figure is the character's height, feet on the floor
                 // (a cropped sprite's cut sits at thigh height).
-                const fit = fitSprite(m.bounds, m.aspect || 0.5, actorHeight(m));
-                m.mesh.position.set(x, y + fit.lift, z);
-                m.mesh.scale.set(fit.planeW, fit.planeH, 1);
+                // Hosts are whole figures, however squat (Monokuma touches
+                // the image's bottom edge and is nearly as wide as tall: not
+                // a cut-off bust to lift to thigh height).
+                const bounds = m.isHost && m.bounds ? { ...m.bounds, cropped: false } : m.bounds;
+                const fit = fitSprite(bounds, m.aspect || 0.5, actorHeight(m));
+                const an = actorAnim(m, now);
+                m.mesh.position.set(x, y + fit.lift + (an ? an.dy * fit.planeH : 0), z);
+                m.mesh.scale.set(fit.planeW * (an ? an.sx : 1), fit.planeH * (an ? an.sy : 1), 1);
                 // The one you're talking to stands in the talk sprite instead.
-                if (m.mesh.material.map) m.mesh.visible = !build && m.key !== talk?.key;
+                if (m.mesh.material.map) m.mesh.visible = !build && m.key !== talk?.key && !m.sunk;
             });
         }
     }
@@ -995,6 +1095,7 @@ export function createRoom3d(deps) {
     function render(now = performance.now()) {
         if (disposed || !current) return;
         stepBuild(now);
+        if (actorsAnimating()) layoutActors(now);
         applyCamera();
         faceCamera();
         if (!perf?.skipDraw) renderer.render(scene, camera);
@@ -1006,7 +1107,7 @@ export function createRoom3d(deps) {
     }
 
     function animating() {
-        return !!perf || !!looking || !!dragging || !!build || !!entering || !!turnLag
+        return !!perf || !!looking || !!dragging || !!build || !!entering || !!turnLag || actorsAnimating()
             || (!!current && keys.size > 0)
             || (!current?.hallway && (edge.x || edge.y))
             || performance.now() < noticeUntil;
@@ -1290,9 +1391,11 @@ export function createRoom3d(deps) {
                 if (Math.abs(menuScroll) > 45) { menuKey(menuScroll > 0 ? 'ArrowDown' : 'ArrowUp'); menuScroll = 0; }
                 return;
             }
-            const dx = Number(e.movementX) || 0;
-            if (!dx) return;
+            const dx = Number(e.movementX) || 0, dy = Number(e.movementY) || 0;
+            if (!dx && !dy) return;
             turnLag -= dx * MOUSE_TURN * turnScale();
+            // A little up and down too, to point at someone short.
+            if (dy) pitch = Math.max(HALL_PITCH - HALL_LOOK_DOWN, Math.min(HALL_PITCH + HALL_LOOK_UP, pitch - dy * MOUSE_PITCH * turnScale()));
             wake();
             return;
         }
@@ -2329,6 +2432,7 @@ export function createRoom3d(deps) {
         isHallway: () => !!current?.hallway,
         activePinId: () => current?.pin?.id || null,
         setActors,
+        sinkActors,
         beginGroupDrag,
         refreshUi: () => { syncBlocks(); renderUi(); wake(); },
         // Settings changed (scale, camera height, character size): re-place

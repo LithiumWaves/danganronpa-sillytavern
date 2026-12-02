@@ -1825,6 +1825,9 @@ export function createOverworldSceneController({
                 heightCm: getCharacterHeightCm(m.char.name) ?? (m.isHost ? HOST_FALLBACK_HEIGHT_CM : null),
                 customScale: typeof m.entry?.customScale === "number" ? m.entry.customScale : 1,
                 pos3d: Array.isArray(m.entry?.pos3d) ? m.entry.pos3d : null,
+                isHost: !!m.isHost,
+                // How far into rising on stage a host is (null: already up).
+                enterMs: m.isHost ? getHostEntranceElapsed?.(m.char.name) ?? null : null,
             }))));
         }
         if (editMode) mountEditOverlay();
@@ -3179,6 +3182,9 @@ export function createOverworldSceneController({
         const sprites = [...(getDomRoot()?.querySelectorAll(".dangan-ow-sprite") || [])]
             .filter((el) => keys.has(normalizeName(el.dataset.name || "")));
         if (!sprites.length) return Promise.resolve();
+        // In 3D they sink back through the floor.
+        const r3d = getRoom3d?.();
+        if (r3d?.isActive?.()) r3d.sinkActors?.(sprites.map((el) => el.dataset.key).filter(Boolean));
         for (const el of sprites) {
             el.classList.remove("is-host-entering");
             el.classList.add("is-host-leaving");
