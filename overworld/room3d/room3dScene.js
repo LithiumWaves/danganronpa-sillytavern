@@ -1301,13 +1301,13 @@ export function createRoom3d(deps) {
     // person still talks).
     function onAnyPointerDown(e) {
         if (spotsBusy) return;
-        // Middle click frees the mouse, or takes it back (Esc still frees it
-        // too: browsers always let Esc out of a captured mouse).
+        // The middle button never frees the mouse (Esc does): held down in a
+        // room it drags the view around (onPointerMove); with the mouse free
+        // it takes it back, as any click on the scene does.
         if (e.button === 1 && current && !editing) {
             e.preventDefault();
             if (pause?.isOpen()) { closePause(); capture({ x: e.clientX, y: e.clientY }); return; }
-            if (isLocked()) release();
-            else if (!blockers()) capture({ x: e.clientX, y: e.clientY });
+            if (!isLocked() && !blockers()) capture({ x: e.clientX, y: e.clientY });
             return;
         }
         if (!current || isLocked() || e.button !== 0) return;
@@ -1540,6 +1540,16 @@ export function createRoom3d(deps) {
         }
         if (locked && vcur) {
             if (roomFrozen()) { if (edge.x || edge.y) edge = { x: 0, y: 0 }; return; }
+            // Middle button held: drag the view; the cursor stays where it is.
+            if (e.buttons & 4) {
+                if (edge.x || edge.y) edge = { x: 0, y: 0 };
+                // Same way round as dragging to look while editing.
+                yaw -= (Number(e.movementX) || 0) * LOOK_SPEED;
+                pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch - (Number(e.movementY) || 0) * LOOK_SPEED));
+                clampRoomView();
+                wake();
+                return;
+            }
             moveVirtual(Number(e.movementX) || 0, Number(e.movementY) || 0);
             return;
         }
@@ -2059,7 +2069,7 @@ export function createRoom3d(deps) {
         if (!editing) ui.appendChild(btn('EDIT 3D', 'Edit this 3D view (camera, people\'s spots)', () => toggleEditing(), 'dangan-r3d-edit-btn'));
         const free = document.createElement('div');
         free.className = 'dangan-r3d-free';
-        free.textContent = 'Click the scene or middle-click to look around again';
+        free.textContent = 'Click the scene to look around again';
         ui.appendChild(free);
 
         if (!hallway) {
