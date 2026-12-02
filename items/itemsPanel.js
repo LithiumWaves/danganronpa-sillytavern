@@ -698,7 +698,7 @@ const DEFAULT_SKILLS = [
 // they cannot be deleted and don't show the "CUSTOM" tag. Identified by id prefix.
 const isBaseSkill = (id) => typeof id === "string" && id.startsWith("custom_skill_def_");
 
-export function createItemsPanelController({ extensionName, extension_settings, saveSettingsDebounced, playSfx, getSfx, onGiftUseRequest, getExtraKeyItems = () => [] }) {
+export function createItemsPanelController({ extensionName, extension_settings, saveSettingsDebounced, playSfx, getSfx, onGiftUseRequest, pickGiftRecipient, getExtraKeyItems = () => [] }) {
     let activeItemsFilter = "all";
     let activeItemsSort = "recent";
     let selectedItemId = null;
@@ -1036,24 +1036,28 @@ export function createItemsPanelController({ extensionName, extension_settings, 
             }));
     }
 
-    function consumeGiftForUse(item) {
+    // USE on a gift: pick who gets it, then hand it over (their reply plays
+    // in the VN box).
+    async function consumeGiftForUse(item) {
         if (!item || item.category !== "gift") return false;
+        const recipient = typeof pickGiftRecipient === "function" ? await pickGiftRecipient(item) : null;
+        if (!recipient) return false;
         const consumed = discardInventoryItem(item.id, 1);
         if (!consumed) return false;
 
+        const $result = $("#items-machine-result");
+        if ($result.length) {
+            $result.text(`GAVE ${item.name.toUpperCase()} TO ${String(recipient).toUpperCase()}.`);
+        }
+
         if (typeof onGiftUseRequest === "function") {
-            onGiftUseRequest({
+            void onGiftUseRequest({
                 id: item.id,
                 name: item.name,
                 rarity: item.rarity,
                 description: item.description,
                 effect: item.effect,
-            });
-        }
-
-        const $result = $("#items-machine-result");
-        if ($result.length) {
-            $result.text(`QUEUED ${item.name.toUpperCase()} FOR THE NEXT CHARACTER REPLY.`);
+            }, recipient);
         }
 
         return true;
@@ -1319,8 +1323,7 @@ export function createItemsPanelController({ extensionName, extension_settings, 
         if (showDiscardGift) {
             $detail.find('[data-action="use-item"]').on("click", () => {
                 playSfx(getSfx().click);
-                consumeGiftForUse(item);
-                renderSkillsItemsPanel();
+                void consumeGiftForUse(item).then((used) => { if (used) renderSkillsItemsPanel(); });
             });
 
             $detail.find('[data-action="discard-gift"]').on("click", () => {

@@ -2910,6 +2910,11 @@ function createVnModeController() {
     // player finds when examining something): { name, chunks, index, resolve }.
     let aside = null;
     let messageIndex = 0;
+    // The last chat index the player has read through in the box (clicked
+    // past its last bit, or moved on to a later message). Truth Bullet and
+    // Social markers wait for it (see flushDeferredReadMarkers).
+    let readThroughChatIndex = -1;
+    let onMessagesRead = null;
     let monopadOpen = false;
     let moveUnlocked = false;
     let isDragging = false;
@@ -4311,6 +4316,8 @@ function createVnModeController() {
             const currentEntry = messages[messages.length - 1];
             const currentChunks = splitIntoChunks(stripV3CMarkersFromText(currentEntry?.text || ''));
             if (chunkIndex >= Math.max(0, currentChunks.length - 1)) {
+                // Clicked past the last bit of the newest message: read.
+                markReadThrough(chatIndexOfEntry(currentEntry));
                 return false;
             }
         }
@@ -4321,6 +4328,7 @@ function createVnModeController() {
         if (chunkIndex + 1 < chunks.length) {
             chunkIndex += 1;
         } else {
+            markReadThrough(chatIndexOfEntry(entry));
             messageIndex = Math.min(messages.length - 1, messageIndex + 1);
             chunkIndex = 0;
         }
@@ -4386,19 +4394,46 @@ function createVnModeController() {
         }
     }
 
+    // Chat index of a box entry (entries from the chat context only).
+    function chatIndexOfEntry(entry) {
+        const m = /^ctx-(\d+)$/.exec(String(entry?.key || ''));
+        return m ? Number(m[1]) : null;
+    }
+
+    function setReadThrough(chatIdx) {
+        if (!Number.isInteger(chatIdx)) return;
+        const grew = chatIdx > readThroughChatIndex;
+        readThroughChatIndex = chatIdx;
+        if (grew) {
+            try { onMessagesRead?.(readThroughChatIndex); } catch (e) { console.warn('[Dangan][VN] read hook failed:', e); }
+        }
+    }
+
+    function markReadThrough(chatIdx) {
+        if (!Number.isInteger(chatIdx) || chatIdx <= readThroughChatIndex) return;
+        setReadThrough(chatIdx);
+    }
+
+    // Opening a chat (or the box): what's there counts as read.
     function jumpToLatest() {
         const messages = getMessageEntries();
         messageIndex = Math.max(0, messages.length - 1);
         const latest = messages[messageIndex];
         const latestChunks = splitIntoChunks(stripV3CMarkersFromText(latest?.text || ''));
         chunkIndex = Math.max(0, latestChunks.length - 1);
+        const idx = chatIndexOfEntry(latest);
+        readThroughChatIndex = -1;
+        setReadThrough(Number.isInteger(idx) ? idx : -1);
         renderCurrent();
     }
 
+    // A new line came in: everything before it counts as read.
     function jumpToLatestFromStart() {
         const messages = getMessageEntries();
         messageIndex = Math.max(0, messages.length - 1);
         chunkIndex = 0;
+        const idx = chatIndexOfEntry(messages[messageIndex]);
+        if (Number.isInteger(idx)) markReadThrough(idx - 1);
         renderCurrent();
     }
 
@@ -5065,6 +5100,8 @@ function createVnModeController() {
                 && !lastText.startsWith(previousLastText)) {
                 // Swiped or regenerated: the reply was replaced, so start it over.
                 chunkIndex = 0;
+                const idx = chatIndexOfEntry(messages[maxIndex]);
+                if (Number.isInteger(idx) && readThroughChatIndex >= idx) readThroughChatIndex = idx - 1;
                 renderCurrent();
             } else {
                 // Streaming text or unrelated chat changes: stay on the same bit.
@@ -5146,6 +5183,21 @@ function createVnModeController() {
             if (messageIndex < messages.length - 1) return false;
             const latest = splitIntoChunks(stripV3CMarkersFromText(messages[messages.length - 1]?.text || ''));
             return chunkIndex >= Math.max(0, latest.length - 1);
+        },
+        // True once the player has read the chat message at `chatIdx` through
+        // in the box, or when the box isn't showing chat lines at all (off,
+        // or hidden while exploring), so nothing waits on it forever.
+        isMessageRead(chatIdx) {
+            if (!vnEnabled || !host.classList.contains('active')) return true;
+            const body = document.body.classList;
+            if (body.contains('dangan-ow-scene-active') && !body.contains('dangan-legacy-explore-composer')) return true;
+            if (!getContextMessages().length) return true;
+            if (!Number.isInteger(chatIdx)) return true;
+            return chatIdx <= readThroughChatIndex;
+        },
+        // Called with the read-through chat index whenever it moves forward.
+        setOnMessagesRead(fn) {
+            onMessagesRead = typeof fn === 'function' ? fn : null;
         },
         // True while the box can show an aside line (it's on and showing).
         canShowAside() {
@@ -9296,8 +9348,6 @@ const characters = new Map();
 // key: normalized name → value: character object
 
 const processedGiftMessageSignatures = new Set();
-let pendingGiftDeliveryQueue = [];
-let pendingGiftResolutionInFlight = false;
 
 function getGiftJudgementStore() {
     extension_settings[extensionName] ||= {};
@@ -9339,26 +9389,6 @@ function getActiveSocialCharacter() {
     return null;
 }
 
-function queueGiftForNextReply(gift, targetName) {
-    if (!gift?.id) return false;
-
-    const target = String(targetName || "").trim();
-    if (target && isHostCharacter(target)) return false;
-    // Only a reply that comes after this point reacts; the observer scans
-    // every message, including old ones.
-    const ctx = window.SillyTavern?.getContext?.();
-    pendingGiftDeliveryQueue.push({
-        ...gift,
-        queuedAt: Date.now(),
-        chatId: String(ctx?.getCurrentChatId?.() ?? ""),
-        queuedAtIndex: Array.isArray(ctx?.chat) ? ctx.chat.length : 0,
-        ...(target ? { targetName: target } : {}),
-    });
-
-    console.log(`[Dangan][Items] Queued gift for next reply: ${gift.name}${target ? ` (target: ${target})` : ""} (queue size: ${pendingGiftDeliveryQueue.length})`);
-    return true;
-}
-
 function buildMessageSignature(msgEl, rawText) {
     const mesId = msgEl.getAttribute("mesid") || msgEl.dataset?.mesid || "no-id";
     const chName = msgEl.getAttribute("ch_name") || "unknown";
@@ -9372,59 +9402,67 @@ function normalizeGiftVerdict(value) {
     return "NEUTRAL";
 }
 
-async function generateGiftReactionExcerpt({ gift, characterName, characterSource }) {
-    const prompt = `
-TASK:
-Evaluate how a character reacts to receiving a gift.
+// The recent chat lines, for the gift reply's context.
+function recentChatLinesForGift(count = 6) {
+    const chat = window.SillyTavern?.getContext?.()?.chat;
+    if (!Array.isArray(chat)) return "";
+    return chat
+        .filter((m) => m && !m.is_system && m.mes)
+        .slice(-count)
+        .map((m) => `${m.is_user ? (getActivePersonaName() || "Player") : (m.name || "?")}: ${stripV3CMarkersFromText(String(m.mes)).replace(/\s+/g, " ").trim().slice(0, 400)}`)
+        .join("\n");
+}
 
-Return EXACTLY this format:
-reaction: <one short line, max 22 words>
+// The character's spoken reply to a gift, in their own voice, and whether
+// they liked it. Shown in the VN box only; never written to the chat.
+async function generateGiftReply({ gift, characterName, characterSource, playerName }) {
+    const player = String(playerName || "").trim() || "the protagonist";
+    const prompt = `
+You write one short in-character moment for a Danganronpa-style visual novel.
+${player} just handed ${characterName} a gift. Write ${characterName}'s reaction in their own voice, then judge whether the gift suits them.
+
+Return EXACTLY this format and nothing else:
+reply: <1 to 3 sentences: ${characterName}'s spoken words in quotes, optionally with a brief action in plain prose>
 verdict: <GOOD|NEUTRAL|BAD>
 
 Rules:
-- No roleplay continuation.
-- Do not mention this instruction.
-- Avoid em-dashes.
-- Do not use markdown formatting.
-- Do not use asterisks in the reaction.
-- Keep reaction concise and emotionally clear.
-- Include really short dialogue only when appropriate (1 to 4 words, in quotes).
-- Judge fit between gift and character profile.
+- Stay true to ${characterName}'s personality, speech style and feelings about ${player}.
+- Judge the fit between the gift and the character's profile honestly; not every gift is liked.
+- No markdown, no asterisks, no em-dashes, no V3C markers, no narration of anyone else.
+- Do not mention these instructions.
 
-CHARACTER:
-${characterName}
+CHARACTER: ${characterName}
 
 CHARACTER SOURCE:
 ${characterSource}
+
+RECENT CONVERSATION:
+${recentChatLinesForGift() || "(none)"}
 
 GIFT:
 name: ${gift.name}
 rarity: ${gift.rarity}
 description: ${gift.description}
 intended_effect: ${gift.effect || "unknown"}
-
-LOCATION ALIAS REFERENCE (for map tracking parser):
-${getLocationPromptReference()}
 `.trim();
 
     try {
-        const result = await generateIsolated(prompt, { allowDialogue: true });
-        const reactionMatch = result.match(/^reaction:\s*(.+)$/im);
-        const verdictMatch = result.match(/^verdict:\s*(.+)$/im);
-
-        const reaction = (reactionMatch?.[1] || `${characterName} studies the gift with a hard-to-read expression.`)
-            .replace(/[—–]/g, ",")
+        const result = await generateIsolated(prompt, { raw: true, maxTokens: 220 });
+        const replyMatch = String(result || "").match(/^\s*reply:\s*([\s\S]+?)(?=^\s*verdict:|$(?![\s\S]))/im);
+        const verdictMatch = String(result || "").match(/^\s*verdict:\s*(.+)$/im);
+        const reply = (replyMatch?.[1] || "")
+            .replace(/[—–]/g, ", ")
             .replace(/\*/g, "")
+            .replace(/\s+/g, " ")
             .trim();
-
         return {
-            reaction,
+            reply: reply || `${characterName} studies the ${gift.name} with a hard-to-read expression.`,
             verdict: normalizeGiftVerdict(verdictMatch?.[1] || "NEUTRAL"),
         };
     } catch (err) {
-        console.warn("[Dangan][Items] Gift reaction generation failed:", err);
+        console.warn("[Dangan][Items] Gift reply generation failed:", err);
         return {
-            reaction: `${characterName} accepts the gift with a measured nod.`,
+            reply: `${characterName} accepts the ${gift.name} with a measured nod.`,
             verdict: "NEUTRAL",
         };
     }
@@ -9505,63 +9543,197 @@ function injectPersistedGiftReactionForMessage(msgEl, signature) {
     });
 }
 
-async function tryResolvePendingGiftForMessage(msgEl, rawText) {
-    if (!pendingGiftDeliveryQueue.length || pendingGiftResolutionInFlight) return;
+// ── Gift note for the story AI ──────────────────────────────────────────────
+// The gift exchange never goes into the chat, so the next story reply gets a
+// one-time hidden note about it (Settings → Gameplay → Tell the AI about gifts).
+const GIFT_NOTE_PROMPT_KEY = "dangan_gift_note";
+let giftNoteLines = [];
+let giftNoteState = ""; // "" | "armed" | "sent"
 
-    const isUser = msgEl.getAttribute("is_user") === "true";
-    const isSystem = msgEl.getAttribute("is_system") === "true";
-    const characterName = msgEl.getAttribute("ch_name");
+function setGiftNotePrompt(text) {
+    const setPrompt = window.SillyTavern?.getContext?.()?.setExtensionPrompt || window.setExtensionPrompt;
+    if (typeof setPrompt === "function") setPrompt(GIFT_NOTE_PROMPT_KEY, text, 1, 0, false, "system");
+}
 
-    if (isUser || isSystem || !characterName) return;
-    // Hosts (Monokuma and co.) don't take gifts: a gift waits for a student.
-    if (isHostCharacter(characterName)) return;
+function armGiftNote({ playerName, characterName, giftName, reply }) {
+    if (!getMonopadSetting("giftNoteToAi")) return;
+    // A note already sent with a reply still in progress starts over.
+    if (giftNoteState === "sent") giftNoteLines = [];
+    const player = String(playerName || "").trim() || "The protagonist";
+    giftNoteLines.push(`Earlier, ${player} gave ${characterName} a gift (${giftName}). ${characterName} reacted: ${reply}`);
+    setGiftNotePrompt(`[Off-screen moment, for continuity: ${giftNoteLines.join(" ")}]`);
+    giftNoteState = "armed";
+}
 
-    const gift = pendingGiftDeliveryQueue[0];
-    if (gift?.targetName && normalizeName(gift.targetName) !== normalizeName(characterName)) return;
-    const ctx = window.SillyTavern?.getContext?.();
-    const mesId = Number(msgEl.getAttribute("mesid"));
-    if (gift?.chatId && gift.chatId === String(ctx?.getCurrentChatId?.() ?? "") && mesId < Number(gift.queuedAtIndex ?? 0)) return;
+function onGiftNoteGenerationStarted() {
+    if (giftNoteState === "armed") giftNoteState = "sent";
+}
 
-    const signature = buildMessageSignature(msgEl, rawText);
-    if (processedGiftMessageSignatures.has(signature)) return;
+function onGiftNoteGenerationFinished() {
+    if (giftNoteState !== "sent") return;
+    giftNoteState = "";
+    giftNoteLines = [];
+    setGiftNotePrompt("");
+}
 
-    pendingGiftResolutionInFlight = true;
-    processedGiftMessageSignatures.add(signature);
+function clearGiftNote() {
+    giftNoteState = "";
+    giftNoteLines = [];
+    setGiftNotePrompt("");
+}
 
-    const characterSource = getCharacterSourceText(characterName);
-    const reactionData = await generateGiftReactionExcerpt({
-        gift,
-        characterName,
-        characterSource,
-    });
+// Hands `gift` to `characterName`: their reply plays in the VN box (never in
+// the chat), and the trust change lands once the player reads through it.
+let giftExchangeInFlight = false;
+async function giveGiftToCharacter(gift, characterName) {
+    const name = String(characterName || "").trim();
+    if (!gift?.id || !name) return false;
+    if (isHostCharacter(name)) return false;
+    if (giftExchangeInFlight) {
+        toastr?.info?.("Finish the current gift first.", "Gift");
+        return false;
+    }
+    giftExchangeInFlight = true;
+    try {
+        const displayName = getCharacterDisplayName(name) || name;
+        const playerName = getActivePersonaName();
+        const busyToast = toastr?.info?.(`${displayName} is looking at the ${gift.name}…`, "Gift", { timeOut: 0, extendedTimeOut: 0 });
+        let result;
+        try {
+            result = await generateGiftReply({
+                gift,
+                characterName: name,
+                characterSource: getCharacterSourceText(name),
+                playerName,
+            });
+        } finally {
+            try { if (busyToast) toastr.clear(busyToast); } catch (_) {}
+        }
 
-    const judgement = {
-        verdict: reactionData.verdict,
-        reaction: reactionData.reaction,
-        giftName: gift.name,
-        characterName,
-        collapsed: false,
-        createdAt: Date.now(),
+        const shown = vnModeController?.showAside?.({ name: displayName, text: result.reply });
+        if (shown) {
+            await shown;
+        } else {
+            notify({ title: `GIFT · ${String(displayName).toUpperCase()}`, message: result.reply, durationMs: 12000 });
+        }
+
+        // Read through (or closed): the social change lands now.
+        applyGiftOutcome(name, result.verdict, `${gift.id}||${Date.now()}`);
+        awardXp(XP_REWARDS.giftGiven, "gift given");
+        saveCharacters();
+        try { socialPanelController?.renderSocialPanel?.(); } catch (_) {}
+        try { window.refreshActiveCharacterUI?.(); } catch (_) {}
+        armGiftNote({ playerName, characterName: displayName, giftName: gift.name, reply: result.reply });
+        console.log(`[Dangan][Items] Gave ${gift.name} to ${name}: ${result.verdict}`);
+        return true;
+    } catch (err) {
+        console.warn("[Dangan][Items] Gift exchange failed:", err);
+        return false;
+    } finally {
+        giftExchangeInFlight = false;
+    }
+}
+
+// Who a gift used from the Items panel goes to: the people in the room, or
+// else the living class roster (hosts never take gifts).
+function listGiftRecipients() {
+    const seen = new Set();
+    const out = [];
+    const add = (raw) => {
+        const name = String(raw?.name ?? raw?.char?.name ?? raw ?? "").trim();
+        const key = normalizeName(name);
+        if (!name || seen.has(key) || isHostCharacter(name)) return;
+        const char = characters.get(key);
+        if (char?.dead || char?.missing) return;
+        seen.add(key);
+        out.push(name);
     };
+    try {
+        const loc = getCurrentLocationId();
+        for (const m of overworldSceneController?.getCharactersInRoom?.(loc) || []) add(m);
+    } catch (_) {}
+    if (!out.length) for (const char of characters.values()) add(char?.name);
+    return out;
+}
 
-    saveGiftJudgement(signature, judgement);
-    injectGiftReactionBanner(msgEl, {
-        signature,
-        ...judgement,
+function pickGiftRecipient(gift) {
+    return new Promise((resolve) => {
+        document.getElementById("dangan-gift-recipient-modal")?.remove();
+        const names = listGiftRecipients();
+        const modal = document.createElement("div");
+        modal.id = "dangan-gift-recipient-modal";
+        modal.className = "dangan-grab-modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        const backdrop = document.createElement("div");
+        backdrop.className = "dangan-grab-backdrop";
+        modal.appendChild(backdrop);
+        const card = document.createElement("div");
+        card.className = "dangan-grab-card dangan-gift-pick-card";
+        const header = document.createElement("div");
+        header.className = "dangan-grab-header";
+        const title = document.createElement("span");
+        title.textContent = `Give ${gift?.name || "gift"} to…`;
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "dangan-grab-close";
+        closeBtn.setAttribute("aria-label", "Close");
+        closeBtn.textContent = "✕";
+        header.append(title, closeBtn);
+        card.appendChild(header);
+        const body = document.createElement("div");
+        body.className = "dangan-grab-body";
+        let done = false;
+        const finish = (value) => {
+            if (done) return;
+            done = true;
+            modal.remove();
+            document.removeEventListener("keydown", onKey, true);
+            resolve(value);
+        };
+        const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(null); } };
+        if (!names.length) {
+            const empty = document.createElement("div");
+            empty.className = "dangan-grab-empty";
+            empty.textContent = "Nobody here to give it to.";
+            body.appendChild(empty);
+        } else {
+            const list = document.createElement("ul");
+            list.className = "dangan-grab-list dangan-gift-pick-list";
+            for (const name of names) {
+                const li = document.createElement("li");
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "dangan-gift-pick-item";
+                const meta = document.createElement("span");
+                meta.className = "dangan-gift-pick-meta";
+                const nameEl = document.createElement("span");
+                nameEl.className = "dangan-gift-pick-name";
+                nameEl.textContent = getCharacterDisplayName(name) || name;
+                meta.appendChild(nameEl);
+                btn.appendChild(meta);
+                btn.addEventListener("click", () => finish(name));
+                li.appendChild(btn);
+                list.appendChild(li);
+            }
+            body.appendChild(list);
+        }
+        card.appendChild(body);
+        const footer = document.createElement("div");
+        footer.className = "dangan-grab-footer";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "dangan-grab-cancel";
+        cancelBtn.textContent = "Cancel";
+        footer.appendChild(cancelBtn);
+        card.appendChild(footer);
+        modal.appendChild(card);
+        backdrop.addEventListener("click", () => finish(null));
+        closeBtn.addEventListener("click", () => finish(null));
+        cancelBtn.addEventListener("click", () => finish(null));
+        document.addEventListener("keydown", onKey, true);
+        document.body.appendChild(modal);
     });
-
-    // Recorded against the reacting message, so swiping or deleting it
-    // takes the reaction back and hands the gift to the next reply.
-    const totalsBefore = rewards?.getRewardTotals?.();
-    const trustChange = applyGiftOutcome(characterName, reactionData.verdict, signature);
-    awardXp(XP_REWARDS.giftGiven, "gift delivered");
-    pendingGiftDeliveryQueue.shift();
-    pendingGiftResolutionInFlight = false;
-
-    const fx = emptyEffects();
-    if (trustChange) fx.trust.push(trustChange);
-    fx.gifts.push({ gift, signature, giftName: gift.name, characterName });
-    recordMessageEffects(getLedgerRefForElement(msgEl), fx, totalsBefore);
 }
 
 // Sends a prompt through SillyTavern's Connection Manager using the given
@@ -10976,24 +11148,66 @@ async function runAiMinigame({ id, focus }) {
     }
 }
 
-// Someone doubted the protagonist's assertion: their interjection, the
-// screen shatters, and the Rebuttal Showdown begins against them.
-async function runAiRebuttal(opponentName) {
+// Waits until the player has read chat message `mesId` through in the VN box.
+// When the box isn't showing chat lines, holds a moment instead. False if the
+// trial ended meanwhile.
+async function waitForMessageRead(mesId, { fallbackMs = 3000 } = {}) {
+    const showing = () => !!vnModeController?.canShowAside?.()
+        && !(document.body.classList.contains("dangan-ow-scene-active") && !document.body.classList.contains("dangan-legacy-explore-composer"));
+    if (!showing()) {
+        await new Promise((r) => setTimeout(r, fallbackMs));
+        return isClassTrialActive();
+    }
+    const start = Date.now();
+    while (!(vnModeController?.isMessageRead?.(mesId) ?? true)) {
+        if (!isClassTrialActive()) return false;
+        if (Date.now() - start > 600000) break;
+        await new Promise((r) => setTimeout(r, 200));
+    }
+    return isClassTrialActive();
+}
+
+// Someone doubted the protagonist's assertion. Straight away: their
+// interjection and the screen shattering. Then the showdown's split camera
+// (them | you) while the rest of their reply is read in the VN box, your
+// character's thought, and the Rebuttal Showdown.
+async function runAiRebuttal(opponentName, mesId) {
     if (isAiMinigameBusy()) return;
     aiMinigameLaunching = true;
+    const assertion = String(trialManager?.getAssertionWindow?.()?.text || "");
     trialManager?.closeAssertionWindow?.();
+    let split = null;
     try {
-        if (!(await waitForReplyRead())) return;
-        await interjectionRunner?.run({ characterName: opponentName });
+        // Written while the reply is read, so the game starts without a wait.
+        const scenarioPromise = Promise.resolve(trialManager?.buildRebuttalScenario?.({ opponentName }))
+            .catch(() => null);
+        playTrackFromSetting("trialInterjectionTracks");
+        await interjectionRunner?.run({ characterName: opponentName, timed: true });
         await trialManager?.playRebuttalInterruptShatter?.();
         if (!isClassTrialActive()) return;
-        const run = trialManager?.launchActivity?.("rebuttal", { opponentName });
+
+        trialManager?.setTalkShotsHeld?.(true);
+        const playerName = getActivePersonaName() || getCasePlayerName() || "";
+        split = rebuttalShowdownController?.showSplitPreview?.({ opponentName, playerName }) || null;
+        const read = await waitForMessageRead(mesId);
+        split?.end?.();
+        split = null;
+        trialManager?.setTalkShotsHeld?.(false);
+        if (!read) return;
+
+        await trialManager?.playMinigameLeadIn?.({ id: "rebuttal", focus: assertion });
+        if (!isClassTrialActive()) return;
+        // No scenario: the showdown tries writing one itself.
+        const scenario = await scenarioPromise;
+        const run = trialManager?.launchActivity?.("rebuttal", scenario ? { opponentName, scenario } : { opponentName });
         aiMinigameLaunching = false;
         await run;
     } catch (err) {
         console.warn("[Dangan][AI rebuttal] failed:", err);
         trialManager?.resumeAfterActivity?.();
     } finally {
+        split?.end?.();
+        trialManager?.setTalkShotsHeld?.(false);
         aiMinigameLaunching = false;
     }
 }
@@ -11020,7 +11234,7 @@ function handleAiMinigameMarkers(msgEl) {
     const rebuttal = gen.allowRebuttal ? markers.find((m) => m.type === "rebuttal") : null;
     if (rebuttal) {
         const opponent = matchCastName(rebuttal.name, trialManager?.getObjectorPool?.() || []);
-        if (opponent) { void runAiRebuttal(opponent); return; }
+        if (opponent) { void runAiRebuttal(opponent, mesId); return; }
         console.warn(`[Dangan][AI rebuttal] "${rebuttal.name}" isn't someone who can object; ignored.`);
     }
     const minigame = gen.allowMinigame ? markers.find((m) => m.type === "minigame") : null;
@@ -11173,8 +11387,7 @@ function revertMessageEffects(entry) {
     for (const item of entry.gifts || []) {
         delete getGiftJudgementStore()[item.signature];
         processedGiftMessageSignatures.delete(item.signature);
-        if (item.gift) pendingGiftDeliveryQueue.unshift({ ...item.gift, chatId: entry.chatId, queuedAtIndex: entry.mesId });
-        undone.push(`${item.characterName}'s reaction to ${item.giftName} (the next reply will react instead)`);
+        undone.push(`${item.characterName}'s reaction to ${item.giftName}`);
     }
     if (entry.gifts?.length) {
         document.querySelectorAll(`#chat .mes[mesid="${entry.mesId}"] .dangan-gift-reaction`).forEach((el) => el.remove());
@@ -11221,10 +11434,66 @@ function reconcileMessageEffects() {
 // Set by the V3C observer: scans every message again (all of it is de-duplicated).
 let rescanV3CMessages = null;
 
+// ── Read-gated markers ────────────────────────────────────────────────────────
+// Truth Bullets and Social trust changes land once the player has read their
+// message through in the VN box. Until then the message's text (with its
+// markers, which the observer strips from the page) waits here.
+const READ_GATED_MARKER_REGEX = /V3C\|\s*(?:TB|SOCIAL(?:_UP|_DOWN|_DROP|_BREAK)?)\s*:/;
+const deferredReadMarkers = new Map(); // `${chatId}:${mesId}` → { chatId, mesId, mes, rawText }
+// Set by the V3C observer: applies one deferred message's markers.
+let flushReadGatedMarkers = null;
+
+function hasReadGatedMarkers(rawText) {
+    return READ_GATED_MARKER_REGEX.test(String(rawText || ""));
+}
+
+function isMessageReadForMarkers(msgEl) {
+    const mesId = Number(msgEl?.getAttribute?.("mesid"));
+    if (!Number.isInteger(mesId)) return true;
+    return vnModeController?.isMessageRead?.(mesId) ?? true;
+}
+
+function deferReadGatedMarkers(ledgerRef, rawText) {
+    if (!ledgerRef) return;
+    deferredReadMarkers.set(`${ledgerRef.chatId}:${ledgerRef.mesId}`, {
+        chatId: ledgerRef.chatId,
+        mesId: ledgerRef.mesId,
+        mes: String(ledgerRef.message?.mes ?? ""),
+        rawText,
+    });
+}
+
+function flushDeferredReadMarkers() {
+    if (!deferredReadMarkers.size || typeof flushReadGatedMarkers !== "function") return;
+    const ctx = window.SillyTavern?.getContext?.();
+    const chat = Array.isArray(ctx?.chat) ? ctx.chat : null;
+    const chatId = String(ctx?.getCurrentChatId?.() ?? ctx?.chatId ?? "");
+    for (const [key, item] of [...deferredReadMarkers]) {
+        const message = chat?.[item.mesId];
+        // Another chat, or the message is gone or was rewritten (swipe, edit):
+        // the new text gets its own turn.
+        // (Stashed mid-stream, the text it saw may only be the start.)
+        const mes = String(message?.mes ?? "");
+        if (!chat || item.chatId !== chatId || !message || !(mes === item.mes || (item.mes && mes.startsWith(item.mes)))) {
+            deferredReadMarkers.delete(key);
+            continue;
+        }
+        const pending = generationInProgress && item.mesId === chat.length - 1;
+        if (pending || !(vnModeController?.isMessageRead?.(item.mesId) ?? true)) continue;
+        deferredReadMarkers.delete(key);
+        try {
+            flushReadGatedMarkers({ chatId, mesId: item.mesId, message, pending: false, rawText: item.rawText });
+        } catch (e) {
+            console.warn("[Dangan] applying read markers failed:", e);
+        }
+    }
+}
+
 function onGenerationFinished() {
     generationInProgress = false;
     setReplyBusy(false);
     try { onAiMinigameReplyFinished(); } catch (e) { console.warn("[Dangan][AI minigame] finish failed:", e); }
+    try { onGiftNoteGenerationFinished(); } catch (e) { console.warn("[Dangan][Gift note] finish failed:", e); }
     // Markers held back while the message streamed (School Regulations) apply now.
     setTimeout(() => { try { rescanV3CMessages?.(); } catch (e) { console.warn("[Dangan] rescan failed:", e); } }, 0);
     const ctx = window.SillyTavern?.getContext?.();
@@ -11244,49 +11513,9 @@ function startV3CObserver() {
 
     const TB_REGEX = /V3C\|\s*TB:\s*([^|\n\r]+)(?:\|\|\s*([^\n\r]+))?/g;
 
-function processAllMessages() {
-    const messages = document.querySelectorAll(".mes");
-
-    messages.forEach(msgEl => {
-        // 🔑 REGISTER CHARACTER FROM DOM
-        registerCharacterFromMessage(msgEl);
-
-        const msgText = msgEl.querySelector(".mes_text");
-        if (!msgText) return;
-
-        const rawText = msgText.textContent;
-        const messageSignature = buildMessageSignature(msgEl, rawText);
-        const isUserMessage = msgEl.getAttribute("is_user") === "true";
-        const speakerName = isUserMessage
-            ? getActivePersonaName()
-            : (msgEl.getAttribute("ch_name") || msgEl.getAttribute("name") || "UNKNOWN");
-        maybeTrackMessageLocation(msgEl, rawText);
-        injectPersistedGiftReactionForMessage(msgEl, messageSignature);
-        void tryResolvePendingGiftForMessage(msgEl, rawText);
-
-        // What this message does gets recorded, so a swipe, delete or edit
-        // can take it back.
-        const ledgerRef = getLedgerRefForElement(msgEl);
-        // A finished message whose effects were already recorded (e.g. the
-        // chat was reloaded, or its text changed since it was read
-        // mid-stream) never applies its trust markers again.
-        const applied = ledgerRef && !ledgerRef.pending
-            ? effectLedger.findApplied(ledgerRef.chatId, ledgerRef.mesId, ledgerRef.message)
-            : null;
-        if (applied?.oldIdentity) {
-            rekeyTrustSignatures(applied.entry);
-            saveCharacters();
-            saveSettingsDebounced();
-        }
-        const alreadyApplied = new Set((applied?.entry?.trust || []).map((t) => `${t.kind || (t.dir > 0 ? "UP" : "DOWN")}|${t.key}`));
-        const skipApplied = (kind, key) => {
-            if (!alreadyApplied.has(`${kind}|${key}`)) return false;
-            console.debug(`[Dangan][Ledger] ${kind} for ${key} already applied by message #${ledgerRef.mesId}; not again.`);
-            return true;
-        };
-        const fx = emptyEffects();
-        const totalsBefore = rewards?.getRewardTotals?.();
-
+    // Truth Bullets and Social trust markers: these wait until the player
+    // has read the message through in the VN box (see flushDeferredReadMarkers).
+    function applyReadGatedMarkers(rawText, ledgerRef, fx, skipApplied) {
         // ---- Truth Bullets ----
         for (const match of rawText.matchAll(TB_REGEX)) {
             const title = match[1]?.trim();
@@ -11377,6 +11606,57 @@ for (const match of rawText.matchAll(regex)) {
     fx.trust.push({ key, dir: -1, kind, before: trustBefore, after: char.trustLevel ?? trustBefore, sig: signature, legacySig: legacySignature });
 }
 }
+
+    }
+
+function processAllMessages() {
+    const messages = document.querySelectorAll(".mes");
+
+    messages.forEach(msgEl => {
+        // 🔑 REGISTER CHARACTER FROM DOM
+        registerCharacterFromMessage(msgEl);
+
+        const msgText = msgEl.querySelector(".mes_text");
+        if (!msgText) return;
+
+        const rawText = msgText.textContent;
+        const messageSignature = buildMessageSignature(msgEl, rawText);
+        const isUserMessage = msgEl.getAttribute("is_user") === "true";
+        const speakerName = isUserMessage
+            ? getActivePersonaName()
+            : (msgEl.getAttribute("ch_name") || msgEl.getAttribute("name") || "UNKNOWN");
+        maybeTrackMessageLocation(msgEl, rawText);
+        injectPersistedGiftReactionForMessage(msgEl, messageSignature);
+
+        // What this message does gets recorded, so a swipe, delete or edit
+        // can take it back.
+        const ledgerRef = getLedgerRefForElement(msgEl);
+        // A finished message whose effects were already recorded (e.g. the
+        // chat was reloaded, or its text changed since it was read
+        // mid-stream) never applies its trust markers again.
+        const applied = ledgerRef && !ledgerRef.pending
+            ? effectLedger.findApplied(ledgerRef.chatId, ledgerRef.mesId, ledgerRef.message)
+            : null;
+        if (applied?.oldIdentity) {
+            rekeyTrustSignatures(applied.entry);
+            saveCharacters();
+            saveSettingsDebounced();
+        }
+        const alreadyApplied = new Set((applied?.entry?.trust || []).map((t) => `${t.kind || (t.dir > 0 ? "UP" : "DOWN")}|${t.key}`));
+        const skipApplied = (kind, key) => {
+            if (!alreadyApplied.has(`${kind}|${key}`)) return false;
+            console.debug(`[Dangan][Ledger] ${kind} for ${key} already applied by message #${ledgerRef.mesId}; not again.`);
+            return true;
+        };
+        const fx = emptyEffects();
+        const totalsBefore = rewards?.getRewardTotals?.();
+
+        // ---- Truth Bullets & Social trust (once read in the VN box) ----
+        if (!isUserMessage && hasReadGatedMarkers(rawText) && (ledgerRef?.pending || !isMessageReadForMarkers(msgEl))) {
+            deferReadGatedMarkers(ledgerRef, rawText);
+        } else {
+            applyReadGatedMarkers(rawText, ledgerRef, fx, skipApplied);
+        }
 
         // ---- Investigation Start ----
         const investigationMarkers = parseInvestigationStartMarkers(rawText);
@@ -11523,6 +11803,7 @@ for (const match of rawText.matchAll(regex)) {
     }
 
 })
+    flushDeferredReadMarkers();
 } // ✅ CLOSE processAllMessages()
 
     let _processAllMsgRaf = null;
@@ -11541,6 +11822,18 @@ for (const match of rawText.matchAll(regex)) {
     });
 
     rescanV3CMessages = processAllMessages;
+    flushReadGatedMarkers = (ref) => {
+        const ledgerRef = ref;
+        const applied = ledgerRef && !ledgerRef.pending
+            ? effectLedger.findApplied(ledgerRef.chatId, ledgerRef.mesId, ledgerRef.message)
+            : null;
+        const alreadyApplied = new Set((applied?.entry?.trust || []).map((t) => `${t.kind || (t.dir > 0 ? "UP" : "DOWN")}|${t.key}`));
+        const skipApplied = (kind, key) => alreadyApplied.has(`${kind}|${key}`);
+        const fx = emptyEffects();
+        const totalsBefore = rewards?.getRewardTotals?.();
+        applyReadGatedMarkers(ref.rawText, ledgerRef, fx, skipApplied);
+        recordMessageEffects(ledgerRef, fx, totalsBefore);
+    };
 
     // 🟢 Initial pass (important for reloads & history)
     processAllMessages();
@@ -15924,6 +16217,7 @@ jQuery(async () => {
         normalizeSettingsHeaderActionButtons();
         ensureGlobalDebugUi();
         vnModeController = createVnModeController();
+        vnModeController.setOnMessagesRead?.(() => { try { flushDeferredReadMarkers(); } catch (e) { console.warn("[Dangan] read markers flush failed:", e); } });
         playerInsetController = createPlayerInset({
             getSpriteUrl: (label) => {
                 const folder = getPromeSpriteFolder();
@@ -16117,7 +16411,8 @@ jQuery(async () => {
             saveSettingsDebounced,
             playSfx,
             getSfx: () => sfx,
-            onGiftUseRequest: queueGiftForNextReply,
+            pickGiftRecipient,
+            onGiftUseRequest: (gift, characterName) => giveGiftToCharacter(gift, characterName),
             getExtraKeyItems: getMotiveKeyItems,
         });
         itemsPanelController.bindWindowApi();
@@ -16244,8 +16539,8 @@ jQuery(async () => {
                     isSpriteClickGiftsEnabled: () => !!getMonopadSetting("spriteClickGiftsEnabled"),
                     listOwnedGifts: () => itemsPanelController?.getOwnedGifts?.() || [],
                     consumeOwnedGift: (itemId) => itemsPanelController?.consumeOwnedGift?.(itemId) || null,
-                    onGiftQueuedForCharacter: (gift, characterName) => {
-                        queueGiftForNextReply(gift, characterName);
+                    onGiftGivenToCharacter: (gift, characterName) => {
+                        void giveGiftToCharacter(gift, characterName);
                     },
                     isSingleChatOverworldEnabled: () => !!getMonopadSetting("singleChatOverworldEnabled"),
                     editGroup,
@@ -18814,6 +19109,7 @@ STATEMENT: <third statement>${aiMinigameFocusBlock(focus)}`;
                 try { syncCasePrompt(); } catch (e) { console.warn("[Dangan][Case] prompt sync failed:", e); }
                 // The rule-break note goes out with this reply; it's spent once it renders.
                 ruleBreakNoteSent = Boolean(extension_settings[extensionName]?.ruleBreakNote) && getCurrentPhase() !== "TRIAL";
+                onGiftNoteGenerationStarted();
             }
         });
         for (const done of [event_types.GENERATION_ENDED, event_types.GENERATION_STOPPED, event_types.CHARACTER_MESSAGE_RENDERED]) {
@@ -19819,7 +20115,7 @@ function reloadStoryStateFromSettings() {
     processedMonokumaAnnouncementSignatures.clear();
     processedTrialStartSignatures.clear();
     processedGiftMessageSignatures.clear();
-    pendingGiftDeliveryQueue = [];
+    clearGiftNote();
     recentLocationMentions = [];
 
     const wasInvestigating = investigationUnderway;

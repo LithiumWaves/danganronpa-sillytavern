@@ -133,6 +133,7 @@ export const defaultSettings = {
     hideTruthBulletImages: false,
     hideGiftImages: false,
     spriteClickGiftsEnabled: false,
+    giftNoteToAi: true,
     hostEntranceSfx: true,
     hostEntranceBounce: true,
     // Catchphrase on the Rise & Shine entrance (host/hostSplash.js).

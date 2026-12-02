@@ -90,6 +90,11 @@ assert(cleanThoughtLine('"...The weapon. If I can point that out..."') === "...T
 assert(cleanThoughtLine("Shuichi: ...Think.") === "...Think.", "name prefix");
 assert(cleanThoughtLine("") === "" && cleanThoughtLine("ok") === "", "junk");
 assert(buildThoughtLinePrompt({ id: "mind_mine", focus: "the alibi", player: "Shuichi" }).includes("the alibi"), "prompt has focus");
+assert(THOUGHT_LINES.rebuttal.plain.includes(pickThoughtLine("rebuttal", "", () => 0)), "rebuttal has its own lines");
+{
+    const r = buildThoughtLinePrompt({ id: "rebuttal", player: "Kaede" });
+    assert(r.includes("Rebuttal Showdown") && r.includes("objected"), "rebuttal prompt");
+}
 
 // ── result notes ──
 assert(buildMinigameResultNote({ id: "question_time", answer: "" }) === "", "no answer, no note");

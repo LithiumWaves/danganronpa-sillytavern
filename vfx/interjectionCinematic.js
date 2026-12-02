@@ -58,7 +58,9 @@ export function createInterjectionCinematicRunner({ extensionFolderPath = '', ge
         `;
     }
 
-    async function run({ characterName = null } = {}) {
+    // timed: hold briefly and fade out on its own (AI-started rebuttals),
+    // instead of waiting for a click.
+    async function run({ characterName = null, timed = false } = {}) {
         if (!document.getElementById(INTERJECT_STYLE_ID)) {
             const styleEl = document.createElement('style');
             styleEl.id = INTERJECT_STYLE_ID;
@@ -90,7 +92,8 @@ export function createInterjectionCinematicRunner({ extensionFolderPath = '', ge
         let spriteEl = null;
         if (characterName && typeof getSpriteUrl === 'function') {
             // Prefer a dedicated `interjection` sprite if the character has
-            // one; otherwise fall back to disapproval → anger → neutral.
+            // one; then `rebuttal`; otherwise fall back to disapproval →
+            // anger → neutral.
             // NOTE: getSpriteUrl silently falls back to the character's
             // neutral sprite when the requested label is missing, so we
             // detect a "true" interjection sprite by checking the returned
@@ -105,6 +108,10 @@ export function createInterjectionCinematicRunner({ extensionFolderPath = '', ge
                 spriteUrl   = interjectionUrl;
                 isDedicated = true;
             } else {
+                const rebuttalUrl = await getSpriteUrl(characterName, 'rebuttal').catch(() => null);
+                if (rebuttalUrl && rebuttalUrl !== neutralUrl) spriteUrl = rebuttalUrl;
+            }
+            if (!spriteUrl) {
                 spriteUrl = await getSpriteUrl(characterName, 'disapproval').catch(() => null);
                 if (!spriteUrl || spriteUrl === neutralUrl) {
                     const anger = await getSpriteUrl(characterName, 'anger').catch(() => null);
@@ -150,7 +157,7 @@ export function createInterjectionCinematicRunner({ extensionFolderPath = '', ge
         // single click anywhere to dismiss it. Set DANGAN_DEBUG_FREEZE_INTERJECTION
         // to `false` (or remove this block) to restore normal playback.
         const DEBUG_FREEZE_INTERJECTION = true;
-        if (DEBUG_FREEZE_INTERJECTION) {
+        if (DEBUG_FREEZE_INTERJECTION && !timed) {
             wrap.setAttribute('data-frozen', '1');
             wrap.style.pointerEvents = 'auto';
             wrap.style.cursor        = 'pointer';

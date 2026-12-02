@@ -124,7 +124,7 @@ export function createOverworldSceneController({
     isSpriteClickGiftsEnabled, // optional — () => boolean
     listOwnedGifts, // optional — () => { id, name, rarity, owned, imageSrc }[]
     consumeOwnedGift, // optional — (itemId) => gift snapshot | null
-    onGiftQueuedForCharacter, // optional — (gift, characterName) => void
+    onGiftGivenToCharacter, // optional — (gift, characterName) => void; their reply plays in the VN box
     isSingleChatOverworldEnabled, // optional — () => boolean
     editGroup, // optional — (groupId, update, silent) persist group mute/presence
     isTrialActive, // optional — () => boolean
@@ -2449,9 +2449,6 @@ export function createOverworldSceneController({
         document.body.appendChild(modal);
     }
 
-    function showGiftQueuedToast(giftName, characterName) {
-        showOwToast(`QUEUED ${String(giftName || "").toUpperCase()} FOR ${String(characterName || "CHARACTER").toUpperCase()}.`);
-    }
 
     // ── 3D: Talk / Gift ─────────────────────────────────────────────────────
     // Clicking someone in the 3D view (or E in a hallway) bursts pink on
@@ -2681,9 +2678,8 @@ export function createOverworldSceneController({
                 btn.addEventListener("click", () => {
                     const consumed = consumeOwnedGift?.(gift.id);
                     if (!consumed) return;
-                    onGiftQueuedForCharacter?.(consumed, characterName);
                     close();
-                    showGiftQueuedToast(consumed.name, displayName);
+                    onGiftGivenToCharacter?.(consumed, characterName);
                 });
                 li.appendChild(btn);
                 list.appendChild(li);

@@ -6700,8 +6700,15 @@ Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
         Object.assign(lastTalkShot, { name, id: spec.id, at: performance.now(), linesSince: 0 });
     }
     // VN box showed a new line of a chat message (index.js renderCurrent).
+    // Held while another shot owns the camera (the Rebuttal Showdown split
+    // shown while an objection is read).
+    let talkShotsHeld = false;
+    function setTalkShotsHeld(held) {
+        talkShotsHeld = !!held;
+    }
+
     function onTalkLine(name, lineKey) {
-        if (!trialActive || !talkMovesOn() || isDebateActive() || cutsceneDepth > 0) return;
+        if (!trialActive || !talkMovesOn() || isDebateActive() || cutsceneDepth > 0 || talkShotsHeld) return;
         if (performance.now() < pullInUntil) return;   // the pull-in is playing (3D or 2D)
         if (!name || lineKey === lastTalkShot.lineKey) return;
         lastTalkShot.lineKey = lineKey;
@@ -11592,6 +11599,8 @@ RULES:
         currentSpeaker = speakerName || null;
         // Keep the CG label in sync with whichever message is highlighted.
         if (cgNameTextEl) cgNameTextEl.textContent = currentSpeaker || '';
+        // Another shot owns the camera (setTalkShotsHeld).
+        if (talkShotsHeld) return;
 
         // ── Monokuma: in trials, handled via overlay, never via carousel ──────
         if (trialActive && isMonokuma(speakerName)) {
@@ -11945,6 +11954,7 @@ RULES:
         playMinigameLeadIn,
         playRebuttalInterruptShatter,
         launchActivity,
+        setTalkShotsHeld,
         noteMinigameAnswer,
         getObjectorPool,
         getAssertionWindow: () => (trialActive && assertionWindow ? { ...assertionWindow } : null),

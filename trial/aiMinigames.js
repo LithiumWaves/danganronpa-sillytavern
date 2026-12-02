@@ -221,6 +221,19 @@ export const THOUGHT_LINES = Object.freeze({
             "...Let's get these thoughts where they need to go.",
         ],
     },
+    // Someone doubted what you said (AI-started Rebuttal Showdown).
+    rebuttal: {
+        focus: [
+            "...{focus}... They think I'm wrong? Then I'll cut right through it.",
+            "...{focus}. I won't back down on this.",
+            "...They're doubting {focus}... I just have to find the flaw in what they say.",
+        ],
+        plain: [
+            "...They think I'm wrong? Then I'll cut right through their argument.",
+            "...I won't back down. There has to be a flaw in what they're saying.",
+            "...Fine. If they want a fight, I'll prove it.",
+        ],
+    },
 });
 
 // One generic thought line for `id`, using `focus` when there is one.
@@ -238,13 +251,14 @@ export function pickThoughtLine(id, focus = "", rng = Math.random) {
 
 // The prompt for an AI-written thought line.
 export function buildThoughtLinePrompt({ id, focus = "", player = "", recent = "" } = {}) {
-    const label = AI_MINIGAMES[id]?.label || "a trial minigame";
+    const label = AI_MINIGAMES[id]?.label || (id === "rebuttal" ? "Rebuttal Showdown" : "a trial minigame");
     const who = String(player || "").trim() || "the protagonist";
     const why = {
         question_time: `${who} is about to answer a direct question with one right answer.`,
         question_truth: `${who} is about to point out the evidence that settles a question.`,
         mind_mine: `${who} is about to sort scattered thoughts into one idea.`,
         hangmans_gambit: `${who} is grasping for a word or name on the tip of their tongue.`,
+        rebuttal: `Someone just objected to what ${who} said, and ${who} is about to argue back and prove them wrong.`,
     }[id] || `${who} is about to work something out.`;
     return `A Danganronpa class trial. ${why} (${label}.)
 ${focus ? `It's about: ${cleanFocus(focus)}\n` : ""}${recent ? `\nRECENT TRIAL:\n${String(recent).slice(-1500)}\n` : ""}

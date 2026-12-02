@@ -160,8 +160,97 @@ export function createRebuttalShowdownController(deps = {}) {
         } catch { return null; }
     }
 
+    // The 3D panel layout for the split at `border` (0..1).
+    const panelSpec = (border, wide) => ({
+        lines: { slash1: [border, 0, border, 1] },
+        panels: [{ focus: [0.2, 0.42], scale: 1.3 }, wide ? { focus: [0.71, 0.52], scale: 0.75 } : { focus: [0.71, 0.55], scale: 0.85 }],
+        border: 0,
+    });
+
+    function heightVh(name, baseVh) {
+        const cm = typeof getCharacterHeightCm === "function" ? Number(getCharacterHeightCm(name)) : 0;
+        return cm > 0 ? Math.round(baseVh * Math.min(1.45, Math.max(0.55, cm / 170))) : baseVh;
+    }
+
+    // Fills the two halves: the courtroom's 3D split views when there is a
+    // 3D court, else the opponent's and the player's 2D sprites.
+    function setupHalves({ root, leftHalf, rightHalf, opponentName, playerName, border, wide = false }) {
+        let court = null, oppActor = null, plyActor = null, courtSceneCut = null, c3api = null;
+        try {
+            const c3 = typeof getCourtroom3d === "function" ? getCourtroom3d() : null;
+            if (c3?.court?.setPanels && c3.court.setPanels(panelSpec(border, wide))) {
+                court = c3.court;
+                oppActor = c3.actorName?.(opponentName) || null;
+                plyActor = c3.actorName?.(playerName) || c3.playerActor?.() || null;
+                courtSceneCut = typeof c3.sceneCut === "function" ? c3.sceneCut : null;
+                c3api = c3;
+                if (oppActor) court.panelCut(0, oppActor);
+                if (plyActor) court.panelCut(1, plyActor);
+                root.classList.add("rs-3d");
+            }
+        } catch (err) { console.warn("[Dangan][RS] 3D split unavailable:", err); court = null; }
+
+        const oppImg = el("img", "rs-sprite", leftHalf);
+        const plyImg = el("img", "rs-sprite", rightHalf);
+        oppImg.alt = plyImg.alt = "";
+        oppImg.style.display = plyImg.style.display = "none";
+        if (!court) {
+            oppImg.style.height = `${heightVh(opponentName, 140)}vh`;
+            plyImg.style.height = `${heightVh(playerName, 108)}vh`;
+            void (async () => {
+                if (opponentName && typeof getSpriteUrl === "function") {
+                    const url = await getSpriteUrl(opponentName, "anger").catch(() => null) ?? await getSpriteUrl(opponentName, "neutral").catch(() => null);
+                    if (url) { oppImg.src = url; oppImg.style.display = ""; }
+                }
+                let url = null;
+                const pack = typeof getPromeSpritePack === "function" ? getPromeSpritePack() : null;
+                if (pack) url = `/characters/${pack}/annoyance.png`;
+                else if (playerName && typeof getSpriteUrl === "function") url = await getSpriteUrl(playerName, "neutral").catch(() => null);
+                if (!url && typeof getUserAvatarUrl === "function") url = getUserAvatarUrl() ?? null;
+                if (url) { plyImg.src = url; plyImg.style.display = ""; }
+            })();
+        }
+        return { court, oppActor, plyActor, courtSceneCut, c3api, oppImg, plyImg };
+    }
+
+    // The showdown's camera (opponent left, you right, the gold border
+    // between) without the game: shown while an objection is still being read
+    // in the VN box, which stays on top. Returns { end() }.
+    function showSplitPreview({ opponentName = "", playerName = "" } = {}) {
+        if (active) return { end() {} };
+        document.querySelector(`#${ROOT_ID}.rs-preview`)?.remove();
+        // Same id as the game, for its styles; .rs-preview sits under the VN box.
+        const root = el("div", "rs-preview", document.body);
+        root.id = ROOT_ID;
+        root.style.setProperty("--rs-split", `${ADV_START[0] * 100}%`);
+        root.innerHTML = `
+            <div class="rs-half rs-left"></div>
+            <div class="rs-half rs-right"></div>
+            <div class="rs-border"></div>`;
+        const { court } = setupHalves({
+            root,
+            leftHalf: root.querySelector(".rs-left"),
+            rightHalf: root.querySelector(".rs-right"),
+            opponentName: String(opponentName || "").trim(),
+            playerName: String(playerName || "").trim(),
+            border: ADV_START[0],
+        });
+        requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add("rs-on")));
+        let ended = false;
+        return {
+            end() {
+                if (ended) return;
+                ended = true;
+                // The showdown itself may already own the panels.
+                if (court && !active) { try { court.setPanels(null); } catch { /* ignore */ } }
+                root.remove();
+            },
+        };
+    }
+
     async function run(opts = {}) {
         if (active) return null;
+        document.querySelector(`#${ROOT_ID}.rs-preview`)?.remove();
         await promptMinigameTutorial("rebuttalShowdown");
         active = true;
 
@@ -289,50 +378,8 @@ export function createRebuttalShowdownController(deps = {}) {
         if (dynBgm instanceof HTMLAudioElement && !dynBgm.paused) dynBgm.pause();
 
         // ── The halves: 3D views or 2D sprites ──────────────────────────
-        let court = null, oppActor = null, plyActor = null, courtSceneCut = null, c3api = null;
-        const panelSpec = (border, wide) => ({
-            lines: { slash1: [border, 0, border, 1] },
-            panels: [{ focus: [0.2, 0.42], scale: 1.3 }, wide ? { focus: [0.71, 0.52], scale: 0.75 } : { focus: [0.71, 0.55], scale: 0.85 }],
-            border: 0,
-        });
-        try {
-            const c3 = typeof getCourtroom3d === "function" ? getCourtroom3d() : null;
-            if (c3?.court?.setPanels && c3.court.setPanels(panelSpec(S.border, startPhase === 2))) {
-                court = c3.court;
-                oppActor = c3.actorName?.(opponentName) || null;
-                plyActor = c3.actorName?.(playerName) || c3.playerActor?.() || null;
-                courtSceneCut = typeof c3.sceneCut === "function" ? c3.sceneCut : null;
-                c3api = c3;
-                if (oppActor) court.panelCut(0, oppActor);
-                if (plyActor) court.panelCut(1, plyActor);
-                root.classList.add("rs-3d");
-            }
-        } catch (err) { console.warn("[Dangan][RS] 3D split unavailable:", err); court = null; }
-
-        function heightVh(name, baseVh) {
-            const cm = typeof getCharacterHeightCm === "function" ? Number(getCharacterHeightCm(name)) : 0;
-            return cm > 0 ? Math.round(baseVh * Math.min(1.45, Math.max(0.55, cm / 170))) : baseVh;
-        }
-        const oppImg = el("img", "rs-sprite", leftHalf);
-        const plyImg = el("img", "rs-sprite", rightHalf);
-        oppImg.alt = plyImg.alt = "";
-        oppImg.style.display = plyImg.style.display = "none";
-        if (!court) {
-            oppImg.style.height = `${heightVh(opponentName, 140)}vh`;
-            plyImg.style.height = `${heightVh(playerName, 108)}vh`;
-            void (async () => {
-                if (opponentName && typeof getSpriteUrl === "function") {
-                    const url = await getSpriteUrl(opponentName, "anger").catch(() => null) ?? await getSpriteUrl(opponentName, "neutral").catch(() => null);
-                    if (url) { oppImg.src = url; oppImg.style.display = ""; }
-                }
-                let url = null;
-                const pack = typeof getPromeSpritePack === "function" ? getPromeSpritePack() : null;
-                if (pack) url = `/characters/${pack}/annoyance.png`;
-                else if (playerName && typeof getSpriteUrl === "function") url = await getSpriteUrl(playerName, "neutral").catch(() => null);
-                if (!url && typeof getUserAvatarUrl === "function") url = getUserAvatarUrl() ?? null;
-                if (url) { plyImg.src = url; plyImg.style.display = ""; }
-            })();
-        }
+        let { court, oppActor, plyActor, courtSceneCut, c3api, oppImg, plyImg } =
+            setupHalves({ root, leftHalf, rightHalf, opponentName, playerName, border: S.border, wide: startPhase === 2 });
 
         // ── Audio ───────────────────────────────────────────────────────
         let bgm = null, slowmo = null;
@@ -1492,6 +1539,6 @@ export function createRebuttalShowdownController(deps = {}) {
         }
     }
 
-    return { run };
+    return { run, showSplitPreview };
 }
 

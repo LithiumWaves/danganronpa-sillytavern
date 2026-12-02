@@ -18,6 +18,13 @@
     transition: opacity .25s ease;
 }
 #dangan-rs.rs-on { opacity: 1; }
+/* The split shown while an objection is still read: under the VN box
+   (z-index 2500), no game cursor. */
+#dangan-rs.rs-preview {
+    z-index: 2400;
+    cursor: auto;
+    pointer-events: none;
+}
 #dangan-rs * { box-sizing: border-box; }
 
 /* ── The two halves ──────────────────────────────────────────────────── */
