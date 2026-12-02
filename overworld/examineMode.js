@@ -273,7 +273,7 @@ export function createExamineMode(deps) {
             if (sprite) { close(); sprite.click(); }
             return;
         }
-        deps.playSfx?.();
+        deps.playSfx?.("spot");
         await run(() => deps.onExamine(spot), spot.label.toLowerCase());
         spot.examined = true;
     }
@@ -492,7 +492,7 @@ export function createExamineMode(deps) {
             hovered = null;
             updateReticle();
         });
-        reticle = createReticle(root);
+        reticle = createReticle(root, { onTarget: (t) => { if (t.kind === "thing") deps.playSfx?.("hover"); } });
         root.addEventListener("pointermove", onPointerMove);
         root.addEventListener("pointerleave", () => { pointer = null; hovered = null; updateReticle(); });
         root.addEventListener("pointerdown", onPointerDown);

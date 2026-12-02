@@ -35,7 +35,8 @@ const ICONS = {
 };
 ICONS.door = ICONS.thing;
 
-export function createReticle(parent) {
+// opts.onTarget(target): a new target came under the cursor (for a hover sound).
+export function createReticle(parent, opts = {}) {
     const el = document.createElement('div');
     el.className = 'dangan-r3d-reticle';
     el.innerHTML = `
@@ -75,6 +76,7 @@ export function createReticle(parent) {
             void el.offsetWidth;
             if (t) el.classList.add('is-target', t.kind === 'person' ? 'is-person' : 'is-thing');
             lastKey = key;
+            if (t) { try { opts.onTarget?.(t); } catch { /* sfx is non-critical */ } }
         }
         cls('hot', 'is-hot', !!t || !!s.hot);
         if (!t) { if (w.pts) { w.pts = ''; line.setAttribute('points', ''); } return; }

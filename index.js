@@ -707,12 +707,12 @@ function getRoom3dLayer() {
                 }
                 return;
             }
-            performPinArrivalWithFade(pin);
+            performPinArrivalWithFade(pin, { door: true });
         },
         canExitToHallway: (pin) => !!mapPanelController.getHallwayFor?.(pin),
         onExitToHallway: (pin) => {
             const hall = mapPanelController.getHallwayFor?.(pin);
-            if (hall && !isMovementBlocked()) performPinArrivalWithFade(hall);
+            if (hall && !isMovementBlocked()) performPinArrivalWithFade(hall, { door: true });
         },
         // No 3D hallway to step out into: open the map to pick where to go.
         onLeaveRoom: () => { setActiveMonopadTab("map"); },
@@ -738,7 +738,13 @@ function getRoom3dLayer() {
         onSpotDelete: (id) => editRoom3dSpots({ remove: { id } }),
         // The pause menu opens silently (not the Monopad's open sound).
         playSfx: (name) => {
-            const key = { move: "hover", pick: "click", back: "click", close: "close" }[name];
+            const key = {
+                move: "hover", pick: "click", back: "click", close: "close",
+                // 3D scene: objects and doors under the cursor, examining, doors.
+                thing_hover: "character_hover", door_hover: "character_hover",
+                thing_click: "character_click",
+                door_open: "door_open", door_close: "door_close",
+            }[name];
             if (key && sfx[key]) playSfx(sfx[key]);
         },
     });
@@ -7160,7 +7166,7 @@ async function openExamineMode({ ask = false } = {}) {
         onFreeText: examineFreeText,
         onMove: moveExamineSpot,
         getView: () => (room3dLayer?.isActive?.() ? room3dLayer.examineView() : null),
-        playSfx: () => playSfx(sfx.click),
+        playSfx: (name) => playSfx(name === "hover" ? sfx.character_hover : name === "spot" ? sfx.character_click : sfx.click),
         onChange: () => {},
         // Escape or right-click while a line is up ends it.
         onDismiss: () => {
@@ -13405,11 +13411,11 @@ function resumeBgmAfterHG() {
 // player's message or as a hidden note for the next few replies.
 
 const CLOSING_SFX = {
-    right: "minigames/correct-letter.wav",
+    right: "minigames/correctpanel.wav",
     wrong: "trial/rejected-shot.wav",
     locked: "minigames/empty-grid-hit.wav",
     unlock: "trial/chain-broken.wav",
-    page: "ui/message-move.wav",
+    page: "minigames/pageflip.wav",
     select: "trial/tbcycle.mp3",
     start: "minigames/minigame-start.wav",
     win: "minigames/final-shot.wav",
@@ -13417,7 +13423,7 @@ const CLOSING_SFX = {
     panel: "ui/message-move.wav",
     shatter: "trial/screenbreak.mp3",
     complete: "minigames/submission.wav",
-    throw: "minigames/movement.wav",
+    throw: "minigames/sendpanel.wav",
     ring: "minigames/hangmans-gambit-light-sheen.wav",
     flash: "trial/linebreak.mp3",
 };
@@ -15888,6 +15894,8 @@ jQuery(async () => {
         character_enter_talk: document.getElementById("ow_sfx_character_enter_talk"),
         character_exit_talk: document.getElementById("ow_sfx_character_exit_talk"),
         change_rooms: document.getElementById("ow_sfx_change_rooms"),
+        door_open: document.getElementById("ow_sfx_door_open"),
+        door_close: document.getElementById("ow_sfx_door_close"),
         monocoin_insert: document.getElementById("monopad_sfx_monocoin_insert"),
         monochine_jingle: document.getElementById("monopad_sfx_monochine_jingle"),
         monochine_turn: document.getElementById("monopad_sfx_monochine_turn"),
@@ -22130,7 +22138,7 @@ function updateCurrentRoomDisplay() {
 const ROOM_FADE_IN_MS = 200;
 const ROOM_BLACK_HOLD_MS = 250; // black-hold past the swap so it settles
 const ROOM_FADE_OUT_MS = 600;
-function performPinArrivalWithFade(pin) {
+function performPinArrivalWithFade(pin, { door = false } = {}) {
     if (!pin) return;
     const audio = sfx?.change_rooms;
 
@@ -22146,6 +22154,8 @@ function performPinArrivalWithFade(pin) {
         fade.classList.add('on');
         document.body.classList.add('dangan-ow-fading');
         if (audio) playSfx(audio);
+        // Through a door: it opens as you go in, shuts behind you.
+        if (door && sfx.door_open) playSfx(sfx.door_open);
     }));
 
     // After the fade-in completes, the screen is fully covered — perform the
@@ -22173,6 +22183,7 @@ function performPinArrivalWithFade(pin) {
         fade.style.transition = `opacity ${ROOM_FADE_OUT_MS}ms ease`;
         fade.classList.remove('on');
         document.body.classList.remove('dangan-ow-fading');
+        if (door && sfx.door_close) playSfx(sfx.door_close);
     }, unfadeStartMs);
 
     setTimeout(() => { fade.remove(); }, unfadeStartMs + ROOM_FADE_OUT_MS + 100);

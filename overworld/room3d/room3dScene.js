@@ -1948,7 +1948,7 @@ export function createRoom3d(deps) {
             }
         }
         if (editing) ui.appendChild(bar);
-        reticle = createReticle(ui);
+        reticle = createReticle(ui, { onTarget: (t) => { if (t.kind === 'thing') deps.playSfx?.('thing_hover'); else if (t.kind === 'door') deps.playSfx?.('door_hover'); } });
         // Editing the live view (room camera, people's spots): a small pencil
         // that only shows while the mouse is free, so play stays clean.
         if (!editing) ui.appendChild(btn('EDIT 3D', 'Edit this 3D view (camera, people\'s spots)', () => toggleEditing(), 'dangan-r3d-edit-btn'));
@@ -2548,6 +2548,7 @@ export function createRoom3d(deps) {
     async function examineSpotAt(sp, x, y) {
         if (examining || flying || talk) return;
         examining = true;
+        deps.playSfx?.('thing_click');
         // The mouse comes free for the dialogue box; EDIT 3D and the
         // "click to look around" note stay hidden until the examining ends.
         document.body.classList.add('dangan-r3d-examining');
