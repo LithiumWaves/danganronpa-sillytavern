@@ -839,8 +839,24 @@ async function openFloorDiorama(areaKey, floorKey, pinId = null) {
     const areas = mapPanelController.getAllAreas?.() || [];
     const area = (Array.isArray(areas) ? areas : Object.values(areas)).find(a => (a.key || a.areaKey) === areaKey);
     const floorLabel = area?.floors?.find(f => f.key === floorKey)?.label || floorKey;
+    // Every floor (school, Inn, ...) with a 3D model, to switch to from the
+    // diorama's header without closing it.
+    const areaList = Array.isArray(areas) ? areas : Object.values(areas);
+    const floors = [];
+    for (const p of all) {
+        if (p.type !== "room" || p.hidden || !p.model) continue;
+        const key = `${p.areaKey}|${p.floorKey}`;
+        if (floors.some(f => f.key === key)) continue;
+        const a = areaList.find(x => (x.key || x.areaKey) === p.areaKey);
+        const fl = a?.floors?.find(f => f.key === p.floorKey);
+        floors.push({ key, areaKey: p.areaKey, floorKey: p.floorKey, label: `${a?.label || p.areaKey} · ${fl?.label || p.floorKey}` });
+    }
+    floors.sort((x, y) => x.label.localeCompare(y.label));
     const { openDiorama } = await import("./overworld/room3d/diorama.js");
     await openDiorama({
+        floors,
+        floorKey: `${areaKey}|${floorKey}`,
+        switchFloor: (f) => openFloorDiorama(f.areaKey, f.floorKey),
         previewDoorSfx: (id) => playDoorSfx(id),
         extensionFolderPath,
         getSettingsRoot: () => (extension_settings[extensionName] ??= {}),
@@ -7034,7 +7050,7 @@ async function showTemporaryPartnerReaction(speaker) {
         syncCasePrompt();
         if (typeof ctx?.generateQuietPrompt !== "function" || chId < 0) throw new Error("quiet generation unavailable");
         text = await ctx.generateQuietPrompt({
-            quietPrompt: `[Write ${speaker}'s next line only: a short, in-character reaction to what the player just examined, as the [INVESTIGATING TOGETHER] note describes. No narration of other characters, no name prefix.]`,
+            quietPrompt: `[Write ${speaker}'s next line only: a short, in-character reaction to what the player just examined, as the [INVESTIGATING TOGETHER] note describes, spoken out loud. No narration of other characters, no name prefix, and don't wrap the line in asterisks.]`,
             forceChId: chId,
             removeReasoning: true,
         });
@@ -7048,12 +7064,14 @@ async function showTemporaryPartnerReaction(speaker) {
     const clean = stripV3CMarkersFromText(String(text || ""))
         .replace(new RegExp(`^\\s*${speaker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:\\s*`, "i"), "")
         .trim();
-    if (!clean) return;
+    // Spoken, not inner monologue: a line wrapped whole in *asterisks* loses them.
+    const spoken = /^\*[^*]+\*$/.test(clean) ? clean.slice(1, -1).trim() : clean;
+    if (!spoken) return;
     const name = getCharacterDisplayName?.(speaker) || speaker;
-    const shown = vnModeController?.showAside?.({ name, text: clean })
-        || (examineController?.isOpen?.() ? examineController.showNarration({ name, text: clean }) : null);
+    const shown = vnModeController?.showAside?.({ name, text: spoken })
+        || (examineController?.isOpen?.() ? examineController.showNarration({ name, text: spoken }) : null);
     if (shown) await shown;
-    else notify({ title: name, message: clean, durationMs: 10000 });
+    else notify({ title: name, message: spoken, durationMs: 10000 });
 }
 
 async function examineSpot(spot) {

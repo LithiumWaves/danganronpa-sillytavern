@@ -247,7 +247,10 @@ export function parseExamineNarration(raw) {
 
 // One-time note for the partner who reacts to what the player just found.
 export function buildPartnerReactionNote({ player = "", label = "", narration = "", found = "" } = {}) {
+    // The player's narration is *inner monologue*; the partner speaks, so
+    // they don't get the asterisks to copy.
+    const noticed = String(narration || "").replace(/\*/g, "").trim();
     return `[INVESTIGATING TOGETHER]
-You are investigating alongside ${player || "the player"}. They just examined ${label} and noticed: ${narration}${found ? `\nThey found evidence: ${found}.` : ""}
-React to it in character in this reply: what you think it means, or what it reminds you of. Keep it short.`;
+You are investigating alongside ${player || "the player"}. They just examined ${label} and noticed: ${noticed}${found ? `\nThey found evidence: ${found}.` : ""}
+React to it in character in this reply, out loud: what you think it means, or what it reminds you of. Keep it short, and don't wrap what you say in asterisks.`;
 }

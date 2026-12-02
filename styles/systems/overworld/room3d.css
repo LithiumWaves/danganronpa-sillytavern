@@ -962,6 +962,18 @@ body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !importan
     letter-spacing: 0.08em;
     clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
 }
+/* The floor tag as a picker: another floor or place (school, Inn). */
+.dangan-dio-floorpick {
+    padding: 6px 30px 6px 16px;
+    border: 0;
+    background: var(--dio-gold);
+    color: #140f00;
+    font: 400 16px/1 var(--dio-font);
+    letter-spacing: 0.08em;
+    cursor: pointer;
+    clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+}
+.dangan-dio-floorpick option { background: #111; color: #fff; }
 .dangan-dio-model-pick { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .dangan-dio-model-pick > span { font: 700 11px/1 "Orbitron", sans-serif; letter-spacing: 0.24em; color: #aaa; }
 .dangan-dio-done {

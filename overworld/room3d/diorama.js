@@ -55,6 +55,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 //   onChanged(pinId)                  config saved (refresh the live view)
 //   getFloorMap(pin) -> { imageSrc, mapWidth, mapHeight } | null   (MAP tab)
 //   toast(type, msg)
+//   floors: [{ key, areaKey, floorKey, label }], floorKey   the header's floor
+//   switchFloor(floor)                picker: this diorama closes, that one opens
 export async function openDiorama(opts) {
     document.getElementById(ROOT_ID)?.remove();
     const modelPins = (opts.modelPins || []).filter(p => p?.model);
@@ -71,7 +73,9 @@ export async function openDiorama(opts) {
                 <span class="dangan-dio-kicker">HOPE'S PEAK ACADEMY · FLOOR PLANS</span>
                 <span class="dangan-dio-title">3D DIORAMA</span>
             </div>
-            <div class="dangan-dio-floor"><span>${esc(opts.floorLabel || '')}</span></div>
+            <div class="dangan-dio-floor">${(opts.floors || []).length > 1
+                ? `<select class="dangan-dio-floorpick" title="Another floor or place">${opts.floors.map(f => `<option value="${esc(f.key)}"${f.key === opts.floorKey ? ' selected' : ''}>${esc(f.label)}</option>`).join('')}</select>`
+                : `<span>${esc(opts.floorLabel || '')}</span>`}</div>
             <label class="dangan-dio-model-pick"><span>MODEL</span><select class="dangan-dio-model"></select></label>
             <button type="button" class="dangan-dio-done" data-a="close"><span>DONE</span></button>
         </header>
@@ -280,6 +284,13 @@ export async function openDiorama(opts) {
     sel.innerHTML = modelPins.map(p => `<option value="${esc(p.id)}">${esc(p.label || p.locationId)}</option>`).join('');
     sel.value = modelPins.some(p => p.id === opts.initialPinId) ? opts.initialPinId : modelPins[0].id;
     sel.addEventListener('change', () => load(modelPins.find(p => p.id === sel.value)));
+    // Another floor or place: close this one (saved as you go) and open that.
+    $('.dangan-dio-floorpick')?.addEventListener('change', (e) => {
+        const f = (opts.floors || []).find(x => x.key === e.target.value);
+        if (!f || !opts.switchFloor) return;
+        close();
+        opts.switchFloor(f);
+    });
 
     async function load(pin) {
         setMode(null);
