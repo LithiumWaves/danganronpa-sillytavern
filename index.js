@@ -742,7 +742,7 @@ function getRoom3dLayer() {
                 move: "hover", pick: "click", back: "click", close: "close",
                 // 3D scene: objects and doors under the cursor, examining, doors.
                 thing_hover: "character_hover", door_hover: "character_hover",
-                thing_click: "character_click",
+                thing_click: "character_click", door_click: "character_click",
                 door_open: "door_open", door_close: "door_close",
             }[name];
             if (key && sfx[key]) playSfx(sfx[key]);
@@ -22153,6 +22153,8 @@ function playDoorSfx(id) {
 function performPinArrivalWithFade(pin, { door = false, doorSfx = null } = {}) {
     if (!pin) return;
     const audio = sfx?.change_rooms;
+    const threeD = !!(door && String(pin.model || '').trim() && room3dLayer?.isActive?.());
+    if (threeD) room3dLayer.afterArrival?.(() => playDoorSfx(doorSfx?.sfxClose || 'door_close'));
 
     const fade = document.createElement('div');
     fade.className = 'dangan-ow-fadeout';
@@ -22195,7 +22197,9 @@ function performPinArrivalWithFade(pin, { door = false, doorSfx = null } = {}) {
         fade.style.transition = `opacity ${ROOM_FADE_OUT_MS}ms ease`;
         fade.classList.remove('on');
         document.body.classList.remove('dangan-ow-fading');
-        if (door) playDoorSfx(doorSfx?.sfxClose || 'door_close');
+        // 3D: the door shuts once the new place has finished appearing (a
+        // room when it has assembled), not over the opening sound.
+        if (door && !threeD) playDoorSfx(doorSfx?.sfxClose || 'door_close');
     }, unfadeStartMs);
 
     setTimeout(() => { fade.remove(); }, unfadeStartMs + ROOM_FADE_OUT_MS + 100);

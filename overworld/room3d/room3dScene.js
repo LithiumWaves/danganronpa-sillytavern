@@ -134,6 +134,19 @@ export function createRoom3d(deps) {
     const player = { pos: null };       // hallway feet position (Vector3)
     const hallwayMemory = new Map();    // hub pin id -> { pos: [x,y,z], yaw }
     let pendingSpawnFrom = null;        // room pin id we exited from
+    // A door just used (gone through, or just come out of): it doesn't take
+    // the cursor until the aim has left it once, so its hover sound doesn't
+    // fire again on its own.
+    let quietDoorId = null;
+    // Run once the next arrival has finished showing (a room: when it has
+    // assembled; a hallway: when the cover lifts). For the door-close sound.
+    let arrivalCb = null;
+    function afterArrival(fn) { arrivalCb = typeof fn === 'function' ? fn : null; }
+    function flushArrival() {
+        const fn = arrivalCb;
+        arrivalCb = null;
+        if (fn) { try { fn(); } catch { /* sfx is non-critical */ } }
+    }
     let pendingSpawnOut = false;
     let appliedSpawnKey = null;         // the last show()'s spawnFrom, already used        //   true: we came *out* of that door (stairs), so face away
     const keys = new Set();
@@ -483,6 +496,7 @@ export function createRoom3d(deps) {
                 if (current.hallway && current.cfg.doors.some(d => d.targetPinId === pendingSpawnFrom)) { placeCamera(); wake(); }
                 else spawnAtDoor(null);
             }
+            flushArrival();
             return true;
         }
         const token = ++showToken;
@@ -561,10 +575,15 @@ export function createRoom3d(deps) {
                 if (build) build.t0 = performance.now();
                 hideCover();
                 wake();
+                // A hallway has no entrance animation: the door shuts as it
+                // comes into view.
+                if (info.hallway) setTimeout(() => { if (token === showToken) flushArrival(); }, 350);
             }));
+            else if (info.hallway) flushArrival();
             return true;
         } catch (err) {
             hideCover();
+            flushArrival();
             if (token === showToken) {
                 console.warn('[3D rooms] could not show', pin?.label, err);
                 deps.toast?.('warning', `3D model for ${pin?.label || 'this room'} didn't load, so it's shown in 2D. ${err?.message || ''}`);
@@ -603,6 +622,7 @@ export function createRoom3d(deps) {
     }
 
     function hide() {
+        flushArrival();
         hideCover();
         ++showToken;
         appliedSpawnKey = null;
@@ -630,6 +650,7 @@ export function createRoom3d(deps) {
             if (pendingSpawnFrom) {
                 const door = cfg.doors.find(d => d.targetPinId === pendingSpawnFrom);
                 if (door) {
+                    quietDoorId = door.id;
                     // Just outside the door, facing it, as the game leaves you
                     // out of a room; coming up or down stairs you face away.
                     const nx = door.normal[0] || 0, nz = door.normal[1] || 0;
@@ -2041,6 +2062,7 @@ export function createRoom3d(deps) {
             if (!r || !r.w || x < r.x + r.w * 0.2 || x > r.x + r.w * 0.8 || y < r.y || y > r.y + r.h) continue;
             best = { kind: 'person', key: a.key, el: a.el, d };
         }
+        let quietSeen = false;
         for (const door of current.cfg.doors) {
             const d = Math.hypot(door.pos[0] - player.pos.x, door.pos[2] - player.pos.z);
             if (d > DOOR_REACH_M * u || (best && d >= best.d)) continue;
@@ -2048,8 +2070,11 @@ export function createRoom3d(deps) {
             if ((player.pos.x - door.pos[0]) * door.normal[0] + (player.pos.z - door.pos[2]) * door.normal[1] < 0) continue;
             const r = doorScreenRect(door);
             if (!r || x < r.minX || x > r.maxX || y < r.minY || y > r.maxY) continue;
+            if (door.id === quietDoorId) { quietSeen = true; continue; }
             best = { kind: 'door', door, d };
         }
+        // The aim has left the door just used: it takes the cursor again.
+        if (quietDoorId && !quietSeen) quietDoorId = null;
         return best;
     }
 
@@ -2081,6 +2106,7 @@ export function createRoom3d(deps) {
     async function enterDoor(door) {
         const target = deps.getPinById?.(door.targetPinId);
         if (!target || entering || flying) return;
+        deps.playSfx?.('door_click');
         keys.clear();
         // The neon "?" flies into the door, bursts, then it opens.
         await flyQuestion(window.innerWidth / 2, window.innerHeight / 2);
@@ -2108,6 +2134,7 @@ export function createRoom3d(deps) {
         pitch *= 1 - k;
         if (t >= 1) {
             entering = null;
+            quietDoorId = e.door.id;
             rememberHallwayAt(e.from, e.toYaw);
             deps.onEnterDoor?.(e.target, e.door);
         }
@@ -2516,6 +2543,7 @@ export function createRoom3d(deps) {
 
     function roomReady() {
         if (!current || current.hallway || disposed) return;
+        flushArrival();
         const pin = current.pin;
         try { deps.onRoomReady?.(pin); } catch (err) { console.warn('[3D rooms] room ready', err); }
     }
@@ -2792,6 +2820,7 @@ export function createRoom3d(deps) {
         show,
         hide,
         spawnAtDoor,
+        afterArrival,
         beginTalk,
         endTalk,
         isTalking: () => !!talk,
