@@ -2133,6 +2133,8 @@ export function createRoom3d(deps) {
         const target = deps.getPinById?.(door.targetPinId);
         if (!target || entering || flying) return;
         deps.playSfx?.('door_click');
+        // Locked or closed: no walking in; the app plays the lock and says why.
+        if (deps.isDoorBlocked?.(target, door)) { deps.onEnterDoor?.(target, door); return; }
         keys.clear();
         // The neon "?" flies into the door, bursts, then it opens.
         await flyQuestion(window.innerWidth / 2, window.innerHeight / 2);

@@ -679,13 +679,22 @@ function getRoom3dLayer() {
         openDiorama: (pin) => openFloorDiorama(pin.areaKey, pin.floorKey, pin.id),
         onEditChange: (on) => overworldSceneController?.setEditMode?.(on),
         onScaleActor: (key, factor) => overworldSceneController?.scaleCharacter3d?.(key, factor),
+        // A locked or closed door: the camera doesn't push in, the lock rattles.
+        isDoorBlocked: (pin) => {
+            if (!pin) return false;
+            if (mapPanelController.isPinLocked?.(pin) || mapPanelController.isPinClosedNow?.(pin)) return true;
+            const partner = mapPanelController.getTransitionPartner?.(pin);
+            return !!(partner && mapPanelController.isPinLocked?.(partner));
+        },
         onEnterDoor: (pin, door) => {
             if (isMovementBlocked()) return;
             if (mapPanelController.isPinLocked?.(pin)) {
+                playDoorSfx("locked_door");
                 toastr.info(`${pin.label || "That room"} is locked for now.`, "Danganronpa");
                 return;
             }
             if (mapPanelController.isPinClosedNow?.(pin)) {
+                playDoorSfx("locked_door");
                 toastr.info(`${pin.label || "That room"} is closed at night.`, "Danganronpa");
                 return;
             }
@@ -695,6 +704,7 @@ function getRoom3dLayer() {
             const partner = mapPanelController.getTransitionPartner?.(pin);
             if (partner) {
                 if (mapPanelController.isPinLocked?.(partner)) {
+                    playDoorSfx("locked_door");
                     toastr.info(`${pin.label || "That way"} is closed off for now.`, "Danganronpa");
                     return;
                 }
@@ -780,10 +790,12 @@ function room3dTravelPlaces() {
 function room3dTravelTo(pin) {
     if (!pin || isMovementBlocked()) return false;
     if (mapPanelController.isPinLocked?.(pin)) {
+        playDoorSfx("locked_door");
         toastr.info(`${pin.label || "That room"} is locked for now.`, "Danganronpa");
         return false;
     }
     if (mapPanelController.isPinClosedNow?.(pin)) {
+        playDoorSfx("locked_door");
         toastr.info(`${pin.label || "That room"} is closed at night.`, "Danganronpa");
         return false;
     }
@@ -22248,7 +22260,10 @@ function moveToDestination(raw) {
     if (!dest) {
         const closed = (mapPanelController.getConnectionsForLocationId?.(currentId, { includeClosed: true }) ?? [])
             .find(c => c.closed && [c.label, c.ref, c.value].some(v => v?.toLowerCase() === lcRaw));
-        if (closed) notify({ tone: 'warn', title: 'CLOSED AT NIGHT', message: `The ${closed.label} is closed at night.` });
+        if (closed) {
+            playDoorSfx('locked_door');
+            notify({ tone: 'warn', title: 'CLOSED AT NIGHT', message: `The ${closed.label} is closed at night.` });
+        }
         return false;
     }
 
