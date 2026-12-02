@@ -135,6 +135,9 @@ export function createRoom3d(deps) {
     const hallwayMemory = new Map();    // hub pin id -> { pos: [x,y,z], yaw }
     let pendingSpawnFrom = null;        // room pin id we exited from
     let examining = false;              // a spot's narration is under way
+    // Rooms gone through by a room's door (dining hall -> kitchen), newest
+    // last: R in a room walks back the way you came. Cleared in a hallway.
+    let roomTrail = [];                 // [{ from: pinId, to: pinId }]
     // A door just used (gone through, or just come out of, facing it): its
     // hover sound stays off until you've walked or turned away from where
     // you stood and the cursor is off it. The cursor still targets it.
@@ -553,6 +556,7 @@ export function createRoom3d(deps) {
             if (lastShownId !== pin.id) shownAt = performance.now();
             lastShownId = pin.id;
             current = { pin, ref, model, u, hallway: info.hallway, grid, box, cfg, floorY, floorMask, mask: floorMask };
+            if (info.hallway) roomTrail = [];
             setBodyMode(info.hallway ? 'hallway' : 'room');
             // Arriving in a room with the mouse still captured: its cursor
             // starts in the middle, shown at once.
@@ -2228,6 +2232,7 @@ export function createRoom3d(deps) {
             if (t >= 1) {
                 entering = null;
                 const pinId = current?.pin?.id;
+                if (pinId) roomTrail.push({ from: pinId, to: e.target.id });
                 deps.onEnterDoor?.(e.target, e.door);
                 // Once the fade has covered it, put this room's view back.
                 setTimeout(() => {
@@ -2587,6 +2592,19 @@ export function createRoom3d(deps) {
     function leaveRoom() {
         const pin = current?.pin;
         if (!pin) return;
+        // Came in by another room's door: back through it to that room, with
+        // that door's sounds.
+        const last = roomTrail[roomTrail.length - 1];
+        if (last && last.to === pin.id) {
+            const back = deps.getPinById?.(last.from);
+            if (back) {
+                roomTrail.pop();
+                const door = (store().rooms?.[back.id]?.doors || []).find(d => d.targetPinId === pin.id) || null;
+                deps.onEnterDoor?.(back, door);
+                return;
+            }
+        }
+        roomTrail = [];
         if (deps.canExitToHallway?.(pin)) {
             spawnAtDoor(pin.id, { out: false });
             // The door you came in by: its sounds play again going out.
