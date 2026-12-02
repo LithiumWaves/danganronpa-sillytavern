@@ -73,6 +73,12 @@ const HOST_RISE_MS = 600;        // hosts come up through the floor (2D: dgn-hos
 // just after another (as in the game, rather than all at once).
 const APPEAR_MS = 480;
 const APPEAR_STAGGER_MS = 110;
+const SHADOW_LEAD_MS = 160;       // the shadow is down first, then the figure
+// People's shadows: their own picture laid on the floor, dark and see-through,
+// falling away from the camera a little to one side (as the game draws them).
+const SHADOW_OPACITY = 0.32;
+const SHADOW_LEN = 0.45;          // shadow length, as a share of their height
+const SHADOW_SKEW = 0.55;         // rad off straight away from the camera
 const HOST_SINK_MS = 380;
 const ARRIVE_NEAR_M = 2.4;       // called-in people stand this far in front of you
 const ROOM_PITCH = -0.08;        // and nearly level
@@ -298,7 +304,7 @@ export function createRoom3d(deps) {
         window.removeEventListener('blur', onBlur);
         window.removeEventListener('resize', onResize);
         document.removeEventListener('visibilitychange', wake);
-        for (const a of actors.values()) a.mesh?.material?.dispose();
+        for (const a of actors.values()) { a.mesh?.material?.dispose(); a.shadow?.material?.dispose(); }
         actors.clear();
         disposeBlockMeshes(blockMeshes);
         blockMeshes = null;
@@ -915,7 +921,11 @@ export function createRoom3d(deps) {
         actorsPinId = current.pin.id;
         const keep = new Set(list.map(a => a.key));
         for (const [k, a] of actors) {
-            if (!keep.has(k)) { castGroup.remove(a.mesh); a.mesh.material.dispose(); actors.delete(k); }
+            if (!keep.has(k)) {
+                castGroup.remove(a.mesh); a.mesh.material.dispose();
+                if (a.shadow) { castGroup.remove(a.shadow); a.shadow.material.dispose(); }
+                actors.delete(k);
+            }
         }
         for (const a of list) {
             let act = actors.get(a.key);
@@ -924,7 +934,14 @@ export function createRoom3d(deps) {
                 const mesh = new THREE.Mesh(planeGeo, mat);
                 mesh.visible = false;
                 castGroup.add(mesh);
-                act = { key: a.key, mesh, aspect: 0.5 };
+                // Their shadow: the same picture, black and see-through, on the floor.
+                const shadow = new THREE.Mesh(planeGeo, new THREE.MeshBasicMaterial({
+                    color: 0x000000, transparent: true, opacity: SHADOW_OPACITY, alphaTest: 0.02, depthWrite: false, side: THREE.DoubleSide,
+                }));
+                shadow.visible = false;
+                shadow.renderOrder = -1;
+                castGroup.add(shadow);
+                act = { key: a.key, mesh, shadow, aspect: 0.5 };
                 actors.set(a.key, act);
             }
             Object.assign(act, { gid: a.gid, heightCm: a.heightCm, customScale: a.customScale || 1, pos3d: a.pos3d || null, isHost: !!a.isHost });
@@ -941,6 +958,8 @@ export function createRoom3d(deps) {
                     if (disposed || act.url !== want) return;
                     act.mesh.material.map = tex;
                     act.mesh.material.needsUpdate = true;
+                    act.shadow.material.map = tex;
+                    act.shadow.material.needsUpdate = true;
                     const img = tex.image;
                     if (img?.width && img?.height) act.aspect = img.width / img.height;
                     act.bounds = spriteBounds(want, img);
@@ -1007,14 +1026,14 @@ export function createRoom3d(deps) {
         if (!an || an.t0 == null) return an ? { dy: -1.1, sx: 1, sy: 1 } : null;
         const t = now - an.t0;
         if (an.kind === 'appear') {
-            if (t >= APPEAR_MS) { a.anim = null; return null; }
-            const k = Math.max(0, t / APPEAR_MS);
-            return { dy: 0, sx: 1, sy: 1, op: k * k * (3 - 2 * k) };
+            if (t >= SHADOW_LEAD_MS + APPEAR_MS) { a.anim = null; return null; }
+            const k = Math.min(1, Math.max(0, (t - SHADOW_LEAD_MS) / APPEAR_MS));
+            return { dy: 0, sx: 1, sy: 1, op: k * k * (3 - 2 * k), shadowOp: Math.min(1, Math.max(0, t / SHADOW_LEAD_MS)) };
         }
         if (an.kind === 'sink') {
             const k = Math.min(1, t / HOST_SINK_MS);
             if (k >= 1) { a.anim = null; a.sunk = true; }
-            return { dy: -1.1 * k * k, sx: 1, sy: 1 };
+            return { dy: -1.1 * k * k, sx: 1, sy: 1, shadowOp: 1 - k };
         }
         const bounce = document.body.classList.contains('dangan-host-bounce');
         const riseMs = bounce ? 400 : HOST_RISE_MS;
@@ -1099,6 +1118,11 @@ export function createRoom3d(deps) {
                 m.mesh.scale.set(fit.planeW * (an ? an.sx : 1), fit.planeH * (an ? an.sy : 1), 1);
                 // Fading in: the cut-out's alpha test drops while see-through
                 // (at its usual 0.5 the figure would pop in halfway).
+                // Where the shadow falls from (faceCamera lays it each frame).
+                m.feet = [x, y, z];
+                m.shadowFit = { w: fit.planeW, h: fit.planeH, lift: fit.lift };
+                m.noShadow = !!bounds?.cropped;
+                m.shadowOp = an?.shadowOp ?? (an?.op ?? 1);
                 const op = an?.op ?? 1;
                 if (m.mesh.material.opacity !== op) {
                     m.mesh.material.opacity = op;
@@ -1113,7 +1137,31 @@ export function createRoom3d(deps) {
     function faceCamera() {
         for (const a of actors.values()) {
             a.mesh.rotation.set(0, Math.atan2(camera.position.x - a.mesh.position.x, camera.position.z - a.mesh.position.z), 0);
+            layShadow(a);
         }
+    }
+
+    // A person's shadow flat on the floor at their feet, falling away from
+    // the camera a little to one side: the picture's bottom edge (below the
+    // feet by the picture's padding) at the feet, its top along the floor.
+    function layShadow(a) {
+        const sh = a.shadow;
+        if (!sh) return;
+        const on = a.mesh.visible && !a.noShadow && !!a.feet && !!a.shadowFit && !!sh.material.map && (a.shadowOp ?? 1) > 0;
+        if (sh.visible !== on) sh.visible = on;
+        if (!on) return;
+        const [x, y, z] = a.feet;
+        const th = Math.atan2(camera.position.x - x, camera.position.z - z) + SHADOW_SKEW;
+        const dx = -Math.sin(th), dz = -Math.cos(th);
+        const { w, h, lift } = a.shadowFit;
+        const back = lift * SHADOW_LEN;
+        sh.position.set(x + dx * back, y + 0.01 * current.u, z + dz * back);
+        // Lying flat (X), then turned to fall that way (Y): the picture's
+        // up runs along (dx, dz).
+        sh.rotation.set(-Math.PI / 2, th, 0, 'YXZ');
+        sh.scale.set(w, h * SHADOW_LEN, 1);
+        const op = SHADOW_OPACITY * (a.shadowOp ?? 1);
+        if (sh.material.opacity !== op) sh.material.opacity = op;
     }
 
     // The overworld's own sprite element becomes an invisible click target
@@ -2809,7 +2857,9 @@ export function createRoom3d(deps) {
         if (!isActive() || current.hallway || !renderer) return null;
         const saved = { yaw, pitch };
         const hidden = [];
-        for (const a of actors.values()) if (a.mesh.visible) { a.mesh.visible = false; hidden.push(a.mesh); }
+        for (const a of actors.values()) {
+            for (const m of [a.mesh, a.shadow]) if (m?.visible) { m.visible = false; hidden.push(m); }
+        }
         try {
             yaw = baseYaw; pitch = basePitch;
             applyCamera();

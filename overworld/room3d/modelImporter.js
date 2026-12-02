@@ -34,7 +34,7 @@ const extOf = (n) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] || '').toLowerCase();
 // convention, washes the game's deep shading out. Kept as a knob.
 export const COLOR_GAIN = 1.0;
 // Bump when processing changes, so the settings can offer to re-process.
-export const PROCESS_VERSION = 5;
+export const PROCESS_VERSION = 6;
 
 // Does this image have any meaningfully transparent pixels? Sampled small.
 function hasAlpha(image) {
@@ -193,6 +193,21 @@ function piecesOf(THREE, mesh, gain) {
 
 const SHADOW_SUFFIX = '_shadow';
 
+// The rips name their baked shadows: "chairA01_shadow", "Plant_shadow",
+// "TV_shadow1", or a short "_s" twin ("poster_s" beside "poster"). A chair
+// is a flat picture there, and its shadow is the same picture laid on the
+// floor: drawn as it is, it reads as a second chair lying down. Named ones
+// are drawn as shadows outright (the geometry check below finds the sign
+// cards that aren't named).
+const objectName = (n) => String(n || '').replace(/\.\d+$/, '').trim().toLowerCase();
+export function isShadowName(name, names = new Set()) {
+    const b = objectName(name);
+    if (!b) return false;
+    if (/shadow|(^|_)kage(\d|$)|(^|_)sdw(\d|$)/.test(b)) return true;
+    const m = b.match(/^(.+)_s\d*$/);
+    return !!(m && names.has(m[1]));
+}
+
 // One shadow mask per bucket, worked out over all of them together. Buckets
 // already drawn as shadows take part (they can be the lower twin) but are
 // left as they are.
@@ -311,15 +326,27 @@ export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) 
 
     const alphaCache = new Map();
     const matCache = new Map();          // source material -> unlit material
+    const namedShadowMats = new Map();   // unlit material -> its shadow look
+    let namedShadowTris = 0;
+    // Mesh names (or their node's, as a .glb nests them), for the "_s" twins.
+    const nameOf = (o) => o.name || o.parent?.name || '';
+    const names = new Set();
+    root.traverse((o) => { if (o.isMesh) names.add(objectName(nameOf(o))); });
     const buckets = new Map();           // `${matKey}|${part}` -> { material, part, geoms }
     const bb = new THREE.Box3();
     root.traverse((o) => {
         if (!o.isMesh || !o.geometry?.attributes?.position) return;
         bb.setFromObject(o);
         const part = partOf(bb, o);
+        const shadowNamed = isShadowName(nameOf(o), names);
         for (const { geometry, material } of piecesOf(THREE, o, gain)) {
             if (!matCache.has(material)) matCache.set(material, unlitMaterial(THREE, material, alphaCache));
-            const mat = matCache.get(material);
+            let mat = matCache.get(material);
+            if (shadowNamed && !String(mat.name || '').endsWith(SHADOW_SUFFIX)) {
+                if (!namedShadowMats.has(mat)) namedShadowMats.set(mat, shadowMaterial(THREE, mat.name || 'mat', mat.map));
+                mat = namedShadowMats.get(mat);
+                namedShadowTris += Math.floor((geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3);
+            }
             const key = `${mat.uuid}|${part}`;
             if (!buckets.has(key)) buckets.set(key, { material: mat, part, geoms: [] });
             buckets.get(key).geoms.push(geometry);
@@ -332,7 +359,7 @@ export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) 
     const out = new THREE.Group();
     out.name = 'room';
     let meshes = 0;
-    let shadows = 0;
+    let shadows = namedShadowTris;
     const shadowMats = new Map();
     const addMesh = (geometry, material, part) => {
         geometry.computeBoundingBox();
