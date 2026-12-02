@@ -1969,7 +1969,7 @@ export function createRoom3d(deps) {
             }
         }
         if (editing) ui.appendChild(bar);
-        reticle = createReticle(ui, { onTarget: (t) => { if (t.kind === 'thing') deps.playSfx?.('thing_hover'); else if (t.kind === 'door') deps.playSfx?.('door_hover'); } });
+        reticle = createReticle(ui, { onTarget: (t) => { if (t.kind === 'thing') deps.playSfx?.('thing_hover'); else if (t.kind === 'door') deps.playSfx?.('door_hover'); else if (t.kind === 'person') deps.playSfx?.('person_hover'); } });
         // Editing the live view (room camera, people's spots): a small pencil
         // that only shows while the mouse is free, so play stays clean.
         if (!editing) ui.appendChild(btn('EDIT 3D', 'Edit this 3D view (camera, people\'s spots)', () => toggleEditing(), 'dangan-r3d-edit-btn'));
@@ -2218,6 +2218,7 @@ export function createRoom3d(deps) {
     // ── NOTICE: rings on everything you can look at ──────────────────────
     function notice() {
         if (!current || current.hallway) return;
+        deps.playSfx?.('observe');
         noticeUntil = performance.now() + NOTICE_MS;
         wake();
     }

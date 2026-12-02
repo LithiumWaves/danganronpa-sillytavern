@@ -153,6 +153,13 @@
 /* NOTICE: electric neon rings on everything you can look at (blue) or talk
    to (pink), about a quarter of the screen's height, flickering in. */
 .dangan-r3d-rings { position: fixed; inset: 0; pointer-events: none; }
+/* The room dims behind the rings so they stand out, then comes back. */
+.dangan-r3d-rings.is-on { animation: dangan-r3d-rings-dim 2s ease-out both; }
+@keyframes dangan-r3d-rings-dim {
+    0% { background: rgba(0, 0, 0, 0); }
+    15%, 75% { background: rgba(0, 0, 0, 0.45); }
+    100% { background: rgba(0, 0, 0, 0); }
+}
 .dangan-r3d-ring {
     --c: #3d8bff;
     --s: max(70px, 22vh);

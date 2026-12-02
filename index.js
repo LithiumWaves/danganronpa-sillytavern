@@ -741,11 +741,15 @@ function getRoom3dLayer() {
             const key = {
                 move: "hover", pick: "click", back: "click", close: "close",
                 // 3D scene: objects and doors under the cursor, examining, doors.
-                thing_hover: "character_hover", door_hover: "character_hover",
+                thing_hover: "character_hover", door_hover: "character_hover", person_hover: "character_hover",
                 thing_click: "character_click", door_click: "character_click",
                 door_open: "door_open", door_close: "door_close",
             }[name];
             if (key && sfx[key]) playSfx(sfx[key]);
+            // Tab in a room: the examine rings come up.
+            else if (name === "observe") {
+                try { playSfx(new Audio(`${extensionFolderPath}/assets/sfx/ui/observing.wav`)); } catch { /* sfx is non-critical */ }
+            }
         },
     });
     return room3dLayer;
