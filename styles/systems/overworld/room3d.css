@@ -66,6 +66,9 @@
 
 /* Toolbar (Exit to hallway, 3D edit) */
 #dangan-room3d-ui { position: fixed; inset: 0; z-index: 26; pointer-events: none; }
+/* While a room's spots are made again: over the room and its edit bar (not
+   the chat), catching every click, with a waiting cursor. */
+.dangan-r3d-busy { position: fixed; inset: 0; z-index: 28; pointer-events: auto; cursor: progress; background: transparent; }
 .dangan-r3d-toolbar {
     position: fixed;
     left: 14px;

@@ -135,6 +135,7 @@ export function createRoom3d(deps) {
     const hallwayMemory = new Map();    // hub pin id -> { pos: [x,y,z], yaw }
     let pendingSpawnFrom = null;        // room pin id we exited from
     let examining = false;              // a spot's narration is under way
+    let spotsBusy = false;              // the room's spots are being made again
     // Rooms gone through by a room's door (dining hall -> kitchen), newest
     // last: R in a room walks back the way you came. Cleared in a hallway.
     let roomTrail = [];                 // [{ from: pinId, to: pinId }]
@@ -1296,6 +1297,7 @@ export function createRoom3d(deps) {
     // overworld sits over the 3D layer, without stopping it (a click on a
     // person still talks).
     function onAnyPointerDown(e) {
+        if (spotsBusy) return;
         // Middle click frees the mouse, or takes it back (Esc still frees it
         // too: browsers always let Esc out of a captured mouse).
         if (e.button === 1 && current && !editing) {
@@ -1320,7 +1322,30 @@ export function createRoom3d(deps) {
         if (isTyping(e.target)) release();
     }
 
+    // Rebuild spots: like examining, nothing in the room takes a click until
+    // it's done (a see-through cover with a waiting cursor over the room and
+    // its edit bar).
+    async function rebuildSpots() {
+        if (spotsBusy || !deps.onSpotsRebuild) return;
+        closeSpotForm();
+        setSpotAdding(false);
+        spotsBusy = true;
+        const cover = document.createElement('div');
+        cover.className = 'dangan-r3d-busy';
+        const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+        for (const ev of ['pointerdown', 'pointerup', 'click', 'contextmenu', 'wheel']) cover.addEventListener(ev, stop);
+        document.body.appendChild(cover);
+        updateReticle();
+        try { await deps.onSpotsRebuild(); }
+        finally {
+            spotsBusy = false;
+            cover.remove();
+            updateReticle();
+        }
+    }
+
     function onPointerDown(e) {
+        if (spotsBusy) return;
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         if (editing && spotAdding && current && !current.hallway) {
             e.preventDefault();
@@ -1432,7 +1457,7 @@ export function createRoom3d(deps) {
     }
 
     function clickVirtual() {
-        if (!vcur) return;
+        if (!vcur || spotsBusy) return;
         const el = elementUnder(vcur.x, vcur.y);
         // A spot, when the cursor isn't on a person or a button.
         if (!el?.closest?.('.dangan-ow-sprite, button, a, [role="button"], #dangan-r3d-talkmenu')) {
@@ -1456,7 +1481,7 @@ export function createRoom3d(deps) {
     function updateReticle() {
         if (!reticle) return;
         const locked = isLocked();
-        if (!current || editing || entering || build || talkLock || examining) { reticle.update({ visible: false }); return; }
+        if (!current || editing || entering || build || talkLock || examining || spotsBusy) { reticle.update({ visible: false }); return; }
         if (current.hallway) {
             const w = window.innerWidth, h = window.innerHeight;
             let target = null;
@@ -2002,11 +2027,7 @@ export function createRoom3d(deps) {
                     deps.toast?.('success', 'Room view saved.');
                 }));
                 if (deps.onSpotsRebuild) {
-                    bar.appendChild(btn('Rebuild spots', 'Make this room\'s examine spots again from a fresh look at it (evidence you found stays found)', () => {
-                        closeSpotForm();
-                        setSpotAdding(false);
-                        deps.onSpotsRebuild();
-                    }));
+                    bar.appendChild(btn('Rebuild spots', 'Make this room\'s examine spots again from a fresh look at it (evidence you found stays found)', () => rebuildSpots()));
                 }
                 if (deps.onSpotAdd) {
                     bar.appendChild(btn('Add spot', 'Place an examine spot: click on the room where it goes', () => {
