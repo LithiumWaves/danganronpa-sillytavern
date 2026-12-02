@@ -89,7 +89,7 @@ const PREPARE_TIMEOUT_MS = 60000;   // longest the cover waits for a room's spot
 
 // The loading cover's spinner: a revolver's cylinder seen end on, six
 // chambers round the centre pin, flutes between them.
-const CYLINDER_SVG = `<svg viewBox="-50 -50 100 100">
+export const CYLINDER_SVG = `<svg viewBox="-50 -50 100 100">
   <circle r="46" fill="#f6c81f"/>
   <circle r="46" fill="none" stroke="#7a5a00" stroke-width="3"/>
   ${[0, 60, 120, 180, 240, 300].map(a => `<g transform="rotate(${a})"><circle cy="-27" r="11.5" fill="#000"/><circle cy="-27" r="11.5" fill="none" stroke="#7a5a00" stroke-width="2"/><path d="M -4 -45.5 Q 0 -38 4 -45.5" fill="#000" transform="rotate(30)"/></g>`).join('')}

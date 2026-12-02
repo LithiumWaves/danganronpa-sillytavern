@@ -584,6 +584,9 @@ body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
     animation: dangan-r3d-cylinder 0.6s cubic-bezier(.55, 0, .25, 1.35) infinite;
 }
 .dangan-r3d-spinner svg { display: block; width: 100%; height: 100%; }
+/* The same cylinder while what you examine is being written (index.js
+   setExamineBusy), over the game but never in the way of a click. */
+#dangan-examine-busy { position: fixed; inset: 0; z-index: 2500; pointer-events: none; }
 /* Six-fold, so each turn of one chamber loops seamlessly. */
 @keyframes dangan-r3d-cylinder { 0% { transform: rotate(0deg); } 55%, 100% { transform: rotate(60deg); } }
 

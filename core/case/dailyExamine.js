@@ -35,6 +35,8 @@ function normalizeSpot(sp, i) {
         coins: int(sp?.coins),
         coinsTaken: Boolean(sp?.coinsTaken),
         monokuma: Boolean(sp?.monokuma),
+        // What the player noticed the first time (reused on a second look).
+        said: String(sp?.said ?? "").trim().slice(0, 2000),
     };
 }
 

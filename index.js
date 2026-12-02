@@ -141,7 +141,7 @@ import { ConnectionManagerRequestService } from "../../shared.js";
 import { findBackgroundElement } from "./core/media/findBackground.js";
 import { clearPickedSprite, getPickedSprite, onPickedSpritesChanged, setPickedSprite } from "./core/ui/pickedSprites.js";
 import { mountRoom3dSettings } from "./overworld/room3d/room3dSettings.js";
-import { createRoom3d } from "./overworld/room3d/room3dScene.js";
+import { createRoom3d, CYLINDER_SVG } from "./overworld/room3d/room3dScene.js";
 
 window.refreshActiveCharacterUI = function () {
     if (!activeSocialCharacterId || !socialPanelController) return;
@@ -6717,9 +6717,53 @@ async function loadDailySpots({ again = false, reseat = false } = {}) {
 async function examineSpotDaily(spot) {
     const roomId = getCurrentLocationId();
     if (!roomId) return;
+    const saved = getDailyExamine().rooms[roomId]?.spots.find((sp) => sp.id === spot.id);
     const claim = claimSpot(getDailyExamine(), roomId, spot.id);
     setDailyExamine(claim.record);
-    await examineLookDaily({ label: spot.label, freeText: false }, claim);
+    // Seen before and nothing new to find here: the same words again.
+    const nothingNew = !claim.coins && !claim.monokuma;
+    if (nothingNew && saved?.said && getMonopadSetting("examineReuseNarration") !== false) {
+        await showPlayerNarration(saved.said);
+        try { await maybeFindSecretFile(roomId, spot.label); } catch (e) { console.warn("[Dangan][World] secret file check failed:", e); }
+        return;
+    }
+    const said = await examineLookDaily({ label: spot.label, freeText: false }, claim);
+    // Kept for a second look only when it mentions no find.
+    if (said && nothingNew) {
+        const rec = getDailyExamine();
+        const room = rec.rooms[roomId];
+        if (room) setDailyExamine({ ...rec, rooms: { ...rec.rooms, [roomId]: { spots: room.spots.map((sp) => (sp.id === spot.id ? { ...sp, said } : sp)) } } });
+    }
+}
+
+// The player's inner monologue: in the VN box, else the examine panel, else
+// a toast. Resolves once it's read.
+async function showPlayerNarration(narration) {
+    const player = getActivePersonaName() || getCasePlayerName();
+    const name = getCharacterDisplayName?.(player) || player || "";
+    examineController?.doneThinking?.();
+    const shown = vnModeController?.showAside?.({ name, text: narration })
+        || (examineController?.isOpen?.() ? examineController.showNarration({ name, text: narration }) : null);
+    if (shown) await shown;
+    else notify({ title: name || "EXAMINE", message: narration, durationMs: 10000 });
+}
+
+// While what you notice is being written: the revolver cylinder, bottom
+// right, as between areas. Counted, so overlapping calls keep it up.
+let examineBusyCount = 0;
+function setExamineBusy(on) {
+    examineBusyCount = Math.max(0, examineBusyCount + (on ? 1 : -1));
+    let el = document.getElementById("dangan-examine-busy");
+    if (examineBusyCount && !el) {
+        el = document.createElement("div");
+        el.id = "dangan-examine-busy";
+        el.setAttribute("role", "status");
+        el.setAttribute("aria-label", "Examining…");
+        el.innerHTML = `<div class="dangan-r3d-spinner" aria-hidden="true">${CYLINDER_SVG}</div>`;
+        document.body.appendChild(el);
+    } else if (!examineBusyCount && el) {
+        el.remove();
+    }
 }
 
 // What the player notices in daily life: flavour, never evidence. Coins and
@@ -6738,10 +6782,13 @@ async function examineLookDaily(look, claim = {}) {
         template: getMonopadSetting("examineDailyNarrationPromptTemplate") || "",
     });
     let raw = "";
+    setExamineBusy(true);
     try {
         raw = await generateIsolated(prompt, { raw: true, maxTokens: 900, reasoning: { effort: "low", exclude: true } });
     } catch (err) {
         console.warn("[Dangan][Examine] Daily narration failed:", err);
+    } finally {
+        setExamineBusy(false);
     }
     // Any evidence line that slips through is dropped: this isn't an investigation.
     const { text } = parseExamineNarration(raw);
@@ -6758,13 +6805,9 @@ async function examineLookDaily(look, claim = {}) {
     }
     console.log(`[Dangan][Case] EXAMINED: ${look.label}${claim.coins ? ` → ${claim.coins} coins` : ""}${claim.monokuma ? " → hidden Monokuma" : ""}`);
 
-    const name = getCharacterDisplayName?.(player) || player || "";
-    examineController?.doneThinking?.();
-    const shown = vnModeController?.showAside?.({ name, text: narration })
-        || (examineController?.isOpen?.() ? examineController.showNarration({ name, text: narration }) : null);
-    if (shown) await shown;
-    else notify({ title: name || "EXAMINE", message: narration, durationMs: 10000 });
+    await showPlayerNarration(narration);
     try { await maybeFindSecretFile(roomId, look.label); } catch (e) { console.warn("[Dangan][World] secret file check failed:", e); }
+    return text;
 }
 
 // Where the player dragged each spot, per room and spot name. Rooms are
@@ -6987,10 +7030,13 @@ async function examineLook(look) {
         owner: getRoomOwnerInfo(roomId),
     });
     let raw = "";
+    setExamineBusy(true);
     try {
         raw = await generateIsolated(prompt, { raw: true, maxTokens: 900, reasoning: { effort: "low", exclude: true } });
     } catch (err) {
         console.warn("[Dangan][Case] Examine narration failed:", err);
+    } finally {
+        setExamineBusy(false);
     }
     const { text, bullets } = parseExamineNarration(raw);
     const narration = text || (raw ? "*Nothing stands out.*" : "I couldn't make anything of it. (The AI didn't answer; try again.)");
@@ -7006,14 +7052,12 @@ async function examineLook(look) {
     }
     console.log(`[Dangan][Case] EXAMINED: ${look.label}${found.length ? ` → ${found.join(", ")}` : ""}`);
 
-    const name = getCharacterDisplayName?.(player) || player || "";
-    examineController?.doneThinking?.();
-    const shown = vnModeController?.showAside?.({ name, text: narration })
-        || (examineController?.isOpen?.() ? examineController.showNarration({ name, text: narration }) : null);
-    if (shown) await shown;
-    else notify({ title: name || "EXAMINE", message: narration, durationMs: 10000 });
-
+    await showPlayerNarration(narration);
+    // Ready to show again on a second look (any evidence in it is already
+    // yours, so nothing is handed over twice).
+    const said = text;
     await maybePartnerReaction({ label: look.label, narration, found: found.join(", "), isClue: Boolean(look.clueId || found.length), player });
+    return said;
 }
 
 // "Investigate With": a partner in the room reacts to what you examined, as
@@ -7080,12 +7124,24 @@ async function examineSpot(spot) {
     const caseFile = getCaseFile();
     if (!caseFile || !roomId) return;
     const room = caseFile.examine[roomId];
+    // Seen before, and no evidence here still to find: the same words again.
+    const saved = room?.spots.find((sp) => sp.id === spot.id);
+    const clueLeft = spot.clueId && !caseFile.clues.find((c) => c.id === spot.clueId)?.found;
+    if (saved?.said && !clueLeft && getMonopadSetting("examineReuseNarration") !== false) {
+        await showPlayerNarration(saved.said);
+        return;
+    }
     setCaseFile({
         ...caseFile,
         examine: room ? { ...caseFile.examine, [roomId]: { spots: room.spots.map((sp) => (sp.id === spot.id ? { ...sp, examined: true } : sp)) } } : caseFile.examine,
         clues: spot.clueId ? caseFile.clues.map((c) => (c.id === spot.clueId ? { ...c, found: true } : c)) : caseFile.clues,
     });
-    await examineLook({ label: spot.label, clueId: spot.clueId || "", freeText: false });
+    const said = await examineLook({ label: spot.label, clueId: spot.clueId || "", freeText: false });
+    if (said) {
+        const cf = getCaseFile();
+        const r = cf?.examine[roomId];
+        if (r) setCaseFile({ ...cf, examine: { ...cf.examine, [roomId]: { spots: r.spots.map((sp) => (sp.id === spot.id ? { ...sp, said } : sp)) } } });
+    }
 }
 
 async function examineFreeText(what) {

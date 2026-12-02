@@ -159,6 +159,8 @@ export function normalizeExamine(raw) {
                 x: clamp(Number.isFinite(Number(s?.x)) ? Number(s.x) : 50),
                 y: clamp(Number.isFinite(Number(s?.y)) ? Number(s.y) : 50),
                 examined: Boolean(s?.examined),
+                // What the player noticed the first time (reused on a second look).
+                said: String(s?.said ?? "").trim().slice(0, 2000),
             }))
             .filter((s) => s.label);
         if (spots.length) out[text(roomId, 120)] = { spots };

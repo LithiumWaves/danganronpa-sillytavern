@@ -384,6 +384,9 @@ export const defaultSettings = {
     // How a partner's reaction shows: "message" (a chat message) or "aside"
     // (only in the VN box, never added to the chat).
     examinePartnerReactionStyle: "message",
+    // Looking at a spot again shows what was written the first time, unless
+    // there's something new to find there (evidence, coins, a Monokuma).
+    examineReuseNarration: true,
 };
 
 export const DEFAULT_TRIAL_PROMPT_TEMPLATES = {
