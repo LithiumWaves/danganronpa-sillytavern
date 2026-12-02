@@ -1,4 +1,4 @@
-// Keybinds (Settings → Customize → Keybinds). A binding is a string:
+// Keybinds (Settings → Gameplay → Keybinds). A binding is a string:
 // a key as its physical code with any modifiers ("KeyM", "Ctrl+KeyT",
 // "Shift+Digit1"), or a mouse button ("Mouse1" middle, "Mouse2" right).
 // "" means unbound. Keybinds never fire while typing.

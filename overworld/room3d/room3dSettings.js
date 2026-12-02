@@ -89,6 +89,10 @@ export function mountRoom3dSettings(container, deps) {
         container.querySelector('.dangan-r3d-ear-val').textContent = `${(c.earshotM || 6).toFixed(1)} m`;
         $char.value = String(c.charScale || 1);
         container.querySelector('.dangan-r3d-char-val').textContent = `${Math.round((c.charScale || 1) * 100)}%`;
+        for (const el of [$scale, $cam, $turn, $ear, $char]) {
+            const min = Number(el.min), max = Number(el.max);
+            el.style.setProperty('--fill', `${((Number(el.value) - min) / (max - min)) * 100}%`);
+        }
     }
     $scale.addEventListener('input', () => { cfg().worldScale = Number($scale.value) || 0; syncSliders(); });
     $char.addEventListener('input', () => { cfg().charScale = Number($char.value) || 1; syncSliders(); });

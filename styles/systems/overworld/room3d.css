@@ -2,6 +2,82 @@
 
 /* Settings: model list */
 #dangan-room3d-settings { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.dangan-r3d-fold > #dangan-room3d-settings { margin-top: 10px; }
+
+/* Settings: sliders. Label left, value right, track under, note last. */
+.dangan-r3d-slider {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid rgba(126, 173, 255, 0.18);
+    border-radius: 6px;
+    background: rgba(5, 13, 23, 0.55);
+}
+.dangan-r3d-slider > span:first-child {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+.dangan-r3d-slider > span:first-child b {
+    font-weight: 400;
+    color: #9deeff;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+.dangan-r3d-slider > .settings-note { margin: 0; }
+.dangan-r3d-slider .settings-select { width: 100%; }
+.dangan-r3d-slider input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 18px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+}
+.dangan-r3d-slider input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background:
+        linear-gradient(90deg, #2b88ff, #46d6ff) 0 0 / var(--fill, 50%) 100% no-repeat,
+        rgba(126, 173, 255, 0.25);
+}
+.dangan-r3d-slider input[type="range"]::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(126, 173, 255, 0.25);
+}
+.dangan-r3d-slider input[type="range"]::-moz-range-progress {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, #2b88ff, #46d6ff);
+}
+.dangan-r3d-slider input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border: 2px solid #46d6ff;
+    border-radius: 50%;
+    background: #0a1626;
+    box-shadow: 0 0 8px rgba(70, 214, 255, 0.55);
+    transition: transform 0.12s ease;
+}
+.dangan-r3d-slider input[type="range"]::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+    border: 2px solid #46d6ff;
+    border-radius: 50%;
+    background: #0a1626;
+    box-shadow: 0 0 8px rgba(70, 214, 255, 0.55);
+}
+.dangan-r3d-slider input[type="range"]:hover::-webkit-slider-thumb,
+.dangan-r3d-slider input[type="range"]:focus-visible::-webkit-slider-thumb { transform: scale(1.2); }
+.dangan-r3d-slider input[type="range"]:focus-visible { outline: none; }
 .dangan-r3d-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .dangan-r3d-progress { font-size: 0.85em; opacity: 0.85; }
 .dangan-r3d-list { display: flex; flex-direction: column; gap: 6px; }

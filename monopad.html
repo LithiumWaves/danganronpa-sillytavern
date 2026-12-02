@@ -1360,17 +1360,6 @@
 
                 </div><!-- end dangan-branding-extras -->
             </div><!-- end Branding group -->
-                <div class="settings-group">
-                    <div class="settings-group-title">Keybinds</div>
-                    <div class="settings-note dangan-keybind-intro">Click a binding, then press a key or right / middle click. Esc cancels, Backspace clears. Keybinds don't fire while you type.</div>
-                    <div id="dangan_keybind_list"></div>
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <span class="settings-label">Back to the defaults</span>
-                        </div>
-                        <button type="button" class="settings-small-button" id="dangan_keybind_reset">RESET KEYBINDS</button>
-                    </div>
-                </div>
             </section>
 
             <!-- GAMEPLAY -->
@@ -1383,14 +1372,6 @@
                             <div class="settings-note">Close the Monopad to continue another chat or start a new game.</div>
                         </div>
                         <button type="button" class="settings-small-button" id="dangan_return_to_title">GO</button>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <span class="settings-label">Setup checklist</span>
-                            <div class="settings-note">Check cards, sprites, lorebook, music and more, with a fix for each.</div>
-                        </div>
-                        <button type="button" class="settings-small-button" id="dangan_open_setup_checklist">OPEN</button>
                     </div>
 
                     <div class="settings-item">
@@ -1415,8 +1396,11 @@
                         </div>
                         <button type="button" class="settings-toggle" data-setting="room3dEnabled"></button>
                     </div>
-                    <div class="settings-item settings-item-stacked">
-                        <div id="dangan-room3d-settings"></div>
+                    <div class="settings-item settings-item-stack">
+                        <details class="settings-more settings-fold dangan-r3d-fold">
+                            <summary>Models, camera and sliders</summary>
+                            <div id="dangan-room3d-settings"></div>
+                        </details>
                     </div>
                 </div>
                 <div class="settings-group">
@@ -1607,145 +1591,6 @@
                         <button type="button" class="settings-toggle" data-setting="caseDebugToasts"></button>
                     </div>
 
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <span class="settings-label">Room context</span>
-                            <div class="settings-note">Tell the AI the current room and who's in it. Off during Class Trials.</div>
-                        </div>
-                        <button type="button" class="settings-toggle" data-setting="roomContextPromptEnabled"></button>
-                        <details class="settings-prompt-editor">
-                            <summary class="settings-prompt-summary">EDIT ROOM CONTEXT PROMPT</summary>
-                            <div class="settings-prompt-body">
-                                <div class="settings-prompt-help">Placeholders: <code>{{room}}</code>, <code>{{characters}}</code></div>
-                                <textarea id="dangan_room_context_prompt_template" class="settings-prompt-textarea" data-setting="roomContextPromptTemplate" data-template-key="roomContext" rows="4" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="roomContextPromptTemplate" data-template-key="roomContext">RESET TO DEFAULT</button>
-                                </div>
-                            </div>
-                        </details>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <span class="settings-label">AI instructions</span>
-                            <div class="settings-note">Teach the AI the hidden markers for Truth Bullets, trust, investigations and announcements. With this on, remove the marker prompts from your preset. Off during Class Trials.</div>
-                        </div>
-                        <button type="button" class="settings-toggle" data-setting="markerPromptsEnabled"></button>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <span class="settings-label">Share trust levels</span>
-                            <div class="settings-note">With AI instructions on, also tell the AI how much each character in the chat trusts or distrusts you, so they act like it. Hosts like Monokuma are never included.</div>
-                        </div>
-                        <button type="button" class="settings-toggle" data-setting="markerTrustLevelsEnabled"></button>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <span class="settings-label">Share school regulations</span>
-                            <div class="settings-note">Tell the AI the School Regulations (Truth → RULES) so characters follow them and Monokuma enforces them. He can add new rules in the story, and breaking one brings him in. Off during Class Trials.</div>
-                        </div>
-                        <button type="button" class="settings-toggle" data-setting="shareSchoolRules"></button>
-                    </div>
-
-                    <div class="settings-item">
-                        <details class="settings-prompt-editor">
-                            <summary class="settings-prompt-summary">EDIT AI INSTRUCTIONS</summary>
-                            <div class="settings-prompt-body">
-                                <div class="settings-prompt-help">TRUTH BULLETS (sent during investigations)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="markerTruthPromptTemplate" data-template-key="markerTruth" rows="6" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerTruthPromptTemplate" data-template-key="markerTruth">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">TRUST (sent outside Class Trials)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="markerSocialPromptTemplate" data-template-key="markerSocial" rows="6" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerSocialPromptTemplate" data-template-key="markerSocial">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">TRUST LEVELS (how each character here feels about you; sent outside Class Trials, never for hosts)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="markerTrustLevelsPromptTemplate" data-template-key="markerTrustLevels" rows="4" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerTrustLevelsPromptTemplate" data-template-key="markerTrustLevels">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">SCHOOL REGULATIONS (sent outside Class Trials with Share school regulations on). <code>{{rules}}</code> is the numbered list</div>
-                                <textarea class="settings-prompt-textarea" data-setting="schoolRulesPromptTemplate" data-template-key="schoolRules" rows="6" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="schoolRulesPromptTemplate" data-template-key="schoolRules">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">INVESTIGATION START (sent during daily life)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="markerInvestigationPromptTemplate" data-template-key="markerInvestigation" rows="6" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerInvestigationPromptTemplate" data-template-key="markerInvestigation">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">EXAMINE (what you notice when examining something during an investigation; never posted to the chat). Placeholders: <code>{{player}}</code>, <code>{{thing}}</code>, <code>{{room}}</code>, <code>{{present}}</code>, <code>{{caseFacts}}</code>, <code>{{recentChat}}</code>, <code>{{owner}}</code> (whose dorm room it is, from their card; added at the end if you leave it out), <code>{{findings}}</code> (whether it's evidence; added at the end if you leave it out)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="examineNarrationPromptTemplate" data-template-key="examineNarration" rows="8" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="examineNarrationPromptTemplate" data-template-key="examineNarration">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">EXAMINE IN DAILY LIFE (what you notice outside investigations; never posted to the chat, never evidence). Placeholders: <code>{{player}}</code>, <code>{{thing}}</code>, <code>{{room}}</code>, <code>{{present}}</code>, <code>{{recentChat}}</code>, <code>{{owner}}</code>, <code>{{found}}</code> (Monocoins found there; the last two are added at the end if you leave them out)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="examineDailyNarrationPromptTemplate" data-template-key="examineDailyNarration" rows="8" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="examineDailyNarrationPromptTemplate" data-template-key="examineDailyNarration">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">ANNOUNCEMENTS (sent during daily life)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="markerAnnouncementsPromptTemplate" data-template-key="markerAnnouncements" rows="6" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerAnnouncementsPromptTemplate" data-template-key="markerAnnouncements">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">RULE MARKERS (how the AI marks a regulation being added or broken; sent with the story markers in daily life and investigations, when Share school regulations is on)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="markerRulesPromptTemplate" data-template-key="markerRules" rows="8" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerRulesPromptTemplate" data-template-key="markerRules">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">RULE CHECK (the hidden check for a violation the AI didn't mark; it must answer NONE or "Full Name | number"). Placeholders: <code>{{rules}}</code>, <code>{{reply}}</code></div>
-                                <textarea class="settings-prompt-textarea" data-setting="ruleBreakCheckPromptTemplate" data-template-key="ruleBreakCheck" rows="8" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="ruleBreakCheckPromptTemplate" data-template-key="ruleBreakCheck">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">RULE BROKEN (sent once after a light violation). Placeholders: <code>{{name}}</code>, <code>{{number}}</code>, <code>{{rule}}</code></div>
-                                <textarea class="settings-prompt-textarea" data-setting="ruleBreakLightPromptTemplate" data-template-key="ruleBreakLight" rows="4" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="ruleBreakLightPromptTemplate" data-template-key="ruleBreakLight">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">PUNISHMENT (sent once after a grave violation is punished by death). Placeholders: <code>{{name}}</code>, <code>{{number}}</code>, <code>{{rule}}</code></div>
-                                <textarea class="settings-prompt-textarea" data-setting="ruleBreakGravePromptTemplate" data-template-key="ruleBreakGrave" rows="4" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="ruleBreakGravePromptTemplate" data-template-key="ruleBreakGrave">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">FINAL WARNING (sent once when the player breaks a grave rule, or a punishment is turned down). Placeholders: <code>{{name}}</code>, <code>{{number}}</code>, <code>{{rule}}</code></div>
-                                <textarea class="settings-prompt-textarea" data-setting="ruleBreakWarningPromptTemplate" data-template-key="ruleBreakWarning" rows="4" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="ruleBreakWarningPromptTemplate" data-template-key="ruleBreakWarning">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">THE TRUTH OF THE WORLD (the hidden call that writes the mastermind and the secrets). Placeholders: <code>{{chapters}}</code>, <code>{{player}}</code>, <code>{{cast}}</code>, <code>{{rooms}}</code>, <code>{{lorebook}}</code>, <code>{{format}}</code> (the JSON it must answer with; added at the end if you leave it out)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="worldTruthDraftPromptTemplate" data-template-key="worldTruthDraft" rows="10" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="worldTruthDraftPromptTemplate" data-template-key="worldTruthDraft">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">GROUP EVENTS (how classmates propose a get-together in a reply; sent during daily life)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="markerEventsPromptTemplate" data-template-key="markerEvents" rows="6" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerEventsPromptTemplate" data-template-key="markerEvents">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">CLASSMATES PLAN EVENTS (the hidden morning call; it must answer with a V3C| EVENT line or NONE). Placeholders: <code>{{day}}</code>, <code>{{cast}}</code>, <code>{{rooms}}</code>, <code>{{recentChat}}</code></div>
-                                <textarea class="settings-prompt-textarea" data-setting="eventProposalPromptTemplate" data-template-key="eventProposal" rows="10" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="eventProposalPromptTemplate" data-template-key="eventProposal">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">MONOKUMA'S PENALTY (sent once when a motive's deadline passes with no murder). Placeholders: <code>{{title}}</code> (the motive), <code>{{penalty}}</code></div>
-                                <textarea class="settings-prompt-textarea" data-setting="motivePenaltyPromptTemplate" data-template-key="motivePenalty" rows="4" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="motivePenaltyPromptTemplate" data-template-key="motivePenalty">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">MONOKUMA RELENTS (sent once when you have him call off a time limit). Placeholders: <code>{{title}}</code></div>
-                                <textarea class="settings-prompt-textarea" data-setting="motiveRelentPromptTemplate" data-template-key="motiveRelent" rows="3" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="motiveRelentPromptTemplate" data-template-key="motiveRelent">RESET TO DEFAULT</button>
-                                </div>
-                            </div>
-                        </details>
-                    </div>
                 </div>
                 <div class="settings-group">
                     <div class="settings-group-title">Help &amp; hints</div>
@@ -1773,10 +1618,31 @@
                         <button type="button" class="settings-small-button" id="dangan_reset_lesson_hints">RESET</button>
                     </div>
                 </div>
+                <div class="settings-group">
+                    <div class="settings-group-title">Keybinds</div>
+                    <div class="settings-note dangan-keybind-intro">Click a binding, then press a key or right / middle click. Esc cancels, Backspace clears. Keybinds don't fire while you type.</div>
+                    <div id="dangan_keybind_list"></div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">Back to the defaults</span>
+                        </div>
+                        <button type="button" class="settings-small-button" id="dangan_keybind_reset">RESET KEYBINDS</button>
+                    </div>
+                </div>
             </section>
 
             <!-- TOOLS -->
             <section data-settings-tab="fx" class="settings-section">
+                <div class="settings-group">
+                    <div class="settings-group-title">Setup</div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">Setup checklist</span>
+                            <div class="settings-note">Check cards, sprites, lorebook, music and more, with a fix for each.</div>
+                        </div>
+                        <button type="button" class="settings-small-button" id="dangan_open_setup_checklist">OPEN</button>
+                    </div>
+                </div>
                 <div class="settings-group">
                     <div class="settings-group-title">Characters</div>
                     <div class="settings-item">
@@ -1978,6 +1844,492 @@
                     </div>
                 </div>
                 <div class="settings-group">
+                    <div class="settings-group-title">Story instructions</div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">Room context</span>
+                            <div class="settings-note">Tell the AI the current room and who's in it. Off during Class Trials.</div>
+                        </div>
+                        <button type="button" class="settings-toggle" data-setting="roomContextPromptEnabled"></button>
+                        <details class="settings-prompt-editor">
+                            <summary class="settings-prompt-summary">EDIT ROOM CONTEXT PROMPT</summary>
+                            <div class="settings-prompt-body">
+                                <div class="settings-prompt-help">Placeholders: <code>{{room}}</code>, <code>{{characters}}</code></div>
+                                <textarea id="dangan_room_context_prompt_template" class="settings-prompt-textarea" data-setting="roomContextPromptTemplate" data-template-key="roomContext" rows="4" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="roomContextPromptTemplate" data-template-key="roomContext">RESET TO DEFAULT</button>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">AI instructions</span>
+                            <div class="settings-note">Teach the AI the hidden markers for Truth Bullets, trust, investigations and announcements. With this on, remove the marker prompts from your preset. Off during Class Trials.</div>
+                        </div>
+                        <button type="button" class="settings-toggle" data-setting="markerPromptsEnabled"></button>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">Share trust levels</span>
+                            <div class="settings-note">With AI instructions on, also tell the AI how much each character in the chat trusts or distrusts you, so they act like it. Hosts like Monokuma are never included.</div>
+                        </div>
+                        <button type="button" class="settings-toggle" data-setting="markerTrustLevelsEnabled"></button>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">Share school regulations</span>
+                            <div class="settings-note">Tell the AI the School Regulations (Truth → RULES) so characters follow them and Monokuma enforces them. He can add new rules in the story, and breaking one brings him in. Off during Class Trials.</div>
+                        </div>
+                        <button type="button" class="settings-toggle" data-setting="shareSchoolRules"></button>
+                    </div>
+
+                    <div class="settings-item">
+                        <details class="settings-prompt-editor">
+                            <summary class="settings-prompt-summary">EDIT AI INSTRUCTIONS</summary>
+                            <div class="settings-prompt-body">
+                                <div class="settings-prompt-help">TRUTH BULLETS (sent during investigations)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="markerTruthPromptTemplate" data-template-key="markerTruth" rows="6" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerTruthPromptTemplate" data-template-key="markerTruth">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">TRUST (sent outside Class Trials)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="markerSocialPromptTemplate" data-template-key="markerSocial" rows="6" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerSocialPromptTemplate" data-template-key="markerSocial">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">TRUST LEVELS (how each character here feels about you; sent outside Class Trials, never for hosts)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="markerTrustLevelsPromptTemplate" data-template-key="markerTrustLevels" rows="4" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerTrustLevelsPromptTemplate" data-template-key="markerTrustLevels">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">SCHOOL REGULATIONS (sent outside Class Trials with Share school regulations on). <code>{{rules}}</code> is the numbered list</div>
+                                <textarea class="settings-prompt-textarea" data-setting="schoolRulesPromptTemplate" data-template-key="schoolRules" rows="6" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="schoolRulesPromptTemplate" data-template-key="schoolRules">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">INVESTIGATION START (sent during daily life)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="markerInvestigationPromptTemplate" data-template-key="markerInvestigation" rows="6" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerInvestigationPromptTemplate" data-template-key="markerInvestigation">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">EXAMINE (what you notice when examining something during an investigation; never posted to the chat). Placeholders: <code>{{player}}</code>, <code>{{thing}}</code>, <code>{{room}}</code>, <code>{{present}}</code>, <code>{{caseFacts}}</code>, <code>{{recentChat}}</code>, <code>{{owner}}</code> (whose dorm room it is, from their card; added at the end if you leave it out), <code>{{findings}}</code> (whether it's evidence; added at the end if you leave it out)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="examineNarrationPromptTemplate" data-template-key="examineNarration" rows="8" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="examineNarrationPromptTemplate" data-template-key="examineNarration">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">EXAMINE IN DAILY LIFE (what you notice outside investigations; never posted to the chat, never evidence). Placeholders: <code>{{player}}</code>, <code>{{thing}}</code>, <code>{{room}}</code>, <code>{{present}}</code>, <code>{{recentChat}}</code>, <code>{{owner}}</code>, <code>{{found}}</code> (Monocoins found there; the last two are added at the end if you leave them out)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="examineDailyNarrationPromptTemplate" data-template-key="examineDailyNarration" rows="8" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="examineDailyNarrationPromptTemplate" data-template-key="examineDailyNarration">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">ANNOUNCEMENTS (sent during daily life)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="markerAnnouncementsPromptTemplate" data-template-key="markerAnnouncements" rows="6" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerAnnouncementsPromptTemplate" data-template-key="markerAnnouncements">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">RULE MARKERS (how the AI marks a regulation being added or broken; sent with the story markers in daily life and investigations, when Share school regulations is on)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="markerRulesPromptTemplate" data-template-key="markerRules" rows="8" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerRulesPromptTemplate" data-template-key="markerRules">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">RULE CHECK (the hidden check for a violation the AI didn't mark; it must answer NONE or "Full Name | number"). Placeholders: <code>{{rules}}</code>, <code>{{reply}}</code></div>
+                                <textarea class="settings-prompt-textarea" data-setting="ruleBreakCheckPromptTemplate" data-template-key="ruleBreakCheck" rows="8" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="ruleBreakCheckPromptTemplate" data-template-key="ruleBreakCheck">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">RULE BROKEN (sent once after a light violation). Placeholders: <code>{{name}}</code>, <code>{{number}}</code>, <code>{{rule}}</code></div>
+                                <textarea class="settings-prompt-textarea" data-setting="ruleBreakLightPromptTemplate" data-template-key="ruleBreakLight" rows="4" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="ruleBreakLightPromptTemplate" data-template-key="ruleBreakLight">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">PUNISHMENT (sent once after a grave violation is punished by death). Placeholders: <code>{{name}}</code>, <code>{{number}}</code>, <code>{{rule}}</code></div>
+                                <textarea class="settings-prompt-textarea" data-setting="ruleBreakGravePromptTemplate" data-template-key="ruleBreakGrave" rows="4" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="ruleBreakGravePromptTemplate" data-template-key="ruleBreakGrave">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">FINAL WARNING (sent once when the player breaks a grave rule, or a punishment is turned down). Placeholders: <code>{{name}}</code>, <code>{{number}}</code>, <code>{{rule}}</code></div>
+                                <textarea class="settings-prompt-textarea" data-setting="ruleBreakWarningPromptTemplate" data-template-key="ruleBreakWarning" rows="4" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="ruleBreakWarningPromptTemplate" data-template-key="ruleBreakWarning">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">THE TRUTH OF THE WORLD (the hidden call that writes the mastermind and the secrets). Placeholders: <code>{{chapters}}</code>, <code>{{player}}</code>, <code>{{cast}}</code>, <code>{{rooms}}</code>, <code>{{lorebook}}</code>, <code>{{format}}</code> (the JSON it must answer with; added at the end if you leave it out)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="worldTruthDraftPromptTemplate" data-template-key="worldTruthDraft" rows="10" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="worldTruthDraftPromptTemplate" data-template-key="worldTruthDraft">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">GROUP EVENTS (how classmates propose a get-together in a reply; sent during daily life)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="markerEventsPromptTemplate" data-template-key="markerEvents" rows="6" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="markerEventsPromptTemplate" data-template-key="markerEvents">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">CLASSMATES PLAN EVENTS (the hidden morning call; it must answer with a V3C| EVENT line or NONE). Placeholders: <code>{{day}}</code>, <code>{{cast}}</code>, <code>{{rooms}}</code>, <code>{{recentChat}}</code></div>
+                                <textarea class="settings-prompt-textarea" data-setting="eventProposalPromptTemplate" data-template-key="eventProposal" rows="10" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="eventProposalPromptTemplate" data-template-key="eventProposal">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">MONOKUMA'S PENALTY (sent once when a motive's deadline passes with no murder). Placeholders: <code>{{title}}</code> (the motive), <code>{{penalty}}</code></div>
+                                <textarea class="settings-prompt-textarea" data-setting="motivePenaltyPromptTemplate" data-template-key="motivePenalty" rows="4" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="motivePenaltyPromptTemplate" data-template-key="motivePenalty">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">MONOKUMA RELENTS (sent once when you have him call off a time limit). Placeholders: <code>{{title}}</code></div>
+                                <textarea class="settings-prompt-textarea" data-setting="motiveRelentPromptTemplate" data-template-key="motiveRelent" rows="3" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="motiveRelentPromptTemplate" data-template-key="motiveRelent">RESET TO DEFAULT</button>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+                </div>
+                <div class="settings-group">
+                    <div class="settings-group-title">Who writes the lines</div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_white_noise_line_source">White Noise</label>
+                        </div>
+                        <select id="dangan_white_noise_line_source" class="settings-select">
+                            <option value="default">Prewritten lines</option>
+                        <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_white_noise_profile" class="settings-select settings-profile-only is-hidden" aria-label="White noise connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_nsd_line_source">Non-Stop Debates</label>
+                        </div>
+                        <select id="dangan_nsd_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_nsd_profile" class="settings-select settings-profile-only is-hidden" aria-label="Non-stop debate connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_mpd_line_source">Mass Panic Debates</label>
+                        </div>
+                        <select id="dangan_mpd_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_mpd_profile" class="settings-select settings-profile-only is-hidden" aria-label="Mass panic debate connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_hangman_line_source">Hangman's Gambit</label>
+                        </div>
+                        <select id="dangan_hangman_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_hangman_profile" class="settings-select settings-profile-only is-hidden" aria-label="Hangman's gambit connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_qtime_line_source">Question Time</label>
+                        </div>
+                        <select id="dangan_qtime_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_qtime_profile" class="settings-select settings-profile-only is-hidden" aria-label="Question time connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_qtruth_line_source">Question Truth</label>
+                        </div>
+                        <select id="dangan_qtruth_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_qtruth_profile" class="settings-select settings-profile-only is-hidden" aria-label="Question truth connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_argumentarmament_line_source">Argument Armament</label>
+                        </div>
+                        <select id="dangan_argumentarmament_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_argumentarmament_profile" class="settings-select settings-profile-only is-hidden" aria-label="Argument armament connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_scrum_line_source">Scrum Debates</label>
+                        </div>
+                        <select id="dangan_scrum_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_scrum_profile" class="settings-select settings-profile-only is-hidden" aria-label="Scrum debate connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_mindmine_line_source">Mind Mine</label>
+                        </div>
+                        <select id="dangan_mindmine_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_mindmine_profile" class="settings-select settings-profile-only is-hidden" aria-label="Mind mine connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_logicdive_line_source">Logic Dive</label>
+                        </div>
+                        <select id="dangan_logicdive_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_logicdive_profile" class="settings-select settings-profile-only is-hidden" aria-label="Logic Dive connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_psychetaxi_line_source">Psyche Taxi</label>
+                        </div>
+                        <select id="dangan_psychetaxi_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_psychetaxi_profile" class="settings-select settings-profile-only is-hidden" aria-label="Psyche Taxi connection profile"></select>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_closing_line_source">Closing Argument</label>
+                        </div>
+                        <select id="dangan_closing_line_source" class="settings-select">
+                            <option value="main">Main API</option>
+                        <option value="openrouter">Secondary API (OpenRouter)</option>
+                        <option value="profile">Connection profile</option>
+                        </select>
+                        <select id="dangan_closing_profile" class="settings-select settings-profile-only is-hidden" aria-label="Closing argument connection profile"></select>
+                    </div>
+
+                    <div class="settings-group-footnote">Secondary API uses the OpenRouter model and key from Connection above.</div>
+                </div>
+                <div class="settings-group">
+                    <div class="settings-group-title">Minigame context</div>
+                    <div class="settings-item settings-item-checks">
+                        <div class="settings-text">
+                            <div class="settings-note">What each AI-written minigame can read besides the trial's topic, goal and suspects. Debate history comes from Non-Stop and Mass Panic Debates.</div>
+                        </div>
+                        <div class="settings-check-grid">
+                            <span class="settings-check-head"></span><span class="settings-check-head">Recent chat</span><span class="settings-check-head">Debate history</span>
+                            <span class="settings-check-name">Question Time</span>
+                            <label class="settings-checkbox-row" for="dangan_qtime_use_recent_context">
+                                <input id="dangan_qtime_use_recent_context" type="checkbox" />
+                                <span>Recent chat</span>
+                            </label>
+                            <label class="settings-checkbox-row" for="dangan_qtime_use_debate_history">
+                                <input id="dangan_qtime_use_debate_history" type="checkbox" />
+                                <span>Debate history</span>
+                            </label>
+                            <span class="settings-check-name">Question Truth</span>
+                            <label class="settings-checkbox-row" for="dangan_qtruth_use_recent_context">
+                                <input id="dangan_qtruth_use_recent_context" type="checkbox" />
+                                <span>Recent chat</span>
+                            </label>
+                            <label class="settings-checkbox-row" for="dangan_qtruth_use_debate_history">
+                                <input id="dangan_qtruth_use_debate_history" type="checkbox" />
+                                <span>Debate history</span>
+                            </label>
+                            <span class="settings-check-name">Hangman's Gambit</span>
+                            <label class="settings-checkbox-row" for="dangan_hangman_use_recent_context">
+                                <input id="dangan_hangman_use_recent_context" type="checkbox" />
+                                <span>Recent chat</span>
+                            </label>
+                            <label class="settings-checkbox-row" for="dangan_hangman_use_debate_history">
+                                <input id="dangan_hangman_use_debate_history" type="checkbox" />
+                                <span>Debate history</span>
+                            </label>
+                            <span class="settings-check-name">Mind Mine</span>
+                            <label class="settings-checkbox-row" for="dangan_mindmine_use_recent_context">
+                                <input id="dangan_mindmine_use_recent_context" type="checkbox" />
+                                <span>Recent chat</span>
+                            </label>
+                            <label class="settings-checkbox-row" for="dangan_mindmine_use_debate_history">
+                                <input id="dangan_mindmine_use_debate_history" type="checkbox" />
+                                <span>Debate history</span>
+                            </label>
+                            <span class="settings-check-name">Logic Dive</span>
+                            <label class="settings-checkbox-row" for="dangan_logicdive_use_recent_context">
+                                <input id="dangan_logicdive_use_recent_context" type="checkbox" />
+                                <span>Recent chat</span>
+                            </label>
+                            <label class="settings-checkbox-row" for="dangan_logicdive_use_debate_history">
+                                <input id="dangan_logicdive_use_debate_history" type="checkbox" />
+                                <span>Debate history</span>
+                            </label>
+                            <span class="settings-check-name">Psyche Taxi</span>
+                            <label class="settings-checkbox-row" for="dangan_psychetaxi_use_recent_context">
+                                <input id="dangan_psychetaxi_use_recent_context" type="checkbox" />
+                                <span>Recent chat</span>
+                            </label>
+                            <label class="settings-checkbox-row" for="dangan_psychetaxi_use_debate_history">
+                                <input id="dangan_psychetaxi_use_debate_history" type="checkbox" />
+                                <span>Debate history</span>
+                            </label>
+                            <span class="settings-check-name">Argument Armament</span>
+                            <label class="settings-checkbox-row" for="dangan_argumentarmament_use_recent_context">
+                                <input id="dangan_argumentarmament_use_recent_context" type="checkbox" />
+                                <span>Recent chat</span>
+                            </label>
+                            <label class="settings-checkbox-row" for="dangan_argumentarmament_use_debate_history">
+                                <input id="dangan_argumentarmament_use_debate_history" type="checkbox" />
+                                <span>Debate history</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                <div class="settings-group">
+                    <div class="settings-group-title">Minigame prompts</div>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT WHITE NOISE PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Placeholders: <code>{{statement}}</code>, <code>{{nameList}}</code></div>
+                            <textarea id="dangan_white_noise_prompt_template" class="settings-prompt-textarea" data-setting="whiteNoisePromptTemplate" data-template-key="whiteNoise" rows="11" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="whiteNoisePromptTemplate" data-template-key="whiteNoise">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT NON-STOP DEBATE PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Placeholders: <code>{{speakerName}}</code>, <code>{{debateMarker}}</code>, <code>{{sourceText}}</code>, <code>{{debateSoFarText}}</code>, <code>{{contextLines}}</code>, <code>{{sectionNumber}}</code>, <code>{{sectionsCount}}</code></div>
+                            <textarea id="dangan_nsd_prompt_template" class="settings-prompt-textarea" data-setting="nsdPromptTemplate" data-template-key="nsd" rows="18" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="nsdPromptTemplate" data-template-key="nsd">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT MASS PANIC DEBATE PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Placeholders: <code>{{scenarioNumber}}</code>, <code>{{scenarioCount}}</code>, <code>{{speakerList}}</code>, <code>{{weakColumnNumber}}</code>, <code>{{debateSoFarText}}</code>, <code>{{contextLines}}</code></div>
+                            <textarea id="dangan_mpd_prompt_template" class="settings-prompt-textarea" data-setting="mpdPromptTemplate" data-template-key="mpd" rows="17" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="mpdPromptTemplate" data-template-key="mpd">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT REBUTTAL SHOWDOWN PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Uses the Mass Panic Debates line source. Placeholders: <code>{{opponentName}}</code>, <code>{{playerName}}</code>, <code>{{evidenceList}}</code>, <code>{{contextLines}}</code></div>
+                            <textarea id="dangan_rs_prompt_template" class="settings-prompt-textarea" data-setting="rsPromptTemplate" data-template-key="rs" rows="17" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="rsPromptTemplate" data-template-key="rs">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT CLOSING ARGUMENT PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Writes the comic (JSON). Placeholders: <code>{{playerName}}</code>, <code>{{caseTruth}}</code>, <code>{{trialTopic}}</code>, <code>{{evidenceList}}</code>, <code>{{debateHistory}}</code>, <code>{{contextLines}}</code>, <code>{{castList}}</code></div>
+                            <textarea id="dangan_closing_prompt_template" class="settings-prompt-textarea" data-setting="closingArgumentPromptTemplate" data-template-key="closingArgument" rows="18" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="closingArgumentPromptTemplate" data-template-key="closingArgument">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT CLOSING ARGUMENT NOTE PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Shortens the explanation into the note the class gets. Placeholders: <code>{{playerName}}</code>, <code>{{text}}</code></div>
+                            <textarea id="dangan_closing_condense_prompt_template" class="settings-prompt-textarea" data-setting="closingCondensePromptTemplate" data-template-key="closingCondense" rows="8" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="closingCondensePromptTemplate" data-template-key="closingCondense">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT HANGMAN'S GAMBIT PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Writes the puzzle (QUESTION / ANSWER lines). Uses the Hangman's Gambit line source. Placeholders: <code>{{topic}}</code>, <code>{{goal}}</code>, <code>{{suspects}}</code>, <code>{{caseTruth}}</code>, <code>{{answerRules}}</code> (one word for V3, up to three for DR1 and DR2), <code>{{extraContext}}</code></div>
+                            <textarea id="dangan_hangman_prompt_template" class="settings-prompt-textarea" data-setting="hangmanPromptTemplate" data-template-key="hangman" rows="16" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="hangmanPromptTemplate" data-template-key="hangman">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT LOGIC DIVE PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Writes the Logic Dive's questions (QUESTION / ANSWER lines, the right answer marked with *). Uses the Logic Dive line source. Placeholders: <code>{{count}}</code>, <code>{{playerName}}</code>, <code>{{topic}}</code>, <code>{{goal}}</code>, <code>{{suspects}}</code>, <code>{{caseTruth}}</code>, <code>{{extraContext}}</code></div>
+                            <textarea id="dangan_logicdive_prompt_template" class="settings-prompt-textarea" data-setting="logicDivePromptTemplate" data-template-key="logicDive" rows="16" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="logicDivePromptTemplate" data-template-key="logicDive">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+                    <details class="settings-prompt-editor">
+                        <summary class="settings-prompt-summary">EDIT PSYCHE TAXI PROMPT</summary>
+                        <div class="settings-prompt-body">
+                            <div class="settings-prompt-help">Writes the Psyche Taxi's questions (QUESTION / ANSWER lines, the right answer marked with *). Uses the Psyche Taxi line source. Placeholders: <code>{{count}}</code>, <code>{{playerName}}</code>, <code>{{topic}}</code>, <code>{{goal}}</code>, <code>{{suspects}}</code>, <code>{{caseTruth}}</code>, <code>{{extraContext}}</code></div>
+                            <textarea id="dangan_psychetaxi_prompt_template" class="settings-prompt-textarea" data-setting="psycheTaxiPromptTemplate" data-template-key="psycheTaxi" rows="16" spellcheck="false"></textarea>
+                            <div class="settings-prompt-actions">
+                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="psycheTaxiPromptTemplate" data-template-key="psycheTaxi">RESET TO DEFAULT</button>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+                <div class="settings-group">
+                    <div class="settings-group-title">AI-started minigames</div>
+                    <div class="settings-item">
+                        <details class="settings-prompt-editor">
+                            <summary class="settings-prompt-summary">EDIT AI MINIGAME INSTRUCTIONS</summary>
+                            <div class="settings-prompt-body">
+                                <div class="settings-prompt-help">MINIGAMES (sent during Class Trials, once the cooldown has passed). <code>{{player}}</code> is your character</div>
+                                <textarea class="settings-prompt-textarea" data-setting="aiMinigamePromptTemplate" data-template-key="aiMinigames" rows="8" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="aiMinigamePromptTemplate" data-template-key="aiMinigames">RESET TO DEFAULT</button>
+                                </div>
+                                <div class="settings-prompt-help">REBUTTAL SHOWDOWN (sent for the one reply after you assert something). <code>{{player}}</code>, <code>{{assertion}}</code>, <code>{{cast}}</code> (who can object)</div>
+                                <textarea class="settings-prompt-textarea" data-setting="aiRebuttalPromptTemplate" data-template-key="aiRebuttal" rows="6" spellcheck="false"></textarea>
+                                <div class="settings-prompt-actions">
+                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="aiRebuttalPromptTemplate" data-template-key="aiRebuttal">RESET TO DEFAULT</button>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+                </div>
+                <div class="settings-group">
                     <div class="settings-group-title">Class Trial memory</div>
                     <div class="settings-item">
                         <div class="settings-text">
@@ -2028,23 +2380,6 @@
                             <option value="generic">Generic lines</option>
                             <option value="ai">AI-written</option>
                         </select>
-                    </div>
-                    <div class="settings-item">
-                        <details class="settings-prompt-editor">
-                            <summary class="settings-prompt-summary">EDIT AI MINIGAME INSTRUCTIONS</summary>
-                            <div class="settings-prompt-body">
-                                <div class="settings-prompt-help">MINIGAMES (sent during Class Trials, once the cooldown has passed). <code>{{player}}</code> is your character</div>
-                                <textarea class="settings-prompt-textarea" data-setting="aiMinigamePromptTemplate" data-template-key="aiMinigames" rows="8" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="aiMinigamePromptTemplate" data-template-key="aiMinigames">RESET TO DEFAULT</button>
-                                </div>
-                                <div class="settings-prompt-help">REBUTTAL SHOWDOWN (sent for the one reply after you assert something). <code>{{player}}</code>, <code>{{assertion}}</code>, <code>{{cast}}</code> (who can object)</div>
-                                <textarea class="settings-prompt-textarea" data-setting="aiRebuttalPromptTemplate" data-template-key="aiRebuttal" rows="6" spellcheck="false"></textarea>
-                                <div class="settings-prompt-actions">
-                                    <button type="button" class="settings-small-button settings-prompt-reset" data-setting="aiRebuttalPromptTemplate" data-template-key="aiRebuttal">RESET TO DEFAULT</button>
-                                </div>
-                            </div>
-                        </details>
                     </div>
                 </div>
                 <div class="settings-group">
@@ -2196,294 +2531,6 @@
                         </div>
                         <button type="button" class="settings-toggle" data-setting="pullInShot"></button>
                     </div>
-                </div>
-                <div class="settings-group">
-                    <div class="settings-group-title">Who writes the lines</div>
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_white_noise_line_source">White Noise</label>
-                        </div>
-                        <select id="dangan_white_noise_line_source" class="settings-select">
-                            <option value="default">Prewritten lines</option>
-                        <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_white_noise_profile" class="settings-select settings-profile-only is-hidden" aria-label="White noise connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_nsd_line_source">Non-Stop Debates</label>
-                        </div>
-                        <select id="dangan_nsd_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_nsd_profile" class="settings-select settings-profile-only is-hidden" aria-label="Non-stop debate connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_mpd_line_source">Mass Panic Debates</label>
-                        </div>
-                        <select id="dangan_mpd_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_mpd_profile" class="settings-select settings-profile-only is-hidden" aria-label="Mass panic debate connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_hangman_line_source">Hangman's Gambit</label>
-                        </div>
-                        <select id="dangan_hangman_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_hangman_profile" class="settings-select settings-profile-only is-hidden" aria-label="Hangman's gambit connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_qtime_line_source">Question Time</label>
-                        </div>
-                        <select id="dangan_qtime_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_qtime_profile" class="settings-select settings-profile-only is-hidden" aria-label="Question time connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_qtruth_line_source">Question Truth</label>
-                        </div>
-                        <select id="dangan_qtruth_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_qtruth_profile" class="settings-select settings-profile-only is-hidden" aria-label="Question truth connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_argumentarmament_line_source">Argument Armament</label>
-                        </div>
-                        <select id="dangan_argumentarmament_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_argumentarmament_profile" class="settings-select settings-profile-only is-hidden" aria-label="Argument armament connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_scrum_line_source">Scrum Debates</label>
-                        </div>
-                        <select id="dangan_scrum_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_scrum_profile" class="settings-select settings-profile-only is-hidden" aria-label="Scrum debate connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_mindmine_line_source">Mind Mine</label>
-                        </div>
-                        <select id="dangan_mindmine_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_mindmine_profile" class="settings-select settings-profile-only is-hidden" aria-label="Mind mine connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_logicdive_line_source">Logic Dive</label>
-                        </div>
-                        <select id="dangan_logicdive_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_logicdive_profile" class="settings-select settings-profile-only is-hidden" aria-label="Logic Dive connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_psychetaxi_line_source">Psyche Taxi</label>
-                        </div>
-                        <select id="dangan_psychetaxi_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_psychetaxi_profile" class="settings-select settings-profile-only is-hidden" aria-label="Psyche Taxi connection profile"></select>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <label class="settings-label" for="dangan_closing_line_source">Closing Argument</label>
-                        </div>
-                        <select id="dangan_closing_line_source" class="settings-select">
-                            <option value="main">Main API</option>
-                        <option value="openrouter">Secondary API (OpenRouter)</option>
-                        <option value="profile">Connection profile</option>
-                        </select>
-                        <select id="dangan_closing_profile" class="settings-select settings-profile-only is-hidden" aria-label="Closing argument connection profile"></select>
-                    </div>
-
-                    <div class="settings-group-footnote">Secondary API uses the OpenRouter model and key from the AI tab.</div>
-                </div>
-                <div class="settings-group">
-                    <div class="settings-group-title">Minigame context</div>
-                    <div class="settings-item settings-item-checks">
-                        <div class="settings-text">
-                            <div class="settings-note">What Question Time, Question Truth and Hangman's Gambit can read. Debate history comes from Non-Stop and Mass Panic Debates.</div>
-                        </div>
-                        <div class="settings-check-grid">
-                            <span class="settings-check-head"></span><span class="settings-check-head">Recent chat</span><span class="settings-check-head">Debate history</span>
-                            <span class="settings-check-name">Question Time</span>
-                            <label class="settings-checkbox-row" for="dangan_qtime_use_recent_context">
-                                <input id="dangan_qtime_use_recent_context" type="checkbox" />
-                                <span>Recent chat</span>
-                            </label>
-                            <label class="settings-checkbox-row" for="dangan_qtime_use_debate_history">
-                                <input id="dangan_qtime_use_debate_history" type="checkbox" />
-                                <span>Debate history</span>
-                            </label>
-                            <span class="settings-check-name">Question Truth</span>
-                            <label class="settings-checkbox-row" for="dangan_qtruth_use_recent_context">
-                                <input id="dangan_qtruth_use_recent_context" type="checkbox" />
-                                <span>Recent chat</span>
-                            </label>
-                            <label class="settings-checkbox-row" for="dangan_qtruth_use_debate_history">
-                                <input id="dangan_qtruth_use_debate_history" type="checkbox" />
-                                <span>Debate history</span>
-                            </label>
-                            <span class="settings-check-name">Hangman's Gambit</span>
-                            <label class="settings-checkbox-row" for="dangan_hangman_use_recent_context">
-                                <input id="dangan_hangman_use_recent_context" type="checkbox" />
-                                <span>Recent chat</span>
-                            </label>
-                            <label class="settings-checkbox-row" for="dangan_hangman_use_debate_history">
-                                <input id="dangan_hangman_use_debate_history" type="checkbox" />
-                                <span>Debate history</span>
-                            </label>
-                        </div>
-                    </div>
-                </div>
-                <div class="settings-group">
-                    <div class="settings-group-title">Prompts</div>
-
-                    <details class="settings-prompt-editor">
-                        <summary class="settings-prompt-summary">EDIT WHITE NOISE PROMPT</summary>
-                        <div class="settings-prompt-body">
-                            <div class="settings-prompt-help">Placeholders: <code>{{statement}}</code>, <code>{{nameList}}</code></div>
-                            <textarea id="dangan_white_noise_prompt_template" class="settings-prompt-textarea" data-setting="whiteNoisePromptTemplate" data-template-key="whiteNoise" rows="11" spellcheck="false"></textarea>
-                            <div class="settings-prompt-actions">
-                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="whiteNoisePromptTemplate" data-template-key="whiteNoise">RESET TO DEFAULT</button>
-                            </div>
-                        </div>
-                    </details>
-
-                    <details class="settings-prompt-editor">
-                        <summary class="settings-prompt-summary">EDIT NON-STOP DEBATE PROMPT</summary>
-                        <div class="settings-prompt-body">
-                            <div class="settings-prompt-help">Placeholders: <code>{{speakerName}}</code>, <code>{{debateMarker}}</code>, <code>{{sourceText}}</code>, <code>{{debateSoFarText}}</code>, <code>{{contextLines}}</code>, <code>{{sectionNumber}}</code>, <code>{{sectionsCount}}</code></div>
-                            <textarea id="dangan_nsd_prompt_template" class="settings-prompt-textarea" data-setting="nsdPromptTemplate" data-template-key="nsd" rows="18" spellcheck="false"></textarea>
-                            <div class="settings-prompt-actions">
-                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="nsdPromptTemplate" data-template-key="nsd">RESET TO DEFAULT</button>
-                            </div>
-                        </div>
-                    </details>
-
-                    <details class="settings-prompt-editor">
-                        <summary class="settings-prompt-summary">EDIT MASS PANIC DEBATE PROMPT</summary>
-                        <div class="settings-prompt-body">
-                            <div class="settings-prompt-help">Placeholders: <code>{{scenarioNumber}}</code>, <code>{{scenarioCount}}</code>, <code>{{speakerList}}</code>, <code>{{weakColumnNumber}}</code>, <code>{{debateSoFarText}}</code>, <code>{{contextLines}}</code></div>
-                            <textarea id="dangan_mpd_prompt_template" class="settings-prompt-textarea" data-setting="mpdPromptTemplate" data-template-key="mpd" rows="17" spellcheck="false"></textarea>
-                            <div class="settings-prompt-actions">
-                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="mpdPromptTemplate" data-template-key="mpd">RESET TO DEFAULT</button>
-                            </div>
-                        </div>
-                    </details>
-
-                    <details class="settings-prompt-editor">
-                        <summary class="settings-prompt-summary">EDIT REBUTTAL SHOWDOWN PROMPT</summary>
-                        <div class="settings-prompt-body">
-                            <div class="settings-prompt-help">Uses the Mass Panic Debates line source. Placeholders: <code>{{opponentName}}</code>, <code>{{playerName}}</code>, <code>{{evidenceList}}</code>, <code>{{contextLines}}</code></div>
-                            <textarea id="dangan_rs_prompt_template" class="settings-prompt-textarea" data-setting="rsPromptTemplate" data-template-key="rs" rows="17" spellcheck="false"></textarea>
-                            <div class="settings-prompt-actions">
-                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="rsPromptTemplate" data-template-key="rs">RESET TO DEFAULT</button>
-                            </div>
-                        </div>
-                    </details>
-
-                    <details class="settings-prompt-editor">
-                        <summary class="settings-prompt-summary">EDIT CLOSING ARGUMENT PROMPT</summary>
-                        <div class="settings-prompt-body">
-                            <div class="settings-prompt-help">Writes the comic (JSON). Placeholders: <code>{{playerName}}</code>, <code>{{caseTruth}}</code>, <code>{{trialTopic}}</code>, <code>{{evidenceList}}</code>, <code>{{debateHistory}}</code>, <code>{{contextLines}}</code>, <code>{{castList}}</code></div>
-                            <textarea id="dangan_closing_prompt_template" class="settings-prompt-textarea" data-setting="closingArgumentPromptTemplate" data-template-key="closingArgument" rows="18" spellcheck="false"></textarea>
-                            <div class="settings-prompt-actions">
-                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="closingArgumentPromptTemplate" data-template-key="closingArgument">RESET TO DEFAULT</button>
-                            </div>
-                        </div>
-                    </details>
-
-                    <details class="settings-prompt-editor">
-                        <summary class="settings-prompt-summary">EDIT CLOSING ARGUMENT NOTE PROMPT</summary>
-                        <div class="settings-prompt-body">
-                            <div class="settings-prompt-help">Shortens the explanation into the note the class gets. Placeholders: <code>{{playerName}}</code>, <code>{{text}}</code></div>
-                            <textarea id="dangan_closing_condense_prompt_template" class="settings-prompt-textarea" data-setting="closingCondensePromptTemplate" data-template-key="closingCondense" rows="8" spellcheck="false"></textarea>
-                            <div class="settings-prompt-actions">
-                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="closingCondensePromptTemplate" data-template-key="closingCondense">RESET TO DEFAULT</button>
-                            </div>
-                        </div>
-                    </details>
-
-                    <details class="settings-prompt-editor">
-                        <summary class="settings-prompt-summary">EDIT HANGMAN'S GAMBIT PROMPT</summary>
-                        <div class="settings-prompt-body">
-                            <div class="settings-prompt-help">Writes the puzzle (QUESTION / ANSWER lines). Uses the Hangman's Gambit line source. Placeholders: <code>{{topic}}</code>, <code>{{goal}}</code>, <code>{{suspects}}</code>, <code>{{caseTruth}}</code>, <code>{{answerRules}}</code> (one word for V3, up to three for DR1 and DR2), <code>{{extraContext}}</code></div>
-                            <textarea id="dangan_hangman_prompt_template" class="settings-prompt-textarea" data-setting="hangmanPromptTemplate" data-template-key="hangman" rows="16" spellcheck="false"></textarea>
-                            <div class="settings-prompt-actions">
-                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="hangmanPromptTemplate" data-template-key="hangman">RESET TO DEFAULT</button>
-                            </div>
-                        </div>
-                    </details>
-
-                    <details class="settings-prompt-editor">
-                        <summary class="settings-prompt-summary">EDIT LOGIC DIVE PROMPT</summary>
-                        <div class="settings-prompt-body">
-                            <div class="settings-prompt-help">Writes the Logic Dive's questions (QUESTION / ANSWER lines, the right answer marked with *). Uses the Logic Dive line source. Placeholders: <code>{{count}}</code>, <code>{{playerName}}</code>, <code>{{topic}}</code>, <code>{{goal}}</code>, <code>{{suspects}}</code>, <code>{{caseTruth}}</code>, <code>{{extraContext}}</code></div>
-                            <textarea id="dangan_logicdive_prompt_template" class="settings-prompt-textarea" data-setting="logicDivePromptTemplate" data-template-key="logicDive" rows="16" spellcheck="false"></textarea>
-                            <div class="settings-prompt-actions">
-                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="logicDivePromptTemplate" data-template-key="logicDive">RESET TO DEFAULT</button>
-                            </div>
-                        </div>
-                    </details>
-                    <details class="settings-prompt-editor">
-                        <summary class="settings-prompt-summary">EDIT PSYCHE TAXI PROMPT</summary>
-                        <div class="settings-prompt-body">
-                            <div class="settings-prompt-help">Writes the Psyche Taxi's questions (QUESTION / ANSWER lines, the right answer marked with *). Uses the Psyche Taxi line source. Placeholders: <code>{{count}}</code>, <code>{{playerName}}</code>, <code>{{topic}}</code>, <code>{{goal}}</code>, <code>{{suspects}}</code>, <code>{{caseTruth}}</code>, <code>{{extraContext}}</code></div>
-                            <textarea id="dangan_psychetaxi_prompt_template" class="settings-prompt-textarea" data-setting="psycheTaxiPromptTemplate" data-template-key="psycheTaxi" rows="16" spellcheck="false"></textarea>
-                            <div class="settings-prompt-actions">
-                                <button type="button" class="settings-small-button settings-prompt-reset" data-setting="psycheTaxiPromptTemplate" data-template-key="psycheTaxi">RESET TO DEFAULT</button>
-                            </div>
-                        </div>
-                    </details>
                 </div>
             </section>
 

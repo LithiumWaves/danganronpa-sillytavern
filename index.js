@@ -306,6 +306,37 @@ function getDanganExtensionPromptText(promptKey) {
     return "";
 }
 
+// Settings → AI → Minigame context: [checkbox id, setting key].
+const MINIGAME_CONTEXT_CHECKBOXES = [
+    ["dangan_qtime_use_recent_context", "questionTimeUseRecentContext"],
+    ["dangan_qtime_use_debate_history", "questionTimeUseDebateHistory"],
+    ["dangan_qtruth_use_recent_context", "questionTruthUseRecentContext"],
+    ["dangan_qtruth_use_debate_history", "questionTruthUseDebateHistory"],
+    ["dangan_hangman_use_recent_context", "hangmansGambitUseRecentContext"],
+    ["dangan_hangman_use_debate_history", "hangmansGambitUseDebateHistory"],
+    ["dangan_mindmine_use_recent_context", "mindMineUseRecentContext"],
+    ["dangan_mindmine_use_debate_history", "mindMineUseDebateHistory"],
+    ["dangan_logicdive_use_recent_context", "logicDiveUseRecentContext"],
+    ["dangan_logicdive_use_debate_history", "logicDiveUseDebateHistory"],
+    ["dangan_psychetaxi_use_recent_context", "psycheTaxiUseRecentContext"],
+    ["dangan_psychetaxi_use_debate_history", "psycheTaxiUseDebateHistory"],
+    ["dangan_argumentarmament_use_recent_context", "argumentArmamentUseRecentContext"],
+    ["dangan_argumentarmament_use_debate_history", "argumentArmamentUseDebateHistory"],
+];
+
+// The DEBATE HISTORY / RECENT CHAT CONTEXT blocks a minigame's prompt gets,
+// per its Minigame context checkboxes. prefix: "hangmansGambit", "mindMine"...
+function minigameExtraContext(prefix) {
+    const blocks = [];
+    if (getMonopadSetting(`${prefix}UseDebateHistory`) === true) {
+        blocks.push(`DEBATE HISTORY\n${getDanganExtensionPromptText('dangan_debate_history') || 'NONE'}`);
+    }
+    if (getMonopadSetting(`${prefix}UseRecentContext`) === true) {
+        blocks.push(`RECENT CHAT CONTEXT\n${buildRecentChatContextLines(14) || 'NONE'}`);
+    }
+    return blocks.length ? `\n\n${blocks.join('\n\n')}` : '';
+}
+
 function buildRecentChatContextLines(maxLines = 14) {
     const htmlDecodeBuffer = document.createElement("div");
     const toPlainText = (value) => {
@@ -10775,9 +10806,9 @@ function syncMarkerPrompts() {
         notify({
             tone: "warn",
             title: "MARKER RULES TWICE",
-            message: "Your preset also has V3C marker instructions, and the extension now sends them too. Remove them from the preset, or turn off AI INSTRUCTIONS in Settings → Gameplay.",
-            actionLabel: "OPEN GAMEPLAY",
-            onAction: () => openMonopadTab("settings", { section: "gameplay" }),
+            message: "Your preset also has V3C marker instructions, and the extension now sends them too. Remove them from the preset, or turn off AI INSTRUCTIONS in Settings → AI.",
+            actionLabel: "OPEN AI SETTINGS",
+            onAction: () => openMonopadTab("settings", { section: "ai" }),
             durationMs: 15000,
         });
     }
@@ -14239,34 +14270,9 @@ function applySettingsTabUI() {
         closingRepliesInput.value = String(tab.closingNoteReplies ?? defaultSettings.closingNoteReplies);
     }
 
-    const qtimeRecentCheckbox = document.getElementById("dangan_qtime_use_recent_context");
-    if (qtimeRecentCheckbox) {
-        qtimeRecentCheckbox.checked = tab.questionTimeUseRecentContext ?? defaultSettings.questionTimeUseRecentContext;
-    }
-
-    const qtimeDebateCheckbox = document.getElementById("dangan_qtime_use_debate_history");
-    if (qtimeDebateCheckbox) {
-        qtimeDebateCheckbox.checked = tab.questionTimeUseDebateHistory ?? defaultSettings.questionTimeUseDebateHistory;
-    }
-
-    const qtruthRecentCheckbox = document.getElementById("dangan_qtruth_use_recent_context");
-    if (qtruthRecentCheckbox) {
-        qtruthRecentCheckbox.checked = tab.questionTruthUseRecentContext ?? defaultSettings.questionTruthUseRecentContext;
-    }
-
-    const qtruthDebateCheckbox = document.getElementById("dangan_qtruth_use_debate_history");
-    if (qtruthDebateCheckbox) {
-        qtruthDebateCheckbox.checked = tab.questionTruthUseDebateHistory ?? defaultSettings.questionTruthUseDebateHistory;
-    }
-
-    const hangmanRecentCheckbox = document.getElementById("dangan_hangman_use_recent_context");
-    if (hangmanRecentCheckbox) {
-        hangmanRecentCheckbox.checked = tab.hangmansGambitUseRecentContext ?? defaultSettings.hangmansGambitUseRecentContext;
-    }
-
-    const hangmanDebateCheckbox = document.getElementById("dangan_hangman_use_debate_history");
-    if (hangmanDebateCheckbox) {
-        hangmanDebateCheckbox.checked = tab.hangmansGambitUseDebateHistory ?? defaultSettings.hangmansGambitUseDebateHistory;
+    for (const [id, key] of MINIGAME_CONTEXT_CHECKBOXES) {
+        const box = document.getElementById(id);
+        if (box) box.checked = tab[key] ?? defaultSettings[key];
     }
 
     document.querySelectorAll(".settings-prompt-textarea").forEach((el) => {
@@ -17219,29 +17225,11 @@ $(".monopad-icon").on("mouseenter", function () {
             mapPanelController?.handleSettingsChanged?.();
         });
 
-        $("#dangan_qtime_use_recent_context").on("change", function () {
-            setMonopadSetting("questionTimeUseRecentContext", this.checked);
-        });
-
-        $("#dangan_qtime_use_debate_history").on("change", function () {
-            setMonopadSetting("questionTimeUseDebateHistory", this.checked);
-        });
-
-        $("#dangan_qtruth_use_recent_context").on("change", function () {
-            setMonopadSetting("questionTruthUseRecentContext", this.checked);
-        });
-
-        $("#dangan_qtruth_use_debate_history").on("change", function () {
-            setMonopadSetting("questionTruthUseDebateHistory", this.checked);
-        });
-
-        $("#dangan_hangman_use_recent_context").on("change", function () {
-            setMonopadSetting("hangmansGambitUseRecentContext", this.checked);
-        });
-
-        $("#dangan_hangman_use_debate_history").on("change", function () {
-            setMonopadSetting("hangmansGambitUseDebateHistory", this.checked);
-        });
+        for (const [id, key] of MINIGAME_CONTEXT_CHECKBOXES) {
+            $(`#${id}`).on("change", function () {
+                setMonopadSetting(key, this.checked);
+            });
+        }
 
         $(document).on("input change blur", ".settings-prompt-textarea", function () {
             const settingKey = this.dataset.setting;
@@ -18103,7 +18091,7 @@ TRIAL CONTEXT
 Topic: ${topic}
 Goal: ${goal}
 Suspects: ${suspects}
-Accused (AA opponent): ${enemy}${caseTruthFor('argumentArmament', { opponent: enemy })}
+Accused (AA opponent): ${enemy}${caseTruthFor('argumentArmament', { opponent: enemy })}${minigameExtraContext('argumentArmament')}
 
 The minigame works like this:
 1. ${enemy} shouts defensive STATEMENTS while the player attacks. The player breaks each statement in turn.
@@ -18588,19 +18576,13 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                     const goal     = String(ctx.goal  || '').trim() || 'find the culprit';
                     const suspects = (Array.isArray(ctx.suspects) ? ctx.suspects : [])
                         .map(s => s?.name).filter(Boolean).join(', ') || 'unknown';
-                    const extra = [];
-                    if (getMonopadSetting('hangmansGambitUseDebateHistory') === true) {
-                        extra.push(`DEBATE HISTORY\n${getDanganExtensionPromptText('dangan_debate_history') || 'NONE'}`);
-                    }
-                    if (getMonopadSetting('hangmansGambitUseRecentContext') === true) {
-                        extra.push(`RECENT CHAT CONTEXT\n${buildRecentChatContextLines(14) || 'NONE'}`);
-                    }
+                    const extra = minigameExtraContext('logicDive');
                     const prompt = renderClosingTemplate(logicDivePromptTemplate(), {
                         count: 3,
                         playerName: getActivePersonaName?.() || 'the player',
                         topic, goal, suspects,
                         caseTruth: caseTruthFor('logicDive'),
-                        extraContext: (extra.length ? `\n\n${extra.join('\n\n')}` : '') + aiMinigameFocusBlock(focus),
+                        extraContext: extra + aiMinigameFocusBlock(focus),
                     });
                     questions = await generateDiveQuestions("logicDiveLineSource", prompt, 3, 'Logic Dive');
                 } catch (err) {
@@ -18640,19 +18622,13 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
                     const goal     = String(ctx.goal  || '').trim() || 'find the culprit';
                     const suspects = (Array.isArray(ctx.suspects) ? ctx.suspects : [])
                         .map(s => s?.name).filter(Boolean).join(', ') || 'unknown';
-                    const extra = [];
-                    if (getMonopadSetting('hangmansGambitUseDebateHistory') === true) {
-                        extra.push(`DEBATE HISTORY\n${getDanganExtensionPromptText('dangan_debate_history') || 'NONE'}`);
-                    }
-                    if (getMonopadSetting('hangmansGambitUseRecentContext') === true) {
-                        extra.push(`RECENT CHAT CONTEXT\n${buildRecentChatContextLines(14) || 'NONE'}`);
-                    }
+                    const extra = minigameExtraContext('psycheTaxi');
                     const prompt = renderClosingTemplate(psycheTaxiPromptTemplate(), {
                         count: 3,
                         playerName: getActivePersonaName?.() || 'the player',
                         topic, goal, suspects,
                         caseTruth: caseTruthFor('psycheTaxi'),
-                        extraContext: (extra.length ? `\n\n${extra.join('\n\n')}` : '') + aiMinigameFocusBlock(focus),
+                        extraContext: extra + aiMinigameFocusBlock(focus),
                     });
                     questions = await generateDiveQuestions("psycheTaxiLineSource", prompt, 4, 'Psyche Taxi');
                 } catch (err) {
@@ -18711,7 +18687,7 @@ TIME: <whole-second integer, minimum 60, maximum 180>${qtruthExtraContextBlocks}
 TRIAL CONTEXT
 Topic: ${topic}
 Goal: ${goal}
-Suspects: ${suspectsList}${bulletsBlock}${caseTruthFor('mindMine')}
+Suspects: ${suspectsList}${bulletsBlock}${caseTruthFor('mindMine')}${minigameExtraContext('mindMine')}
 
 Produce THREE distinct, plausible STATEMENTS about the case. Each statement must:
 - Be a complete, declarative sentence — NOT a question and NOT prefixed with a label.
