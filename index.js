@@ -20681,7 +20681,16 @@ function applyExpressionPickerSprite(target, path, stem) {
             try { triggerVfxOnElement(expression, img); } catch { /* ignore */ }
         }
     }
-    if (!onOverworld && getExpressionPickerView() === 'overworld') overworldSceneController?.render?.();
+    // 3D: the figures are textures made from the overworld's sprite list,
+    // and the Talk screen has its own pictures; both take the pick.
+    if (room3dLayer?.isActive?.()) {
+        const key = normalizeName(target.name || '');
+        for (const el of document.querySelectorAll('#dangan-overworld .dangan-ow-sprite')) {
+            if (normalizeName(el.dataset.name || '') !== key || !el.dataset.key) continue;
+            for (const img of document.querySelectorAll(`#dangan-r3d-talk img[data-key="${CSS.escape(el.dataset.key)}"]`)) img.src = path;
+        }
+        overworldSceneController?.render?.();
+    } else if (!onOverworld && getExpressionPickerView() === 'overworld') overworldSceneController?.render?.();
 }
 
 // Settings → Customize → Automatic expressions. Off: sprites only change

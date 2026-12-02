@@ -1333,7 +1333,7 @@ export function createRoom3d(deps) {
     // While editing, the cursor stays free and dragging turns the view.
     const isLocked = () => !!layer && document.pointerLockElement === layer;
 
-    const NOT_SCENE = 'button, a, input, textarea, select, label, [contenteditable], [role="button"], #top-bar, #top-settings-holder, #sheld, #send_form, #dangan_monopad_panel, #dangan-room3d-ui, #dangan-examine, .popup, dialog, .dangan-ow-room-btn';
+    const NOT_SCENE = 'button, a, input, textarea, select, label, [contenteditable], [role="button"], #dangan-expr-picker, #top-bar, #top-settings-holder, #sheld, #send_form, #dangan_monopad_panel, #dangan-room3d-ui, #dangan-examine, .popup, dialog, .dangan-ow-room-btn';
     function isSceneTarget(t) {
         if (!t || !layer) return false;
         if (t === layer || layer.contains(t)) return true;
@@ -1346,7 +1346,7 @@ export function createRoom3d(deps) {
     function blockers() {
         // The Leave prompt and the Talk menu keep the mouse: the room's own
         // cursor (or, in hallways, the mouse moving up/down) works them.
-        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open], #dangan-r3d-pause, .dangan-grab-modal, #dangan-diorama')
+        return !!document.querySelector('#dangan-examine, #dangan_monopad_panel.open, .popup:not([hidden]), dialog[open], #dangan-r3d-pause, .dangan-grab-modal, #dangan-diorama, #dangan-expr-picker.open')
             || isTyping(document.activeElement);
     }
 
