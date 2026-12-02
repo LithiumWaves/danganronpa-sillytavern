@@ -229,6 +229,7 @@ export function createRoom3d(deps) {
     function dispose() {
         if (disposed) return;
         if (talk) endTalk();
+        document.body.classList.remove('dangan-r3d-examining');
         if (editing) { editing = false; try { deps.onEditChange?.(false); } catch { /* ignore */ } }
         disposed = true;
         cancelAnimationFrame(rafId);
@@ -2537,6 +2538,9 @@ export function createRoom3d(deps) {
     async function examineSpotAt(sp, x, y) {
         if (examining || flying || talk) return;
         examining = true;
+        // The mouse comes free for the dialogue box; EDIT 3D and the
+        // "click to look around" note stay hidden until the examining ends.
+        document.body.classList.add('dangan-r3d-examining');
         try {
             await flyQuestion(x, y);
             // The narration shows in the dialogue box, which needs the mouse.
@@ -2548,6 +2552,7 @@ export function createRoom3d(deps) {
             console.warn('[3D rooms] examine', err);
         } finally {
             examining = false;
+            document.body.classList.remove('dangan-r3d-examining');
         }
     }
 

@@ -664,6 +664,9 @@ body.dangan-r3d-locked #top-settings-holder { opacity: 0 !important; pointer-eve
 .dangan-r3d-edit-btn:hover::before, .dangan-r3d-edit-btn:focus-visible::before { background: #1a1400; }
 body.dangan-r3d-room .dangan-r3d-edit-btn { left: calc(max(12px, 1.5vh) + max(110px, 17vh)); }
 body.dangan-r3d-locked .dangan-r3d-edit-btn { display: none !important; }
+/* Examining frees the mouse for the dialogue box; the chrome stays away. */
+body.dangan-r3d-examining .dangan-r3d-edit-btn,
+body.dangan-r3d-examining .dangan-r3d-free { display: none !important; }
 
 /* The Monopad's floating button steps aside while exploring in 3D; its key
    still opens it. */
