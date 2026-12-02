@@ -232,39 +232,98 @@
     text-align: center;
 }
 
-/* "Leave the area?" */
+/* "Leave the area?" (R in a room): the Talk menu's slanted plates, low in
+   the middle. Coloured like the VN box: the skin's accent, which turns with
+   the time of day and phase as the box does (night blue/green,
+   investigation pink); the original box falls back on the phase HUD's. */
+.dangan-r3d-leave,
+#dangan-r3d-talkmenu {
+    --r3d-menu-accent: var(--dangan-vn-skin-accent, var(--dangan-phase-accent, var(--r3d-red)));
+    --r3d-menu-ink: #141414;
+    --r3d-menu-plate: var(--dangan-vn-skin-bar, rgba(14, 14, 16, 0.92));
+}
 .dangan-r3d-leave {
     position: fixed;
     left: 50%;
-    bottom: 12vh;
+    bottom: 14vh;
     transform: translateX(-50%);
-    width: min(560px, calc(100vw - 32px));
-    padding: 14px 18px;
-    border-radius: 6px;
-    background: rgba(12, 12, 16, 0.9);
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: max(6px, 1vh);
     pointer-events: auto;
+    filter: drop-shadow(0 0.6vh 1.4vh rgba(0, 0, 0, 0.6));
+    animation: dangan-r3d-leave-in 0.2s ease-out both;
+}
+@keyframes dangan-r3d-leave-in { from { opacity: 0; transform: translate(-50%, 1.5vh); } }
+.dangan-r3d-leave-q {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0.8vh 4.2vh 1vh;
+    background:
+        repeating-linear-gradient(-55deg, rgba(255, 255, 255, 0.04) 0 0.8vh, transparent 0.8vh 1.6vh),
+        var(--r3d-menu-plate);
+    border-bottom: max(3px, 0.5vh) solid var(--r3d-menu-accent);
+    clip-path: polygon(2vh 0, calc(100% - 2vh) 0, 100% 100%, 0 100%);
+}
+.dangan-r3d-leave-kicker {
+    color: var(--r3d-menu-accent);
+    font: 700 max(10px, 1.5vh) / 1.2 var(--r3d-ui-font);
+    letter-spacing: 0.32em;
+    text-transform: uppercase;
+}
+.dangan-r3d-leave-title {
+    color: #fff;
+    font: 700 max(18px, 3.4vh) / 1.1 var(--r3d-ui-font);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+.dangan-r3d-leave-opts { display: flex; gap: max(8px, 1.4vh); }
+.dangan-r3d-leave-opts button {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-}
-.dangan-r3d-leave-q { color: #7dff8a; font-weight: 700; }
-.dangan-r3d-leave-opts { display: flex; gap: 8px; }
-.dangan-r3d-leave-opts button {
-    min-width: 90px;
-    padding: 6px 14px;
+    gap: 1.3vh;
+    min-width: max(130px, 20vh);
+    height: max(34px, 5.6vh);
+    padding: 0 3vh 0 0;
     border: 0;
-    border-radius: 3px;
-    background: #2a2a2a;
-    color: #fff;
-    font-weight: 700;
+    border-radius: 0;
+    background:
+        radial-gradient(circle, rgba(255, 255, 255, 0.07) 1px, transparent 1.4px) 0 0 / 0.7vh 0.7vh,
+        var(--r3d-menu-plate);
+    color: #f4f4f4;
     cursor: pointer;
+    clip-path: polygon(0 0, 100% 0, calc(100% - 2.2vh) 100%, 0 100%);
+    box-shadow: inset 0 -0.35vh 0 color-mix(in srgb, var(--r3d-menu-accent) 60%, transparent);
+    animation: dangan-r3d-leave-in 0.24s cubic-bezier(.2, .9, .3, 1.15) both;
+    animation-delay: calc(var(--i, 0) * 0.05s);
+    transition: background 0.12s ease, color 0.12s ease, transform 0.14s ease;
 }
-.dangan-r3d-leave-opts button:hover,
-.dangan-r3d-leave-opts button:focus-visible { background: var(--r3d-gold); color: #1a1400; outline: none; }
+.dangan-r3d-leave-key {
+    display: grid;
+    place-items: center;
+    align-self: stretch;
+    width: max(32px, 5.6vh);
+    background: var(--r3d-menu-accent);
+    color: var(--r3d-menu-ink);
+    font: 700 max(13px, 2.3vh) / 1 var(--r3d-ui-font);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 1.2vh) 100%, 0 100%);
+}
+.dangan-r3d-leave-label {
+    font: 700 max(15px, 2.7vh) / 1 var(--r3d-ui-font);
+    letter-spacing: 0.16em;
+}
+.dangan-r3d-leave-opts button.is-sel {
+    background:
+        repeating-linear-gradient(-55deg, rgba(255, 255, 255, 0.14) 0 0.7vh, transparent 0.7vh 1.6vh),
+        var(--r3d-menu-accent);
+    color: var(--r3d-menu-ink);
+    transform: translateY(-0.5vh);
+    box-shadow: inset 0 -0.35vh 0 #fff;
+}
+.dangan-r3d-leave-opts button.is-sel .dangan-r3d-leave-key { background: var(--r3d-menu-ink); color: var(--r3d-menu-accent); }
+.dangan-r3d-leave-opts button:focus-visible { outline: none; }
 
 /* Hallway door prompt */
 .dangan-r3d-door.is-active { border-color: var(--r3d-gold); color: var(--r3d-gold); }
@@ -727,8 +786,9 @@ body.dangan-r3d-hallway #dangan_monopad_button { display: none !important; }
 }
 
 /* TALK / GIFT / TAG ALONG: Danganronpa choice bars sliding out from the
-   person's side (after the "?" flies in). Black slanted plates with a red
-   stripe and an index number; the chosen one turns Monokuma red. Arrows or
+   person's side (after the "?" flies in). Dark slanted plates with a stripe
+   and an index number in the VN box's accent (see "Leave the area?"
+   above); the chosen one fills with it. Arrows or
    the mouse move, Enter or a click picks, Esc closes. */
 #dangan-r3d-talkmenu,
 #dangan-r3d-talkmenu.is-closing {
@@ -748,11 +808,11 @@ body.dangan-r3d-hallway #dangan_monopad_button { display: none !important; }
     margin-bottom: 0.3vh;
     padding: 0.5vh 2.6vh 0.5vh 1.4vh;
     background: repeating-linear-gradient(-55deg, #111 0 0.8vh, #1b1b1b 0.8vh 1.6vh);
-    border-left: max(3px, 0.6vh) solid var(--r3d-red);
+    border-left: max(3px, 0.6vh) solid var(--r3d-menu-accent);
     clip-path: polygon(0 0, 100% 0, calc(100% - 1.8vh) 100%, 0 100%);
     animation: dangan-r3d-menu-slide 0.22s ease-out both;
 }
-#dangan-r3d-talkmenu.is-left .dangan-r3d-talkmenu-name { align-self: flex-end; padding: 0.5vh 1.4vh 0.5vh 2.6vh; border-left: 0; border-right: max(3px, 0.6vh) solid var(--r3d-red); clip-path: polygon(1.8vh 0, 100% 0, 100% 100%, 0 100%); }
+#dangan-r3d-talkmenu.is-left .dangan-r3d-talkmenu-name { align-self: flex-end; padding: 0.5vh 1.4vh 0.5vh 2.6vh; border-left: 0; border-right: max(3px, 0.6vh) solid var(--r3d-menu-accent); clip-path: polygon(1.8vh 0, 100% 0, 100% 100%, 0 100%); }
 .dangan-r3d-talkmenu-name span {
     color: #fff;
     font: 700 max(14px, 2.8vh) / 1.1 var(--r3d-ui-font);
@@ -770,11 +830,11 @@ body.dangan-r3d-hallway #dangan_monopad_button { display: none !important; }
     border-radius: 0;
     background:
         radial-gradient(circle, rgba(255, 255, 255, 0.07) 1px, transparent 1.4px) 0 0 / 0.7vh 0.7vh,
-        linear-gradient(90deg, #0d0d0f, #171719 70%, #0d0d0f);
+        var(--r3d-menu-plate);
     color: #f4f4f4;
     cursor: pointer;
     clip-path: polygon(0 0, 100% 0, calc(100% - 2.2vh) 100%, 0 100%);
-    box-shadow: inset 0 -0.35vh 0 rgba(224, 16, 58, 0.55);
+    box-shadow: inset 0 -0.35vh 0 color-mix(in srgb, var(--r3d-menu-accent) 60%, transparent);
     animation: dangan-r3d-menu-slide 0.26s cubic-bezier(.2, .9, .3, 1.15) both;
     animation-delay: calc(var(--i, 0) * 0.05s + 0.04s);
     transition: background 0.12s ease, color 0.12s ease, transform 0.14s ease;
@@ -785,8 +845,8 @@ body.dangan-r3d-hallway #dangan_monopad_button { display: none !important; }
     place-items: center;
     align-self: stretch;
     width: max(34px, 6vh);
-    background: var(--r3d-red);
-    color: #fff;
+    background: var(--r3d-menu-accent);
+    color: var(--r3d-menu-ink);
     font: 700 max(13px, 2.4vh) / 1 var(--r3d-ui-font);
     clip-path: polygon(0 0, 100% 0, calc(100% - 1.2vh) 100%, 0 100%);
 }
@@ -807,13 +867,13 @@ body.dangan-r3d-hallway #dangan_monopad_button { display: none !important; }
 #dangan-r3d-talkmenu button.is-sel {
     background:
         repeating-linear-gradient(-55deg, rgba(255, 255, 255, 0.08) 0 0.7vh, transparent 0.7vh 1.6vh),
-        linear-gradient(90deg, #c4002f, var(--r3d-red) 60%, #ff3d6a);
-    color: #fff;
+        var(--r3d-menu-accent);
+    color: var(--r3d-menu-ink);
     transform: translateX(1.6vh);
     box-shadow: inset 0 -0.35vh 0 #fff;
 }
 #dangan-r3d-talkmenu.is-left button.is-sel { transform: translateX(-1.6vh); }
-#dangan-r3d-talkmenu button.is-sel .dangan-r3d-talkmenu-num { background: #fff; color: var(--r3d-red); }
+#dangan-r3d-talkmenu button.is-sel .dangan-r3d-talkmenu-num { background: var(--r3d-menu-ink); color: var(--r3d-menu-accent); }
 #dangan-r3d-talkmenu button:focus-visible { outline: none; }
 @keyframes dangan-r3d-menu-slide { from { opacity: 0; transform: translateX(-5vh); } }
 #dangan-r3d-talkmenu.is-left .dangan-r3d-talkmenu-name,

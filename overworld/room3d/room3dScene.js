@@ -1466,6 +1466,8 @@ export function createRoom3d(deps) {
         const sprite = vHover?.closest?.('.dangan-ow-sprite');
         let target = sprite ? { kind: 'person', id: sprite.dataset.key, label: spriteName(sprite) } : null;
         const onButton = !!vHover?.closest?.('button, [role="button"]');
+        const leaveBtn = vHover?.closest?.('.dangan-r3d-leave button[data-a]');
+        if (leaveBtn && !leaveBtn.classList.contains('is-sel')) selectLeave(leaveBtn.dataset.a);
         if (!target && !onButton) {
             const s = spotAt(vcur.x, vcur.y);
             if (s) target = { kind: 'thing', id: `spot:${s.id}`, label: s.examined ? `${s.label} ✓` : s.label };
@@ -1589,14 +1591,25 @@ export function createRoom3d(deps) {
         }
         // The Esc that just freed the cursor has already been dealt with.
         if (k === 'escape' && performance.now() - unlockedAt < 400) return;
-        // Leave the area? Y / Enter = yes, N / R / Esc = no (the mouse stays
-        // captured).
-        if (document.querySelector('.dangan-r3d-leave') && ['y', 'enter', 'n', 'r', 'escape'].includes(k)) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            closeLeave();
-            if (k === 'y' || k === 'enter') leaveRoom();
-            return;
+        // Leave the area? Y = yes, N / R / Esc = no, arrows (or W/S, A/D)
+        // move the highlight and Enter picks it (the mouse stays captured).
+        if (document.querySelector('.dangan-r3d-leave')) {
+            const move = ['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 's', 'a', 'd'].includes(k);
+            if (move) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                selectLeave(leaveSelected() === 'yes' ? 'no' : 'yes');
+                deps.playSfx?.('move');
+                return;
+            }
+            if (['y', 'enter', 'n', 'r', 'escape'].includes(k)) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                const yes = k === 'y' || (k === 'enter' && leaveSelected() === 'yes');
+                closeLeave();
+                if (yes) leaveRoom();
+                return;
+            }
         }
         // Esc with the mouse already free: the pause menu.
         if (k === 'escape' && !editing && !perf) { e.preventDefault(); openPause(); return; }
@@ -2461,7 +2474,12 @@ export function createRoom3d(deps) {
         if (ui.querySelector('.dangan-r3d-leave')) return;
         const box = document.createElement('div');
         box.className = 'dangan-r3d-leave';
-        box.innerHTML = '<div class="dangan-r3d-leave-q">Leave the area?</div><div class="dangan-r3d-leave-opts"><button type="button" data-a="yes">Yes</button><button type="button" data-a="no">No</button></div>';
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-label', 'Leave the area?');
+        const opt = (a, key, label, i) => `<button type="button" data-a="${a}" style="--i:${i}"${a === 'yes' ? ' class="is-sel"' : ''}><span class="dangan-r3d-leave-key">${key}</span><span class="dangan-r3d-leave-label">${label}</span></button>`;
+        box.innerHTML = `<div class="dangan-r3d-leave-q"><span class="dangan-r3d-leave-kicker">${escapeHtml(current.pin?.label || 'Exit')}</span><span class="dangan-r3d-leave-title">Leave the area?</span></div>`
+            + `<div class="dangan-r3d-leave-opts">${opt('yes', 'Y', 'YES', 1)}${opt('no', 'N', 'NO', 2)}</div>`;
+        box.addEventListener('pointerover', (e) => { const b = e.target.closest('button[data-a]'); if (b) selectLeave(b.dataset.a); });
         box.addEventListener('click', (e) => {
             const a = e.target.closest('[data-a]')?.dataset.a;
             if (!a) return;
@@ -2475,6 +2493,16 @@ export function createRoom3d(deps) {
 
     function closeLeave() {
         ui?.querySelector('.dangan-r3d-leave')?.remove();
+    }
+
+    // The highlighted choice: arrows, the mouse or the room's cursor move it.
+    function selectLeave(a) {
+        const box = ui?.querySelector('.dangan-r3d-leave');
+        if (!box) return;
+        for (const b of box.querySelectorAll('button[data-a]')) b.classList.toggle('is-sel', b.dataset.a === a);
+    }
+    function leaveSelected() {
+        return ui?.querySelector('.dangan-r3d-leave button.is-sel')?.dataset.a || 'yes';
     }
 
     // The next hallway shown puts you at the door leading to `pinId`, as if
