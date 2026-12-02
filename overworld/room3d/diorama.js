@@ -390,7 +390,7 @@ export async function openDiorama(opts) {
                         snd.appendChild(l);
                     };
                     pick('Opens', 'sfxOpen', ['door_open', 'door_creakopen', 'movingdoor_open', 'locked_door'], 'door_open');
-                    pick('Closes', 'sfxClose', ['door_close', 'door_creakclose'], 'door_close');
+                    pick('Closes', 'sfxClose', ['door_close', 'door_creakclose', 'movingdoor_open'], 'door_close');
                     // Footsteps going through: right for corridors, odd for a small door.
                     const stepsL = document.createElement('label');
                     stepsL.title = 'Play the footsteps sound when going through this door';

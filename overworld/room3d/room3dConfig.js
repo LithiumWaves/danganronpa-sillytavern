@@ -67,7 +67,7 @@ export const DOOR_SFX_LABELS = {
     none: 'None',
     door_open: 'Door open',
     door_creakopen: 'Creaky open',
-    movingdoor_open: 'Sliding open',
+    movingdoor_open: 'Sliding door',
     locked_door: 'Locked door',
     door_close: 'Door close',
     door_creakclose: 'Creaky close',
