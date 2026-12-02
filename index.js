@@ -13139,6 +13139,11 @@ function logicDivePromptTemplate() {
 
 // After a Logic Dive in a trial: the chain of answers goes to the AI for its
 // next reply, and a card shows it until the player sends a message.
+// The "… COMPLETE" notices minigames leave for the chat (one at a time).
+function clearMinigameWinNotifs() {
+    for (const id of ['dangan-logicdive-win-notif', 'dangan-psychetaxi-win-notif', 'dangan-mindmine-win-notif', 'dangan-scrum-win-notif']) document.getElementById(id)?.remove();
+}
+
 async function onLogicDiveWin(questions, result) {
     if (!result?.won || !Array.isArray(questions) || !questions.length) return;
     const steps = questions.map((q) => `${q.q} ${q.answers[q.correct]}.`);
@@ -13165,7 +13170,8 @@ async function onLogicDiveWin(questions, result) {
         row.append(`${q.q} `, em);
         info.appendChild(row);
     }
-    document.getElementById('dangan-logicdive-win-notif')?.remove();
+    // The newest minigame's result replaces any still up from an earlier one.
+    clearMinigameWinNotifs();
     document.body.appendChild(notif);
     const onUserSend = () => {
         notif.remove();
@@ -13235,7 +13241,8 @@ async function onPsycheTaxiWin(questions, result) {
         row.append(`${q.q} `, em);
         info.appendChild(row);
     }
-    document.getElementById('dangan-psychetaxi-win-notif')?.remove();
+    // The newest minigame's result replaces any still up from an earlier one.
+    clearMinigameWinNotifs();
     document.body.appendChild(notif);
     const onUserSend = () => {
         notif.remove();

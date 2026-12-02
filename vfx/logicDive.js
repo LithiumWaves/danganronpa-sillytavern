@@ -10,9 +10,8 @@
 //   top-right the timer (mm:ss:mmm) and a TIME diamond; bottom-left nested
 //   squares spinning with the speed; bottom-right the LIFE heart in magenta
 //   pixels; the question on a plate under the timer while it's asked;
-// - at the end DIVE RESULTS (each question and its answer), the player's eyes
-//   on a blue speed-line band, a burst of light, then the GOT IT banner the
-//   other minigames end on.
+// - at the end DIVE RESULTS (each question and its answer), then the GOT IT
+//   banner the other minigames end on.
 //
 // Controls: ←/→ (A/D) steer round the tube, Space (or ↑/W) jumps, Shift (or
 // ↓/S) brakes. Touch: ◀ ▶ JUMP BRAKE. Escape backs out.
@@ -160,16 +159,6 @@ function buildStyles() {
 .ld-res-row .ld-res-n span { transform: rotate(-45deg); font: 700 13px "Courier New", monospace; color: #0a2450; }
 .ld-res-a { text-align: right; margin-top: 4px; color: #6fb8ff; text-shadow: 0 0 6px #2a6bff; }
 .ld-res-row:first-of-type .ld-res-a { color: #ff9a3a; text-shadow: 0 0 6px #ff4a1a; }
-
-/* The eyes cut-in */
-.ld-eyes { position: absolute; left: 0; right: 0; top: 30%; height: 24%; overflow: hidden; pointer-events: none;
-    background: repeating-linear-gradient(90deg, #0a3fd0 0 6px, #1e6bff 6px 9px, #46a8ff 9px 11px, #0a3fd0 11px 24px);
-    border-top: 4px solid #fff; border-bottom: 4px solid #fff; box-shadow: 0 0 0 3px #111, 0 0 30px rgba(80,180,255,.8);
-    animation: ldEyes 1.3s cubic-bezier(.2,.9,.2,1) forwards; }
-.ld-eyes img { position: absolute; left: 50%; top: 50%; height: 520%; transform: translate(-50%, -22%); filter: drop-shadow(0 0 4px #000); }
-@keyframes ldEyes { 0% { transform: scaleY(0); } 14% { transform: scaleY(1); } 85% { transform: scaleY(1); opacity: 1; } 100% { transform: scaleY(1); opacity: 0; } }
-.ld-burst { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 45%, #fff 0, rgba(255,255,255,.9) 12%, rgba(255,120,240,.5) 30%, transparent 60%); animation: ldBurst .9s ease-out forwards; }
-@keyframes ldBurst { from { transform: scale(.2); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
 
 ${HG_EFFECTS_CSS}
 `;
@@ -494,7 +483,7 @@ export function createLogicDiveController({
                 if (resolved) return;
                 stopLoop();
                 fadeBgm(900);
-                await showEyes();
+                // Straight to GOT IT (it has the player's eyes of its own).
                 await showGotIt();
                 awardMonocoins?.(Math.max(5, 5 + lifeLeft * 2), "logic dive complete");
                 resumeDynamicAudio?.();
@@ -530,23 +519,6 @@ export function createLogicDiveController({
                     setTimeout(() => { skipResults = close; }, 600);
                     setTimeout(close, 1200 + rows.length * 450 + 1800);
                 });
-            }
-
-            async function showEyes() {
-                let url = null;
-                try { url = await Promise.resolve(getPlayerSpriteUrl?.("determined")) || await Promise.resolve(getPlayerSpriteUrl?.("neutral")); } catch {}
-                const band = document.createElement("div");
-                band.className = "ld-eyes";
-                if (url) band.innerHTML = `<img alt="" src="${escapeHtml(url)}">`;
-                overlay.appendChild(band);
-                sfx("hangmans-gambit-light-sheen.wav");
-                await wait(1150);
-                const burst = document.createElement("div");
-                burst.className = "ld-burst";
-                overlay.appendChild(burst);
-                await wait(500);
-                band.remove();
-                setTimeout(() => burst.remove(), 500);
             }
 
             // GOT IT, as every other minigame ends. The tube goes black

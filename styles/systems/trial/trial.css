@@ -647,6 +647,8 @@ body.dangan-nsd-lie-armed .dangan-tb-bar-bg {
  * picks up the active trial theme's hue-shift. */
 #dangan-scrum-win-notif.dangan-trial-notification.rebuttal-active,
 #dangan-mindmine-win-notif.dangan-trial-notification.rebuttal-active,
+#dangan-logicdive-win-notif.dangan-trial-notification.rebuttal-active,
+#dangan-psychetaxi-win-notif.dangan-trial-notification.rebuttal-active,
 #dangan-trial-rebuttal-notif.dangan-trial-notification.rebuttal-active {
     background: transparent !important;
     border: none !important;
@@ -660,11 +662,15 @@ body.dangan-nsd-lie-armed .dangan-tb-bar-bg {
 /* Render the Mind Mine completion panel below the Trial Panel (which sits
  * at the default .dangan-trial-notification z-index: 9998) so the trial
  * goal/suspects remain readable. */
-#dangan-mindmine-win-notif.dangan-trial-notification {
+#dangan-mindmine-win-notif.dangan-trial-notification,
+#dangan-logicdive-win-notif.dangan-trial-notification,
+#dangan-psychetaxi-win-notif.dangan-trial-notification {
     z-index: 9990;
 }
 #dangan-scrum-win-notif.dangan-trial-notification.rebuttal-active::before,
 #dangan-mindmine-win-notif.dangan-trial-notification.rebuttal-active::before,
+#dangan-logicdive-win-notif.dangan-trial-notification.rebuttal-active::before,
+#dangan-psychetaxi-win-notif.dangan-trial-notification.rebuttal-active::before,
 #dangan-trial-rebuttal-notif.dangan-trial-notification.rebuttal-active::before {
     content: "";
     position: absolute;
@@ -678,6 +684,8 @@ body.dangan-nsd-lie-armed .dangan-tb-bar-bg {
 }
 #dangan-scrum-win-notif .rebuttal-header,
 #dangan-mindmine-win-notif .rebuttal-header,
+#dangan-logicdive-win-notif .rebuttal-header,
+#dangan-psychetaxi-win-notif .rebuttal-header,
 #dangan-trial-rebuttal-notif .rebuttal-header {
     font-family: "Quickend", "Boldonse", "Orbitron", "Rajdhani", monospace;
 }
