@@ -23,6 +23,7 @@
 //         mapPieces: [{ id, rect: [x0,y0,x1,y1], x, z, rot, scale, mirror }],
 //                     parts of the map cut out and placed on their own
 //         mapPoints: [{ id, map: [mx,my] | null, at: [x,z] | null }],
+//         mapPointsOn: 'fitted' | null (see normalizeRoomCfg),
 //                     matched spots, picture <-> model (diorama MAP); two
 //                     or more complete ones win over mapFit / mapPieces
 //         blocks:  [{ id, kind: 'wall' | 'floor', pos: [x,y,z], size: [w,h,d],
@@ -165,6 +166,10 @@ export function normalizeRoomCfg(raw) {
         mapFit,
         mapPieces,
         mapPoints,
+        // 'fitted': mapPoints' map spots are on the picture as the game draws
+        // it (whole, centred). Older ones were on the picture stretched over
+        // the map space; the diorama converts them once.
+        mapPointsOn: r.mapPointsOn === 'fitted' ? 'fitted' : null,
     };
 }
 

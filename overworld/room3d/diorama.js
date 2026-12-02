@@ -34,7 +34,7 @@ import { room3dStore, roomCfg, DOOR_SFX_LABELS, DOOR_SIZE_DEFAULT } from './room
 import { buildBlockMeshes, disposeBlockMeshes, BLOCK_DEFAULTS, autoCeiling } from './blocks.js';
 import { createBlockTools, blockCenter, setBlockCenter } from './blockTools.js';
 import { bakeMap } from './floorMapOverlay.js';
-import { warpFit, MAP_W, MAP_H } from './mapFit.js';
+import { warpFit, MAP_W, MAP_H, pictureRect, stretchedToFitted } from './mapFit.js';
 
 const ROOT_ID = 'dangan-diorama';
 const DOOR_W_M = 1.1;
@@ -614,7 +614,7 @@ export async function openDiorama(opts) {
     const picImg = pic.querySelector('img');
     const picDots = pic.querySelector('.dangan-dio-map2d-dots');
     const picCursor = pic.querySelector('.dangan-dio-map2d-cursor');
-    const mapView = { src: '', img: null, tex: null, mesh: null, sig: '' };
+    const mapView = { src: '', img: null, tex: null, mesh: null, sig: '', rect: null };
     let fitCache = { sig: '', fit: null };
     function liveFit() {
         const pairs = complete().map(p => ({ a: p.at, b: p.map }));
@@ -635,12 +635,21 @@ export async function openDiorama(opts) {
             img.src = url;
             try { await img.decode(); } catch { return false; }
             mapView.img = img;
+            mapView.rect = pictureRect(img.naturalWidth, img.naturalHeight);
             picImg.src = url;
             mapView.tex?.dispose?.();
             mapView.tex = new THREE.Texture(img);
             mapView.tex.colorSpace = THREE.SRGBColorSpace;
             mapView.tex.needsUpdate = true;
             mapView.sig = '';
+        }
+        // Dots placed when this picture was shown stretched over the whole
+        // map space: move them onto the picture as the game draws it.
+        if (st.cfg.mapPointsOn !== 'fitted') {
+            for (const p of points()) if (p.map) p.map = stretchedToFitted(p.map, mapView.rect);
+            st.cfg.mapPointsOn = 'fitted';
+            fitCache = { sig: '', fit: null };
+            save();
         }
         return true;
     }
@@ -676,8 +685,10 @@ export async function openDiorama(opts) {
         const NX = 48, NY = 28;
         const pos = [], uv = [], idx = [];
         const y = st.floorY + 0.03 * st.u;
+        // Only the picture itself (fitted whole in the map space).
+        const r = mapView.rect || { x: 0, y: 0, w: MAP_W, h: MAP_H };
         for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) {
-            const mx = i / NX * MAP_W, my = j / NY * MAP_H;
+            const mx = r.x + i / NX * r.w, my = r.y + j / NY * r.h;
             const [wx, wz] = back.apply([mx, my]);
             pos.push(wx, y, wz);
             uv.push(i / NX, 1 - j / NY);

@@ -70,6 +70,23 @@ export function mapHeading(fit, yaw, at = [0, 0]) {
 export const MAP_W = 480;
 export const MAP_H = 272;
 
+// Where a picture of imgW x imgH sits in the MAP_W x MAP_H map space: fitted
+// whole and centred (object-fit: contain), as the map panel and the floor
+// map draw it. { x, y, w, h } in map points.
+export function pictureRect(imgW, imgH, w = MAP_W, h = MAP_H) {
+    if (!(imgW > 0 && imgH > 0)) return { x: 0, y: 0, w, h };
+    const k = Math.min(w / imgW, h / imgH);
+    const pw = imgW * k, ph = imgH * k;
+    return { x: (w - pw) / 2, y: (h - ph) / 2, w: pw, h: ph };
+}
+
+// A point placed on the picture stretched over the whole map space (how the
+// diorama used to show it) -> the same spot on the picture as the game
+// draws it.
+export function stretchedToFitted([mx, my], rect, w = MAP_W, h = MAP_H) {
+    return [rect.x + (mx / w) * rect.w, rect.y + (my / h) * rect.h];
+}
+
 export function placedMapFit(mf, w = MAP_W, h = MAP_H) {
     if (!mf || !(mf.scale > 0)) return null;
     const c = Math.cos(mf.rot || 0), s = Math.sin(mf.rot || 0);

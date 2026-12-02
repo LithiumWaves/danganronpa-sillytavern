@@ -1138,7 +1138,7 @@ body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !importan
 .dangan-dio-map2d-size { border: 0; background: #222; color: var(--dio-gold); width: 24px; height: 22px; cursor: pointer; font-size: 14px; line-height: 1; }
 .dangan-dio-map2d-size:hover { background: var(--dio-red); color: #fff; }
 .dangan-dio-map2d-pic { position: relative; aspect-ratio: 480 / 272; margin: 0 6px 6px; cursor: crosshair; user-select: none; touch-action: none; }
-.dangan-dio-map2d-pic img { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; image-rendering: auto; }
+.dangan-dio-map2d-pic img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; image-rendering: auto; }
 .dangan-dio-map2d-dots { position: absolute; inset: 0; }
 .dangan-dio-mapdot,
 .dangan-dio-label.is-mappt {

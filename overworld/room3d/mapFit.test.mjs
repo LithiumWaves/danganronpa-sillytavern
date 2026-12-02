@@ -98,3 +98,15 @@ console.log('mapFit: all tests passed');
     assert(!hallwayFit({ mapPoints: [], mapFit: { x: 0, z: 0, rot: 0, scale: 1 } }).warped, 'else the placement');
     console.log('mapFit: matched points ok');
 }
+
+// A picture that isn't 480x272 sits fitted and centred in the map space.
+{
+    const { pictureRect, stretchedToFitted } = await import('./mapFit.js');
+    const r = pictureRect(1400, 1000);               // taller than 480:272
+    if (Math.abs(r.h - 272) > 1e-9 || Math.abs(r.w - 380.8) > 1e-9 || Math.abs(r.x - 49.6) > 1e-9 || r.y !== 0) throw new Error(`pictureRect: ${JSON.stringify(r)}`);
+    const p = stretchedToFitted([480, 136], r);
+    if (Math.abs(p[0] - 430.4) > 1e-9 || Math.abs(p[1] - 136) > 1e-9) throw new Error(`stretchedToFitted: ${p}`);
+    const same = pictureRect(960, 544);
+    if (same.x !== 0 || same.y !== 0 || same.w !== 480 || same.h !== 272) throw new Error('480:272 picture fills the space');
+    console.log('mapFit: picture rect ok');
+}
