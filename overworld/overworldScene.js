@@ -239,7 +239,9 @@ export function createOverworldSceneController({
             const el = ensureCursorEl();
             el.style.transform = `translate(${cursorTargetX}px, ${cursorTargetY}px) translate(-50%, -50%)`;
             showCursor();
-            playOwSfx("character_hover");
+            // 3D plays its own hover sound (the room's cursor, captured); a
+            // freed mouse over a person there is silent.
+            if (!getRoom3d?.()?.isActive?.()) playOwSfx("character_hover");
         });
         spriteEl.addEventListener("mouseleave", () => {
             if (editMode) { scheduleGroupUnhover(groupEl); return; }

@@ -202,7 +202,8 @@ export function createRewardSystem({ extensionName, extensionFolderPath, extensi
         levelUpPopupTimeout = setTimeout(() => popup.classList.remove("show"), 2800);
     }
 
-    function awardMonocoins(amount = 0, reason = "") {
+    // quiet: no toast (the caller shows the find its own way).
+    function awardMonocoins(amount = 0, reason = "", { quiet = false } = {}) {
         const reward = Math.max(0, Number(amount || 0));
         if (!reward) return;
 
@@ -213,7 +214,7 @@ export function createRewardSystem({ extensionName, extensionFolderPath, extensi
 
         saveSettingsDebounced();
         getItemsPanelController()?.renderSkillsItemsPanel();
-        showMonocoinToast(reward);
+        if (!quiet) showMonocoinToast(reward);
 
         if (reason) {
             console.log(`[${extensionName}] Awarded ${reward} Monocoins (${reason}).`);

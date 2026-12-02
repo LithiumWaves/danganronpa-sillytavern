@@ -2652,7 +2652,7 @@ export function createRoom3d(deps) {
             if (!deps.canShowAside?.()) release();
             sp.examined = true;
             updateReticle();
-            await spotHandlers.onExamine?.(sp);
+            await spotHandlers.onExamine?.(sp, { x, y });
         } catch (err) {
             console.warn('[3D rooms] examine', err);
         } finally {

@@ -65,7 +65,7 @@ import { openEventsView, openPlanEventDialog } from "./social/eventsView.js";
 import { EVENT_STATUS, addGroupEvent, buildEventProposalPrompt, buildEventTodayNote, describeEventsForCase, describeGroupEvents, describeWhen, eventAttendees, eventFromMarker, eventsForSlot, finishPastEvents, isAtSlot, normalizeGroupEvents, parseEventMarkers, updateGroupEvent, upcomingEvents } from "./core/events/groupEvents.js";
 import { installChatWatch } from "./core/debug/chatWatch.js";
 import { MAX_SPOTS, MIN_SPOTS, buildExamineNarrationPrompt, buildHotspotPrompt, cluesInRoom, parseExamineNarration, parseHotspots, placeHotspots } from "./core/case/examine.js";
-import { ALL_MONOKUMAS_BONUS, HIDDEN_MONOKUMA_COINS, buildDailyHotspotPrompt, buildDailyNarrationPrompt, claimSpot, clearDailyRoom, describeDailyExamine, normalizeDailyExamine, planHiddenMonokumas, setDailySpots, untakenCoins } from "./core/case/dailyExamine.js";
+import { buildDailyHotspotPrompt, buildDailyNarrationPrompt, claimSpot, clearDailyRoom, describeDailyExamine, normalizeDailyExamine, setDailySpots, untakenCoins } from "./core/case/dailyExamine.js";
 import { createExamineMode } from "./overworld/examineMode.js";
 import { buildTrialTruthBlock, getCaseBlackened } from "./core/case/trialTruth.js";
 import { MARKER_BLOCKS, MARKER_PROMPT_KEY, buildMarkerPrompt, textHasMarkerInstructions } from "./core/prompts/markerPrompts.js";
@@ -142,6 +142,7 @@ import { findBackgroundElement } from "./core/media/findBackground.js";
 import { clearPickedSprite, getPickedSprite, onPickedSpritesChanged, setPickedSprite } from "./core/ui/pickedSprites.js";
 import { mountRoom3dSettings } from "./overworld/room3d/room3dSettings.js";
 import { createRoom3d, CYLINDER_SVG } from "./overworld/room3d/room3dScene.js";
+import { playMonocoinFind } from "./overworld/monocoinFind.js";
 
 window.refreshActiveCharacterUI = function () {
     if (!activeSocialCharacterId || !socialPanelController) return;
@@ -2379,8 +2380,12 @@ function applyRewardDifficultyProfile(profileKey) {
     return safeProfileKey;
 }
 
-function awardMonocoins(amount = 0, reason = "") {
-    rewards?.awardMonocoins(resolveSkillParam("monocoinGen", amount), reason);
+function awardMonocoins(amount = 0, reason = "", opts = {}) {
+    rewards?.awardMonocoins(resolveSkillParam("monocoinGen", amount), reason, opts);
+}
+
+function getMonocoinTotal() {
+    return Number(extension_settings[extensionName]?.inventory?.monocoins || 0);
 }
 
 function deductMonocoins(amount = 0, reason = "") {
@@ -6658,35 +6663,25 @@ function canExamineHere() {
 }
 
 // ── Examine during daily life ─────────────────────────────────────────────────
-// Ordinary spots, Monocoins in a few of them and one hidden Monokuma per
-// floor (core/case/dailyExamine.js). Kept per save, fresh each chapter.
+// Ordinary spots with Monocoins in a few of them (core/case/dailyExamine.js).
+// Kept per save, fresh each chapter.
 
 function isDailyExamine() {
     const phase = getCurrentPhase();
     return phase === "DAY" || phase === "NIGHT";
 }
 
+// No hidden Monokumas any more: any a save still has are dropped, so none is
+// planned, hidden in a spot or found.
 function getDailyExamine() {
-    return normalizeDailyExamine(extension_settings[extensionName]?.dailyExamine, Number(getMonopadSetting("chapterIndex") ?? 0));
+    const rec = normalizeDailyExamine(extension_settings[extensionName]?.dailyExamine, Number(getMonopadSetting("chapterIndex") ?? 0));
+    return { ...rec, monokumas: {} };
 }
 
 function setDailyExamine(record) {
     extension_settings[extensionName] ||= {};
     extension_settings[extensionName].dailyExamine = record;
     saveSettingsDebounced();
-}
-
-// This save's open rooms, by floor ("area/floor").
-function listExamineFloors() {
-    const byFloor = new Map();
-    for (const room of listCaseRooms()) {
-        const pin = mapPanelController?.getPinByLocationId?.(room.id);
-        if (!pin?.floorKey) continue;
-        const key = `${pin.areaKey || "area"}/${pin.floorKey}`;
-        if (!byFloor.has(key)) byFloor.set(key, []);
-        byFloor.get(key).push(room.id);
-    }
-    return [...byFloor.entries()].map(([key, roomIds]) => ({ key, roomIds }));
 }
 
 // Coins left in a room that /examine reset cleared, for its next spots.
@@ -6696,7 +6691,7 @@ async function loadDailySpots({ again = false, reseat = false } = {}) {
     const roomId = getCurrentLocationId();
     const roomLabel = getCurrentRoomLabel() || roomId;
     if (!roomId) return { roomLabel, spots: [] };
-    let record = planHiddenMonokumas(getDailyExamine(), listExamineFloors());
+    let record = getDailyExamine();
     const before = record.rooms[roomId]?.spots;
     if (again || reseat || !before?.length) {
         const previous = again ? (before || []).map((sp) => sp.label) : [];
@@ -6714,7 +6709,7 @@ async function loadDailySpots({ again = false, reseat = false } = {}) {
     return { roomLabel, spots: placeHotspots(record.rooms[roomId]?.spots || [], getSpotPositions(roomId)) };
 }
 
-async function examineSpotDaily(spot) {
+async function examineSpotDaily(spot, at = null) {
     const roomId = getCurrentLocationId();
     if (!roomId) return;
     const saved = getDailyExamine().rooms[roomId]?.spots.find((sp) => sp.id === spot.id);
@@ -6727,7 +6722,7 @@ async function examineSpotDaily(spot) {
         try { await maybeFindSecretFile(roomId, spot.label); } catch (e) { console.warn("[Dangan][World] secret file check failed:", e); }
         return;
     }
-    const said = await examineLookDaily({ label: spot.label, freeText: false }, claim);
+    const said = await examineLookDaily({ label: spot.label, freeText: false }, claim, at);
     // Kept for a second look only when it mentions no find.
     if (said && nothingNew) {
         const rec = getDailyExamine();
@@ -6768,7 +6763,7 @@ function setExamineBusy(on) {
 
 // What the player notices in daily life: flavour, never evidence. Coins and
 // a hidden Monokuma come from the spot, and the narration mentions them.
-async function examineLookDaily(look, claim = {}) {
+async function examineLookDaily(look, claim = {}, at = null) {
     const roomId = getCurrentLocationId();
     if (!roomId) return;
     const player = getActivePersonaName() || getCasePlayerName();
@@ -6794,18 +6789,22 @@ async function examineLookDaily(look, claim = {}) {
     const { text } = parseExamineNarration(raw);
     const narration = text || (raw ? "*Nothing special about it.*" : "I couldn't make anything of it. (The AI didn't answer; try again.)");
 
-    if (claim.coins) awardMonocoins(claim.coins, "Found while examining");
-    if (claim.monokuma) {
-        awardMonocoins(HIDDEN_MONOKUMA_COINS, "Hidden Monokuma");
-        notify({ title: "HIDDEN MONOKUMA FOUND", message: `${claim.monokumasFound} of ${claim.monokumasTotal} found this chapter.`, durationMs: 7000 });
-        if (claim.allFound) {
-            awardMonocoins(ALL_MONOKUMAS_BONUS, "Every hidden Monokuma");
-            notify({ title: "ALL HIDDEN MONOKUMAS FOUND", message: `Every hidden Monokuma this chapter! +${ALL_MONOKUMAS_BONUS} Monocoins.`, durationMs: 9000 });
-        }
-    }
-    console.log(`[Dangan][Case] EXAMINED: ${look.label}${claim.coins ? ` → ${claim.coins} coins` : ""}${claim.monokuma ? " → hidden Monokuma" : ""}`);
+    // Yours now (so leaving mid-line loses nothing); shown once it's read.
+    if (claim.coins) awardMonocoins(claim.coins, "Found while examining", { quiet: true });
+    console.log(`[Dangan][Case] EXAMINED: ${look.label}${claim.coins ? ` → ${claim.coins} coins` : ""}`);
 
     await showPlayerNarration(narration);
+    if (claim.coins) {
+        // Trigger Happy Havoc's find: the coin and NICE! where you looked,
+        // then the count bottom left.
+        const shown = playMonocoinFind({
+            at,
+            total: getMonocoinTotal(),
+            coinUrl: `${extensionFolderPath}/assets/images/ui/monocoin.png`,
+            playSound: () => playSfx(new Audio(`${extensionFolderPath}/assets/sfx/ui/monocoin_get.wav`)),
+        });
+        await shown.coin;
+    }
     try { await maybeFindSecretFile(roomId, look.label); } catch (e) { console.warn("[Dangan][World] secret file check failed:", e); }
     return text;
 }
@@ -7118,8 +7117,9 @@ async function showTemporaryPartnerReaction(speaker) {
     else notify({ title: name, message: spoken, durationMs: 10000 });
 }
 
-async function examineSpot(spot) {
-    if (isDailyExamine()) return examineSpotDaily(spot);
+// at: where on screen the spot was clicked ({ x, y }), for what turns up there.
+async function examineSpot(spot, at = null) {
+    if (isDailyExamine()) return examineSpotDaily(spot, at);
     const roomId = getCurrentLocationId();
     const caseFile = getCaseFile();
     if (!caseFile || !roomId) return;
@@ -7190,7 +7190,7 @@ async function syncRoom3dSpots(pin = null) {
     const byId = new Map(spots.map((sp) => [sp.id, sp]));
     r3.setExamineSpots(
         spots.map((sp) => ({ id: sp.id, label: sp.label, examined: sp.examined, point: r3.spotPoint?.(sp.label) })),
-        { onExamine: (sp) => examineSpot(byId.get(sp.id) || sp) },
+        { onExamine: (sp, at) => examineSpot(byId.get(sp.id) || sp, at) },
     );
 }
 
@@ -7203,7 +7203,7 @@ function editRoom3dSpots({ add = null, move = null, rename = null, remove = null
     const daily = isDailyExamine();
     const caseFile = daily ? null : getCaseFile();
     if (!daily && !caseFile) { toastr.info("Examine spots can be edited in daily life or during an investigation.", "Danganronpa"); return; }
-    const record = daily ? planHiddenMonokumas(getDailyExamine(), listExamineFloors()) : null;
+    const record = daily ? getDailyExamine() : null;
     let spots = (daily ? record.rooms[roomId]?.spots : caseFile.examine[roomId]?.spots) || [];
     spots = spots.map((sp) => ({ ...sp }));
     const find = (id) => spots.find((sp) => sp.id === id);
@@ -21905,7 +21905,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         const what = String(value || '').trim();
         if (what.toLowerCase() === 'coins') {
             const labels = new Map(listCaseRooms().map((r) => [r.id, r.label]));
-            const text = describeDailyExamine(planHiddenMonokumas(getDailyExamine(), listExamineFloors()), { roomLabel: (id) => labels.get(id) || id });
+            const text = describeDailyExamine(getDailyExamine(), { roomLabel: (id) => labels.get(id) || id });
             await showCaseDebugText('DAILY EXAMINE (SPOILERS)', text);
             return text;
         }
@@ -21956,7 +21956,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         await examineFreeText(what);
         return '';
     },
-    helpString: 'During an investigation: <code>/examine</code> opens examine mode for this room; <code>/examine the window latch</code> looks at something specific; <code>/examine regenerate</code> makes this room\'s spots again now (evidence you found stays found); <code>/examine reset</code> forgets this room\'s spots so they\'re made again (a classmate\'s room uses their card); <code>/examine coins</code> lists where this chapter\'s Monocoins and hidden Monokumas are (spoilers). In daily life the same commands use the daily spots.',
+    helpString: 'During an investigation: <code>/examine</code> opens examine mode for this room; <code>/examine the window latch</code> looks at something specific; <code>/examine regenerate</code> makes this room\'s spots again now (evidence you found stays found); <code>/examine reset</code> forgets this room\'s spots so they\'re made again (a classmate\'s room uses their card); <code>/examine coins</code> lists where this chapter\'s Monocoins are (spoilers). In daily life the same commands use the daily spots.',
     unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'what to examine (optional)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
 }));
 
