@@ -30,7 +30,7 @@ import { resolveModelUrlAsync, loadModel } from '../../vfx/three/modelUtils.js';
 import { getModel, idFromRef } from './modelStore.js';
 import { estimateUnitsPerMeter } from './modelMeta.js';
 import { createProbe } from './walkGrid.js';
-import { room3dStore, roomCfg } from './room3dConfig.js';
+import { room3dStore, roomCfg, DOOR_SFX_LABELS } from './room3dConfig.js';
 import { buildBlockMeshes, disposeBlockMeshes, BLOCK_DEFAULTS, autoCeiling } from './blocks.js';
 import { createBlockTools, blockCenter, setBlockCenter } from './blockTools.js';
 import { bakeMap } from './floorMapOverlay.js';
@@ -329,9 +329,33 @@ export async function openDiorama(opts) {
                         sub.appendChild(b);
                     };
                     mk('Move', 'Click a wall to move this door', () => setMode({ kind: 'place', targetPinId: t.pin.id, doorId: d.id }));
+                    const size = document.createElement('span');
+                    size.className = 'dangan-dio-doorsize';
+                    size.textContent = `${Math.round((d.scale || 1) * 100)}%`;
+                    size.title = 'This door\'s size';
+                    sub.appendChild(size);
+                    const resize = (f) => { d.scale = Math.min(3, Math.max(0.4, Math.round(((d.scale || 1) * f) * 100) / 100)); save(); syncSide(); rebuildMarks(); };
+                    mk('−', 'Smaller door', () => resize(1 / 1.1));
+                    mk('+', 'Bigger door', () => resize(1.1));
                     mk('Flip', 'Face the other way (which side you come out on)', () => { d.normal = [-d.normal[0], -d.normal[1]]; save(); rebuildMarks(); });
                     mk('✕', 'Remove this door', () => { cfg.doors = cfg.doors.filter(x => x !== d); save(); syncSide(); rebuildMarks(); });
                     box.appendChild(sub);
+                    const snd = document.createElement('div');
+                    snd.className = 'dangan-dio-door is-sub dangan-dio-doorsnd';
+                    const pick = (label, key, ids, dflt) => {
+                        const l = document.createElement('label');
+                        l.textContent = label;
+                        const sel = document.createElement('select');
+                        sel.className = 'settings-select';
+                        sel.innerHTML = ['none', ...ids].map(id => `<option value="${id}">${esc(DOOR_SFX_LABELS[id])}</option>`).join('');
+                        sel.value = d[key] || dflt;
+                        sel.addEventListener('change', () => { d[key] = sel.value; save(); opts.previewDoorSfx?.(sel.value); });
+                        l.appendChild(sel);
+                        snd.appendChild(l);
+                    };
+                    pick('Opens', 'sfxOpen', ['door_open', 'door_creakopen', 'movingdoor_open', 'locked_door'], 'door_open');
+                    pick('Closes', 'sfxClose', ['door_close', 'door_creakclose'], 'door_close');
+                    box.appendChild(snd);
                 }
             }
         }
@@ -856,10 +880,10 @@ export async function openDiorama(opts) {
     }
 
     // ── Markers ─────────────────────────────────────────────────────────
-    function doorFrame(color, opacity = 1) {
+    function doorFrame(color, opacity = 1, k = 1) {
         const g = new THREE.Group();
         const mat = new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, depthTest: false });
-        const w = DOOR_W_M * st.u, h = DOOR_H_M * st.u, t = 0.08 * st.u;
+        const w = DOOR_W_M * st.u * k, h = DOOR_H_M * st.u * k, t = 0.08 * st.u;
         const bar = (sx, sy, x, y) => {
             const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, t), mat);
             m.position.set(x, y, 0);
@@ -903,7 +927,7 @@ export async function openDiorama(opts) {
         if (!st?.hallway) return;
         if (activeTab === 'map') addPointLabels();
         for (const d of st.cfg.doors) {
-            const g = doorFrame(selectedDoor === d.id ? CYAN : GOLD);
+            const g = doorFrame(selectedDoor === d.id ? CYAN : GOLD, 1, d.scale || 1);
             placeDoorMesh(g, d.pos, d.normal);
             g.userData.doorId = d.id;
             marks.add(g);
@@ -943,7 +967,7 @@ export async function openDiorama(opts) {
             let p = null;
             if (el.dataset.doorId) {
                 const d = st.cfg.doors.find(x => x.id === el.dataset.doorId);
-                if (d) p = [d.pos[0], d.pos[1] + DOOR_H_M * 1.15 * st.u, d.pos[2]];
+                if (d) p = [d.pos[0], d.pos[1] + DOOR_H_M * (d.scale || 1) * 1.15 * st.u, d.pos[2]];
             } else if (el.dataset.mappt) {
                 const pt = points().find(x => x.id === el.dataset.mappt);
                 if (!pt?.at) { el.style.display = 'none'; continue; }

@@ -14,7 +14,7 @@
 //         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
 //         spawn:   { pos: [x,y,z], yaw } | null,          // hallways: start point
 //         scale:   1,           // multiplier on the model's units-per-metre
-//         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label }],
+//         doors:   [{ id, pos: [x,y,z], normal: [x,z], targetPinId, label, scale, sfxOpen, sfxClose }],
 //         examine: { [labelLower]: [x,y,z] },             // examine spots in 3D
 //         ceiling: { cap: true, color: '#050505' | 'auto' } | null, // ceiling cap
 //         mapFit:  { x, z, rot, scale, mirror } | null,  // hallways: where the
@@ -53,6 +53,27 @@ function vec2(v) {
     return out.every(Number.isFinite) ? out : null;
 }
 
+// Sounds a door can make going through it: id -> file in assets/sfx/ui.
+// The first of each is the default; 'none' is silence.
+export const DOOR_SFX = {
+    door_open: 'door_open.wav',
+    door_creakopen: 'door_creakopen.wav',
+    movingdoor_open: 'movingdoor_open.wav',
+    locked_door: 'locked_door.wav',
+    door_close: 'door_close.wav',
+    door_creakclose: 'door_creakclose.wav',
+};
+export const DOOR_SFX_LABELS = {
+    none: 'None',
+    door_open: 'Door open',
+    door_creakopen: 'Creaky open',
+    movingdoor_open: 'Sliding open',
+    locked_door: 'Locked door',
+    door_close: 'Door close',
+    door_creakclose: 'Creaky close',
+};
+const doorSfx = (v, fallback) => (v === 'none' || Object.hasOwn(DOOR_SFX, v) ? v : fallback);
+
 export function normalizeRoomCfg(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
     const camPos = vec3(r.camera?.pos);
@@ -66,6 +87,9 @@ export function normalizeRoomCfg(raw) {
             normal: vec2(d.normal) || [0, 0],
             targetPinId: String(d.targetPinId || ''),
             label: String(d.label || '').slice(0, 60),
+            scale: Math.min(3, Math.max(0.4, Number(d.scale) || 1)),
+            sfxOpen: doorSfx(d.sfxOpen, 'door_open'),
+            sfxClose: doorSfx(d.sfxClose, 'door_close'),
         };
     }).filter(Boolean) : [];
     const examine = {};

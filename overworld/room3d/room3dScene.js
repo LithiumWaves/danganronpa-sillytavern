@@ -104,7 +104,7 @@ const isTyping = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELE
 //   getSettingsRoot() -> extension_settings[ext]
 //   saveSettings()
 //   getPinById(id), getFloorPins(hubPin) -> room pins a hallway's doors may lead to
-//   onEnterDoor(pin)            enter a room from a hallway door
+//   onEnterDoor(pin, door)      enter a room from a hallway door (door: its cfg, with its sounds)
 //   onExitToHallway(fromPin)    leave a room for its floor's hallway (or null if none)
 //   canExitToHallway(pin)       -> bool
 //   onLeaveRoom(pin)            leave a room that has no 3D hallway (opens the map)
@@ -2012,7 +2012,8 @@ export function createRoom3d(deps) {
     function doorScreenRect(door) {
         const u = current.u;
         const tx = -door.normal[1], tz = door.normal[0];        // along the wall
-        const hw = 0.6 * u, top = 2.15 * u;
+        const k = door.scale || 1;
+        const hw = 0.6 * u * k, top = 2.15 * u * k;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         const v = tmpV();
         const w = window.innerWidth, h = window.innerHeight;
@@ -2089,7 +2090,7 @@ export function createRoom3d(deps) {
             t0: performance.now(), dur: reducedMotion() ? 0 : 650,
             from: player.pos.clone(), fromYaw: yaw, toYaw,
             to: new THREE.Vector3(door.pos[0], player.pos.y, door.pos[2]).lerp(player.pos, 0.35),
-            target,
+            target, door,
         };
         keys.clear();
         syncFloorMap();
@@ -2108,7 +2109,7 @@ export function createRoom3d(deps) {
         if (t >= 1) {
             entering = null;
             rememberHallwayAt(e.from, e.toYaw);
-            deps.onEnterDoor?.(e.target);
+            deps.onEnterDoor?.(e.target, e.door);
         }
     }
 

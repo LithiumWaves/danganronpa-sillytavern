@@ -679,7 +679,7 @@ function getRoom3dLayer() {
         openDiorama: (pin) => openFloorDiorama(pin.areaKey, pin.floorKey, pin.id),
         onEditChange: (on) => overworldSceneController?.setEditMode?.(on),
         onScaleActor: (key, factor) => overworldSceneController?.scaleCharacter3d?.(key, factor),
-        onEnterDoor: (pin) => {
+        onEnterDoor: (pin, door) => {
             if (isMovementBlocked()) return;
             if (mapPanelController.isPinLocked?.(pin)) {
                 toastr.info(`${pin.label || "That room"} is locked for now.`, "Danganronpa");
@@ -707,7 +707,7 @@ function getRoom3dLayer() {
                 }
                 return;
             }
-            performPinArrivalWithFade(pin, { door: true });
+            performPinArrivalWithFade(pin, { door: true, doorSfx: door });
         },
         canExitToHallway: (pin) => !!mapPanelController.getHallwayFor?.(pin),
         onExitToHallway: (pin) => {
@@ -821,6 +821,7 @@ async function openFloorDiorama(areaKey, floorKey, pinId = null) {
     const floorLabel = area?.floors?.find(f => f.key === floorKey)?.label || floorKey;
     const { openDiorama } = await import("./overworld/room3d/diorama.js");
     await openDiorama({
+        previewDoorSfx: (id) => playDoorSfx(id),
         extensionFolderPath,
         getSettingsRoot: () => (extension_settings[extensionName] ??= {}),
         saveSettings: saveSettingsDebounced,
@@ -22138,7 +22139,18 @@ function updateCurrentRoomDisplay() {
 const ROOM_FADE_IN_MS = 200;
 const ROOM_BLACK_HOLD_MS = 250; // black-hold past the swap so it settles
 const ROOM_FADE_OUT_MS = 600;
-function performPinArrivalWithFade(pin, { door = false } = {}) {
+// A door sound by id (see DOOR_SFX in room3dConfig.js); 'none' is silent.
+const DOOR_SFX_FILES = {
+    door_open: "door_open.wav", door_creakopen: "door_creakopen.wav", movingdoor_open: "movingdoor_open.wav",
+    locked_door: "locked_door.wav", door_close: "door_close.wav", door_creakclose: "door_creakclose.wav",
+};
+function playDoorSfx(id) {
+    const file = DOOR_SFX_FILES[id];
+    if (!file) return;
+    try { playSfx(new Audio(`${extensionFolderPath}/assets/sfx/ui/${file}`)); } catch { /* sfx is non-critical */ }
+}
+
+function performPinArrivalWithFade(pin, { door = false, doorSfx = null } = {}) {
     if (!pin) return;
     const audio = sfx?.change_rooms;
 
@@ -22155,7 +22167,7 @@ function performPinArrivalWithFade(pin, { door = false } = {}) {
         document.body.classList.add('dangan-ow-fading');
         if (audio) playSfx(audio);
         // Through a door: it opens as you go in, shuts behind you.
-        if (door && sfx.door_open) playSfx(sfx.door_open);
+        if (door) playDoorSfx(doorSfx?.sfxOpen || 'door_open');
     }));
 
     // After the fade-in completes, the screen is fully covered — perform the
@@ -22183,7 +22195,7 @@ function performPinArrivalWithFade(pin, { door = false } = {}) {
         fade.style.transition = `opacity ${ROOM_FADE_OUT_MS}ms ease`;
         fade.classList.remove('on');
         document.body.classList.remove('dangan-ow-fading');
-        if (door && sfx.door_close) playSfx(sfx.door_close);
+        if (door) playDoorSfx(doorSfx?.sfxClose || 'door_close');
     }, unfadeStartMs);
 
     setTimeout(() => { fade.remove(); }, unfadeStartMs + ROOM_FADE_OUT_MS + 100);
