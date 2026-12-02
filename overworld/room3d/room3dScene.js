@@ -1509,6 +1509,16 @@ export function createRoom3d(deps) {
 
     const WALK_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'r', 'f']);
     function onKeyDown(e) {
+        // Talking with the typing bar focused: R types, Esc still ends it.
+        if (talk && e.key === 'Escape' && isTyping(e.target) && !pause?.isOpen()
+            && !document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, .dangan-grab-modal')) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            e.target.blur?.();
+            endTalk();
+            capture(null);
+            return;
+        }
         if (!current || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
         // The pause menu works its own keys.
         if (pause?.isOpen()) return;

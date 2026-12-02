@@ -4897,6 +4897,9 @@ function createVnModeController() {
         } else if (event.key === 'ArrowLeft' || event.key === 'Backspace') {
             stepBack();
         } else if ((event.key === 'r' || event.key === 'R') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            // Talking in a 3D room, R ends the conversation (the room's own
+            // key handler, which runs after this one): leave it alone.
+            if (bc.contains('dangan-r3d-talk')) return;
             triggerRegenerate();
             updateNavigationState();
         } else {
@@ -22461,8 +22464,8 @@ function runKeybind(binding, target) {
     // page, it mustn't also open the expression picker.
     const top = getTopSkippable();
     if (top && (top.kind === "minigame" || top.kind === "cutscene")) return false;
-    // Exploring in 3D, these keys walk and turn (Q / E), act (Enter), notice
-    // (Space) and show the map (Tab): they mustn't also open the expression
+    // Exploring in 3D, these keys walk and turn (Q / E), act (Enter), end a
+    // conversation or leave (R) and notice / show the map (Tab): they mustn't also open the expression
     // picker or anything else bound to them.
     if (ROOM3D_KEYS.has(binding) && (document.body.classList.contains("dangan-r3d-hallway") || document.body.classList.contains("dangan-r3d-room"))) return false;
     if (document.getElementById("dangan-r3d-talkmenu") || document.getElementById("dangan-r3d-pause")) return false;
