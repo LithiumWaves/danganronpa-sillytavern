@@ -16,7 +16,7 @@ Also here: {{present}}
 RECENT EVENTS:
 {{recentChat}}
 
-Write only what {{player}} notices, as their inner monologue: 1-3 short sentences, first person, present tense, like looking around during free time in a Danganronpa game. Plain prose only: no headings, labels, reports, lists, bold text or quotes. This isn't an investigation: never write Truth Bullets or evidence lines.
+Write only what {{player}} notices, as their inner monologue: 1-3 short sentences, first person, present tense, like looking around during free time in a Danganronpa game. Wrap the whole narration in single asterisks, like *The shelf is covered in dust.* Otherwise plain prose: no headings, labels, reports, lists, bold text or quotes. This isn't an investigation: never write Truth Bullets or evidence lines.
 {{found}}`;
 
 function text(value, max = 80) {

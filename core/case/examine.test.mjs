@@ -61,7 +61,7 @@ function run() {
     assert(!plain.includes("A knife is missing") && plain.includes("clearly important") && plain.includes("V3C| TB:"), "an ordinary spot gives no planted clue away, but real evidence still counts");
     const withWeapon = buildExamineNarrationPrompt({ ...cf, weapon: "Heavy gold trophy" }, { label: "Trophy" }, opts);
     assert(withWeapon.includes("Heavy gold trophy"), "the weapon is named so examining it finds evidence");
-    assert(plain.includes("Plain prose only") && !plain.includes("{{"), "default template filled, narration only");
+    assert(plain.includes("Wrap the whole narration in single asterisks") && !plain.includes("{{"), "default template filled, narration only");
     const custom = buildExamineNarrationPrompt(cf, { label: "Stove" }, { ...opts, template: "Narrate {{player}} looking at {{thing}}." });
     assert(custom.startsWith("Narrate Shuichi looking at the Stove.") && custom.includes("clearly important"), "an edited prompt still gets the findings rule");
     const free = buildExamineNarrationPrompt(cf, { label: "the floor drain", freeText: true, roomId: "kitchen" }, opts);
@@ -84,6 +84,10 @@ function run() {
     const loose = parseExamineNarration("**Heavy, solid gold.** It could kill someone.\n**Truth Bullet:** Gold Trophy — A heavy solid gold trophy lies by the body.");
     assert(loose.bullets[0]?.title === "Gold Trophy" && !loose.text.includes("**") && !loose.text.includes("Truth Bullet"), `lenient bullet line: ${JSON.stringify(loose)}`);
     assert(parseExamineNarration("TB: Blood Smear || A smear on the floor.").bullets[0]?.title === "Blood Smear", "bare TB line");
+    const starred = parseExamineNarration("<think>ok</think>*The shelf is dusty. Someone wiped one spot.*\nV3C| TB: Wiped Shelf || One spot on the shelf was wiped clean.");
+    assert(starred.text === "*The shelf is dusty. Someone wiped one spot.*" && starred.bullets.length === 1, `wrapped narration kept: ${JSON.stringify(starred)}`);
+    assert(parseExamineNarration("*The shelf.* *It's dusty.*").text === "*The shelf. It's dusty.*", "split asterisks wrap once");
+    assert(parseExamineNarration("The *old* shelf.").text === "The old shelf.", "inline emphasis dropped when not wrapped");
 
     // The partner's reaction note goes only to that partner, once.
     const note = buildPartnerReactionNote({ player: "Shuichi", label: "the knife rack", narration: "An empty slot.", found: "Missing Knife" });

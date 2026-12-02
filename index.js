@@ -6729,7 +6729,7 @@ async function examineLookDaily(look, claim = {}) {
     }
     // Any evidence line that slips through is dropped: this isn't an investigation.
     const { text } = parseExamineNarration(raw);
-    const narration = text || (raw ? "Nothing special about it." : "I couldn't make anything of it. (The AI didn't answer; try again.)");
+    const narration = text || (raw ? "*Nothing special about it.*" : "I couldn't make anything of it. (The AI didn't answer; try again.)");
 
     if (claim.coins) awardMonocoins(claim.coins, "Found while examining");
     if (claim.monokuma) {
@@ -6977,7 +6977,7 @@ async function examineLook(look) {
         console.warn("[Dangan][Case] Examine narration failed:", err);
     }
     const { text, bullets } = parseExamineNarration(raw);
-    const narration = text || (raw ? "Nothing stands out." : "I couldn't make anything of it. (The AI didn't answer; try again.)");
+    const narration = text || (raw ? "*Nothing stands out.*" : "I couldn't make anything of it. (The AI didn't answer; try again.)");
 
     const found = [];
     for (const b of bullets) {

@@ -191,7 +191,7 @@ CASE FACTS (hidden; never name the killer):
 RECENT EVENTS:
 {{recentChat}}
 
-Write only what {{player}} notices, as their inner monologue: 1-3 short sentences, first person, present tense, like a Danganronpa examination. Plain prose only: no headings, labels, reports, lists, bold text or quotes.
+Write only what {{player}} notices, as their inner monologue: 1-3 short sentences, first person, present tense, like a Danganronpa examination. Wrap the whole narration in single asterisks, like *The shelf is covered in dust.* Otherwise plain prose: no headings, labels, reports, lists, bold text or quotes.
 {{findings}}`;
 
 // The hidden call that writes what the player notices, Danganronpa style:
@@ -232,12 +232,17 @@ export function parseExamineNarration(raw) {
         .replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, "")
         .replace(/^[*_\s]*(?:V3C\s*[|｜]\s*)?(?:TB|Truth Bullet)\s*[:：][*_\s]*([^\n|]+?)\s*(?:\|\||—|–| - )\s*([^\n]*)$/gim, (_, title, description) => take(title, description))
         .replace(/V3C\s*[|｜]\s*TB\s*:\s*([^\n|]+?)\s*\|\|\s*([^\n]*)/gi, (_, title, description) => take(title, description))
-        .replace(/^#+\s.*$/gm, "")
+        .replace(/^#+\s.*$/gm, "");
+    // Narration the AI wrapped in *asterisks* (the default prompt asks for
+    // it) stays wrapped, once, as a whole; any other emphasis is dropped.
+    const wrapped = /^\s*["“]?\*(?!\*)/.test(text);
+    const plain = text
         .replace(/[*_]{1,3}([^*_\n]+)[*_]{1,3}/g, "$1")
+        .replace(/\*/g, "")
         .replace(/^\s*["“]|["”]\s*$/g, "")
         .replace(/\s+/g, " ")
         .trim();
-    return { text, bullets };
+    return { text: wrapped && plain ? `*${plain}*` : plain, bullets };
 }
 
 // One-time note for the partner who reacts to what the player just found.
