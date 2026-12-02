@@ -69,6 +69,10 @@ const HALL_LOOK_UP = 0.14;       // rad the mouse may tilt the view up from ther
 const HALL_LOOK_DOWN = 0.42;     //   and down (enough to point at Monokuma)
 const MOUSE_PITCH = 0.0016;      // rad per pixel, a little stiffer than turning
 const HOST_RISE_MS = 600;        // hosts come up through the floor (2D: dgn-host-rise)
+// Arriving in a room: once it has assembled, the people there fade in, one
+// just after another (as in the game, rather than all at once).
+const APPEAR_MS = 480;
+const APPEAR_STAGGER_MS = 110;
 const HOST_SINK_MS = 380;
 const ARRIVE_NEAR_M = 2.4;       // called-in people stand this far in front of you
 const ROOM_PITCH = -0.08;        // and nearly level
@@ -1002,6 +1006,11 @@ export function createRoom3d(deps) {
         const an = a.anim;
         if (!an || an.t0 == null) return an ? { dy: -1.1, sx: 1, sy: 1 } : null;
         const t = now - an.t0;
+        if (an.kind === 'appear') {
+            if (t >= APPEAR_MS) { a.anim = null; return null; }
+            const k = Math.max(0, t / APPEAR_MS);
+            return { dy: 0, sx: 1, sy: 1, op: k * k * (3 - 2 * k) };
+        }
         if (an.kind === 'sink') {
             const k = Math.min(1, t / HOST_SINK_MS);
             if (k >= 1) { a.anim = null; a.sunk = true; }
@@ -1088,6 +1097,13 @@ export function createRoom3d(deps) {
                 const an = actorAnim(m, now);
                 m.mesh.position.set(x, y + fit.lift + (an ? an.dy * fit.planeH : 0), z);
                 m.mesh.scale.set(fit.planeW * (an ? an.sx : 1), fit.planeH * (an ? an.sy : 1), 1);
+                // Fading in: the cut-out's alpha test drops while see-through
+                // (at its usual 0.5 the figure would pop in halfway).
+                const op = an?.op ?? 1;
+                if (m.mesh.material.opacity !== op) {
+                    m.mesh.material.opacity = op;
+                    m.mesh.material.alphaTest = op < 1 ? 0.02 : 0.5;
+                }
                 // The one you're talking to stands in the talk sprite instead.
                 if (m.mesh.material.map) m.mesh.visible = !build && m.key !== talk?.key && !m.sunk;
             });
@@ -1461,10 +1477,10 @@ export function createRoom3d(deps) {
         const el = elementUnder(vcur.x, vcur.y);
         // A spot, when the cursor isn't on a person or a button.
         if (!el?.closest?.('.dangan-ow-sprite, button, a, [role="button"], #dangan-r3d-talkmenu')) {
-            const s = spotAt(vcur.x, vcur.y);
-            if (s) { examineSpotAt(s, vcur.x, vcur.y); return; }
             const d = roomDoorAt(vcur.x, vcur.y);
             if (d) { enterDoor(d, { x: vcur.x, y: vcur.y }); return; }
+            const s = spotAt(vcur.x, vcur.y);
+            if (s) { examineSpotAt(s, vcur.x, vcur.y); return; }
         }
         if (!el) return;
         fire(el, 'mousedown', vcur.x, vcur.y);
@@ -1499,13 +1515,15 @@ export function createRoom3d(deps) {
         const onButton = !!vHover?.closest?.('button, [role="button"]');
         const leaveBtn = vHover?.closest?.('.dangan-r3d-leave button[data-a]');
         if (leaveBtn && !leaveBtn.classList.contains('is-sel')) selectLeave(leaveBtn.dataset.a);
-        if (!target && !onButton) {
-            const s = spotAt(vcur.x, vcur.y);
-            if (s) target = { kind: 'thing', id: `spot:${s.id}`, label: s.examined ? `${s.label} ✓` : s.label };
-        }
+        // A door first: a spot made from a picture of the room can sit right
+        // on it ("White door"), and the door is what it's there for.
         if (!target && !onButton) {
             const d = roomDoorAt(vcur.x, vcur.y);
             if (d) target = { kind: 'door', id: d.id, label: d.label || deps.getPinById?.(d.targetPinId)?.label || 'Door' };
+        }
+        if (!target && !onButton) {
+            const s = spotAt(vcur.x, vcur.y);
+            if (s) target = { kind: 'thing', id: `spot:${s.id}`, label: s.examined ? `${s.label} ✓` : s.label };
         }
         reticle.update({ visible: true, x: vcur.x, y: vcur.y, target, hot: onButton });
     }
@@ -2353,7 +2371,14 @@ export function createRoom3d(deps) {
             layer.style.opacity = '';
             resetParts(current.model);
             build = null;
-            for (const a of actors.values()) if (a.mesh.material.map) a.mesh.visible = true;
+            let i = 0;
+            for (const a of actors.values()) {
+                if (!a.mesh.material.map) continue;
+                a.mesh.visible = true;
+                // Not someone already rising in (a host).
+                if (!a.anim) a.anim = { kind: 'appear', t0: now + (i++) * APPEAR_STAGGER_MS };
+            }
+            layoutActors(now);
             roomReady();
         }
     }
