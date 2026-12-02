@@ -34,7 +34,7 @@ const extOf = (n) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] || '').toLowerCase();
 // convention, washes the game's deep shading out. Kept as a knob.
 export const COLOR_GAIN = 1.0;
 // Bump when processing changes, so the settings can offer to re-process.
-export const PROCESS_VERSION = 4;
+export const PROCESS_VERSION = 5;
 
 // Does this image have any meaningfully transparent pixels? Sampled small.
 function hasAlpha(image) {
@@ -192,6 +192,31 @@ function piecesOf(THREE, mesh, gain) {
 }
 
 const SHADOW_SUFFIX = '_shadow';
+
+// One shadow mask per bucket, worked out over all of them together. Buckets
+// already drawn as shadows take part (they can be the lower twin) but are
+// left as they are.
+function shadowMasks(buckets, u) {
+    let total = 0;
+    for (const b of buckets) total += b.merged.attributes.position.array.length;
+    const all = new Float32Array(total);
+    let o = 0;
+    const starts = [];
+    for (const b of buckets) {
+        const arr = b.merged.attributes.position.array;
+        starts.push(o);
+        all.set(arr, o);
+        o += arr.length;
+    }
+    const groups = new Int32Array(total / 9);
+    buckets.forEach((b, i) => groups.fill(i, starts[i] / 9, (starts[i] + b.merged.attributes.position.array.length) / 9));
+    const mask = findDropShadows(all, u, groups);
+    return buckets.map((b, i) => {
+        if (b.material.name?.endsWith(SHADOW_SUFFIX)) return null;
+        const t0 = starts[i] / 9, n = b.merged.attributes.position.array.length / 9;
+        return mask.subarray(t0, t0 + n);
+    });
+}
 function shadowMaterial(THREE, name, map) {
     return new THREE.MeshBasicMaterial({
         name: name.endsWith(SHADOW_SUFFIX) ? name : `${name}${SHADOW_SUFFIX}`,
@@ -318,11 +343,18 @@ export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) 
         out.add(mesh);
         meshes++;
     };
+    const mergedBuckets = [];
     for (const { material, part, geoms } of buckets.values()) {
         const merged = geoms.length === 1 ? geoms[0] : mergeGeometries(geoms, false);
         if (!merged) continue;
         geoms.forEach(g => { if (g !== merged) g.dispose(); });
-        const mask = material.name?.endsWith(SHADOW_SUFFIX) ? null : findDropShadows(merged.attributes.position.array, u);
+        mergedBuckets.push({ material, part, merged });
+    }
+    // Shadows are found across every texture at once: a plate's shadow card
+    // can use another texture than the plate.
+    const masks = shadowMasks(mergedBuckets, u);
+    for (const [bi, { material, part, merged }] of mergedBuckets.entries()) {
+        const mask = masks[bi];
         const nShadow = mask ? mask.reduce((a, b) => a + b, 0) : 0;
         if (!nShadow) { addMesh(merged, material, part); continue; }
         const [solid, shade] = splitByMask(THREE, merged, mask);

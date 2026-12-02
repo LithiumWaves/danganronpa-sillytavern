@@ -8,7 +8,7 @@
 //     turnSpeed: 1,             // hallway turning speed multiplier
 //     earshotM: 6,              // talking in 3D: who else hears (metres)
 //     quality: 'auto',          // 3D resolution: auto | high | balanced | low
-//     mapOnArrival: true,       // hallways open with the floor map (Tab) shown
+//     showMapOnArrival: false,      // hallways open with the floor map (Tab) shown
 //     rooms: {
 //       [pinId]: {
 //         camera:  { pos: [x,y,z], yaw, pitch } | null,   // rooms: fixed viewpoint
@@ -138,7 +138,7 @@ export function normalizeRoom3dSettings(raw) {
         turnSpeed: clamp(num(r.turnSpeed, 1), 0.3, 3),
         earshotM: clamp(num(r.earshotM, 6), 1, 40),
         quality: ['auto', 'high', 'balanced', 'low'].includes(r.quality) ? r.quality : 'auto',
-        mapOnArrival: r.mapOnArrival !== false,
+        showMapOnArrival: r.showMapOnArrival === true,
         // Camera eye height in metres; 0 = the default (from the footage).
         cameraHeight: num(r.cameraHeight, 0) > 0 ? clamp(num(r.cameraHeight, 0), 0.6, 2.5) : 0,
         // Model units per metre for every room; 0 = work it out from the models.

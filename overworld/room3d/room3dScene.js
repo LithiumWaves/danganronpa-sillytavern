@@ -127,7 +127,7 @@ export function createRoom3d(deps) {
     let pointer = null;                 // last pointer position over the room
     let build = null;                   // room entrance animation state
     let noticeUntil = 0;                // NOTICE rings showing until (ms)
-    let mapOpen = true;                 // hallway floor map (Tab)
+    let mapOpen = false;                // hallway floor map (Tab)
     let entering = null;                // door push-in before entering
     let activeDoor = null;              // the door you're facing up close
     let vcur = null;                    // rooms: the on-screen cursor while captured
@@ -480,7 +480,7 @@ export function createRoom3d(deps) {
             const floorY = Number.isFinite(info.floorY) ? info.floorY : box.min.y;
             const floorMask = mainFloorMask(grid, floorY, u);
             // A new hallway opens with the floor map shown or not, as set.
-            if (info.hallway && lastShownId !== pin.id) mapOpen = store().mapOnArrival !== false;
+            if (info.hallway && lastShownId !== pin.id) mapOpen = store().showMapOnArrival === true;
             lastShownId = pin.id;
             current = { pin, ref, model, u, hallway: info.hallway, grid, box, cfg, floorY, floorMask, mask: floorMask };
             setBodyMode(info.hallway ? 'hallway' : 'room');
@@ -2175,8 +2175,8 @@ export function createRoom3d(deps) {
             },
             {
                 kind: 'toggle', label: 'Floor map on arrival', note: 'Tab shows or hides it',
-                get: () => st().mapOnArrival !== false,
-                set: (on) => { st().mapOnArrival = on; settingsSave(); mapOpen = on; syncFloorMap(); },
+                get: () => st().showMapOnArrival === true,
+                set: (on) => { st().showMapOnArrival = on; settingsSave(); mapOpen = on; syncFloorMap(); },
             },
             { kind: 'heading', label: 'Mode' },
             ...(deps.setRoom3dEnabled ? [{ kind: 'action', label: 'Switch to 2D', note: 'Turn the 3D rooms off', run: thenDo(() => deps.setRoom3dEnabled(false)) }] : []),

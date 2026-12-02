@@ -48,7 +48,7 @@ console.log('room3dConfig: all tests passed');
     assert(normalizeRoomCfg({ ceiling: { cap: false } }).ceiling.cap === false, 'cap can be turned off');
     assert(normalizeRoomCfg({ ceiling: { color: 'auto' } }).ceiling.color === 'auto', 'auto colour kept');
     assert(normalizeRoomCfg({ ceiling: { color: 'red' } }).ceiling.color === '#050505', 'bad colour falls back to black');
-    assert(normalizeRoom3dSettings({}).mapOnArrival === true && normalizeRoom3dSettings({ mapOnArrival: false }).mapOnArrival === false, 'map on arrival default on, can be turned off');
+    assert(normalizeRoom3dSettings({}).showMapOnArrival === false && normalizeRoom3dSettings({ showMapOnArrival: true }).showMapOnArrival === true, 'map on arrival default off, can be turned on');
     console.log('room3dConfig: turn speed and ceiling ok');
 }
 
