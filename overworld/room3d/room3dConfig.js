@@ -24,6 +24,7 @@
 //                     parts of the map cut out and placed on their own
 //         mapPoints: [{ id, map: [mx,my] | null, at: [x,z] | null }],
 //         mapPointsOn: 'fitted' | null (see normalizeRoomCfg),
+//         assets: { [materialName]: { hidden: true } | { image: dataUrl } } (assetOverrides.js),
 //                     matched spots, picture <-> model (diorama MAP); two
 //                     or more complete ones win over mapFit / mapPieces
 //         blocks:  [{ id, kind: 'wall' | 'floor', pos: [x,y,z], size: [w,h,d],
@@ -147,6 +148,16 @@ export function normalizeRoomCfg(raw) {
         if (!map && !at) return null;
         return { id: String(p.id || `pt${i}`), map, at };
     }).filter(Boolean).slice(0, 64) : [];
+    // Pictures changed for this room (diorama ASSETS): hidden, or another image.
+    const assets = {};
+    if (r.assets && typeof r.assets === 'object') {
+        for (const [k, v] of Object.entries(r.assets)) {
+            const key = String(k).slice(0, 300);
+            if (!key || !v || typeof v !== 'object') continue;
+            if (v.hidden === true) assets[key] = { hidden: true };
+            else if (typeof v.image === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(v.image) && v.image.length <= 2_000_000) assets[key] = { image: v.image };
+        }
+    }
     let ceiling = null;
     if (r.ceiling && typeof r.ceiling === 'object') {
         const c = String(r.ceiling.color || '');
@@ -170,6 +181,7 @@ export function normalizeRoomCfg(raw) {
         // it (whole, centred). Older ones were on the picture stretched over
         // the map space; the diorama converts them once.
         mapPointsOn: r.mapPointsOn === 'fitted' ? 'fitted' : null,
+        assets,
     };
 }
 

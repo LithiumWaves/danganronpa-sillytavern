@@ -35,6 +35,7 @@ import { buildBlockMeshes, disposeBlockMeshes, BLOCK_DEFAULTS, autoCeiling } fro
 import { createBlockTools, blockCenter, setBlockCenter } from './blockTools.js';
 import { bakeMap } from './floorMapOverlay.js';
 import { warpFit, MAP_W, MAP_H, pictureRect, stretchedToFitted } from './mapFit.js';
+import { applyAssetOverrides, assetKey, baseMaterial, highlightAsset, imageFileToDataUrl, listAssets } from './assetOverrides.js';
 
 const ROOT_ID = 'dangan-diorama';
 const DOOR_W_M = 1.1;
@@ -87,6 +88,7 @@ export async function openDiorama(opts) {
                     <button type="button" class="dangan-dio-tab" data-tab="blocks" role="tab"><b>03</b>WALLS AND FLOORS</button>
                     <button type="button" class="dangan-dio-tab" data-tab="ceiling" role="tab"><b>04</b>CEILING</button>
                     <button type="button" class="dangan-dio-tab" data-tab="map" role="tab"><b>05</b>MAP</button>
+                    <button type="button" class="dangan-dio-tab" data-tab="assets" role="tab"><b>06</b>ASSETS</button>
                 </nav>
                 <div class="dangan-dio-kind"></div>
                 <section class="dangan-dio-pane dangan-dio-doors-sec" data-pane="doors">
@@ -137,6 +139,14 @@ export async function openDiorama(opts) {
                     <label class="dangan-dio-check"><input type="checkbox" class="dangan-dio-mapshow"> Show the map on the model</label>
                     <div class="dangan-dio-mappts"></div>
                     <div class="dangan-dio-note dangan-dio-mapstate"></div>
+                </section>
+                <section class="dangan-dio-pane dangan-dio-assets-sec" data-pane="assets">
+                    <div class="dangan-dio-head">ASSETS</div>
+                    <div class="dangan-dio-note">Click something on the model to pick its picture, then hide it or swap in your own: a door's nameplate with another cast's name or face, a poster. Only this room changes, even if other rooms use the same model. Its baked shadow follows it.</div>
+                    <div class="dangan-dio-asset-pick"></div>
+                    <div class="dangan-dio-sub">Changed in this room</div>
+                    <div class="dangan-dio-asset-list"></div>
+                    <input type="file" class="dangan-dio-asset-file" accept="image/*" hidden>
                 </section>
             </aside>
             <div class="dangan-dio-stage">
@@ -318,6 +328,8 @@ export async function openDiorama(opts) {
         tools.select(null);
         st = { pin, cfg, model, box, size, u, floorY, probe: createProbe(THREE, model), hallway: !!meta.hallway, blocks: null };
         rebuildBlocks();
+        selectedAsset = null;
+        syncAssetsView();
         const c = box.getCenter(new THREE.Vector3());
         orbit = { theta: 0.6, phi: 0.95, r: Math.max(size.x, size.z) * 0.9, target: new THREE.Vector3(c.x, floorY, c.z) };
         applyCut();
@@ -603,6 +615,8 @@ export async function openDiorama(opts) {
             t.setAttribute('aria-selected', String(t.dataset.tab === activeTab));
         }
         for (const pane of root.querySelectorAll('.dangan-dio-pane')) pane.hidden = pane.dataset.pane !== activeTab;
+        syncAssetsView();
+        syncAssetsPane();
         syncMap();
     }
     root.querySelector('.dangan-dio-tabs').addEventListener('click', (e) => {
@@ -1057,6 +1071,124 @@ export async function openDiorama(opts) {
 
     // ── Picking ─────────────────────────────────────────────────────────
     const raycaster = new THREE.Raycaster();
+    // ── Assets ──────────────────────────────────────────────────────────
+    // A picture of the model (every piece drawn with one material) hidden or
+    // swapped for this room: st.cfg.assets (assetOverrides.js).
+    let selectedAsset = null;
+    const assetFile = $('.dangan-dio-asset-file');
+    const assetsOf = () => (st ? (st.cfg.assets ||= {}) : {});
+    const assetLabel = (key) => String(key).split(/[\\/]/).pop().replace(/^\d{4}_/, '') || key;
+    function syncAssetsView() {
+        if (!st) return;
+        applyAssetOverrides(THREE, st.model, st.cfg.assets, { onLoad: touch });
+        if (activeTab === 'assets' && selectedAsset) highlightAsset(st.model, selectedAsset, 0x7fe9ff);
+        touch();
+    }
+    function thumb(src, size = 56) {
+        const c = document.createElement('canvas');
+        c.className = 'dangan-dio-asset-thumb';
+        c.width = c.height = size;
+        const g = c.getContext('2d');
+        const draw = (img) => {
+            const w = img.width || img.naturalWidth, h = img.height || img.naturalHeight;
+            if (!w || !h) return;
+            const k = Math.min(size / w, size / h);
+            g.clearRect(0, 0, size, size);
+            try { g.drawImage(img, (size - w * k) / 2, (size - h * k) / 2, w * k, h * k); } catch { /* not drawable */ }
+        };
+        if (typeof src === 'string') { const i = new Image(); i.onload = () => draw(i); i.src = src; }
+        else if (src) draw(src);
+        return c;
+    }
+    function assetButtons(key, box) {
+        const ov = assetsOf()[key];
+        const mk = (label, title, fn, cls = '') => {
+            const b = document.createElement('button');
+            b.type = 'button'; b.className = `dangan-dio-btn ${cls}`; b.textContent = label; b.title = title;
+            b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+            box.appendChild(b);
+        };
+        if (ov?.hidden) mk('Show', 'Show it again', () => setAsset(key, null));
+        else mk('Hide', 'Hide it in this room', () => setAsset(key, { hidden: true }), 'is-gold');
+        mk('Replace image…', 'Draw it with a picture of your own (it fills the same space; a nameplate\'s picture is wide and short)', () => { assetFile.dataset.key = key; assetFile.click(); });
+        if (ov) mk('Reset', 'Back as the model has it', () => setAsset(key, null));
+    }
+    function setAsset(key, value) {
+        const a = assetsOf();
+        if (value) a[key] = value; else delete a[key];
+        save();
+        syncAssetsView();
+        syncAssetsPane();
+    }
+    function syncAssetsPane() {
+        if (!st) return;
+        const pickBox = $('.dangan-dio-asset-pick');
+        const listBox = $('.dangan-dio-asset-list');
+        pickBox.innerHTML = '';
+        listBox.innerHTML = '';
+        const all = listAssets(st.model);
+        const changed = assetsOf();
+        if (selectedAsset) {
+            const info = all.get(selectedAsset);
+            const ov = changed[selectedAsset];
+            const row = document.createElement('div');
+            row.className = 'dangan-dio-asset is-picked';
+            row.appendChild(thumb(ov?.image || info?.image));
+            const txt = document.createElement('div');
+            txt.className = 'dangan-dio-asset-name';
+            txt.textContent = `${assetLabel(selectedAsset)}${ov?.hidden ? ' · hidden' : ov?.image ? ' · replaced' : ''}`;
+            txt.title = selectedAsset;
+            row.appendChild(txt);
+            const btns = document.createElement('div');
+            btns.className = 'dangan-dio-row';
+            assetButtons(selectedAsset, btns);
+            pickBox.appendChild(row);
+            pickBox.appendChild(btns);
+        } else {
+            pickBox.innerHTML = '<div class="dangan-dio-note">Nothing picked yet.</div>';
+        }
+        const keys = Object.keys(changed);
+        if (!keys.length) { listBox.innerHTML = '<div class="dangan-dio-note">None.</div>'; return; }
+        for (const key of keys) {
+            const ov = changed[key];
+            const row = document.createElement('div');
+            row.className = 'dangan-dio-asset' + (key === selectedAsset ? ' is-selected' : '');
+            row.appendChild(thumb(ov.image || all.get(key)?.image, 36));
+            const txt = document.createElement('div');
+            txt.className = 'dangan-dio-asset-name';
+            txt.textContent = `${assetLabel(key)} · ${ov.hidden ? 'hidden' : 'replaced'}`;
+            txt.title = all.has(key) ? key : `${key} (not in this model)`;
+            row.appendChild(txt);
+            const reset = document.createElement('button');
+            reset.type = 'button'; reset.className = 'dangan-dio-btn'; reset.textContent = '✕'; reset.title = 'Reset';
+            reset.addEventListener('click', (e) => { e.stopPropagation(); setAsset(key, null); });
+            row.appendChild(reset);
+            row.addEventListener('click', () => { selectedAsset = key; syncAssetsView(); syncAssetsPane(); });
+            listBox.appendChild(row);
+        }
+    }
+    function pickAsset(e) {
+        const r = canvas.getBoundingClientRect();
+        raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+        const hit = raycaster.intersectObject(st.model, true)
+            .find(h => h.object.visible && h.object.material?.visible !== false && h.point.y <= cut.constant);
+        selectedAsset = hit ? assetKey(baseMaterial(hit.object.material)) || null : null;
+        if (!hit) flashHint('Nothing there. Click a part of the model.');
+        syncAssetsView();
+        syncAssetsPane();
+    }
+    assetFile.addEventListener('change', async () => {
+        const file = assetFile.files?.[0];
+        const key = assetFile.dataset.key;
+        assetFile.value = '';
+        if (!file || !key || !st) return;
+        try {
+            setAsset(key, { image: await imageFileToDataUrl(file) });
+        } catch (err) {
+            flashHint(err?.message || "Couldn't read that image.");
+        }
+    });
+
     function pick(e) {
         if (!st) return null;
         const r = canvas.getBoundingClientRect();
@@ -1134,7 +1266,7 @@ export async function openDiorama(opts) {
         }
         if (!mode && (tools.pointerDown(e) || doorTools.pointerDown(e))) return;
         // Click a wall or floor patch to select it.
-        if (!mode && e.button === 0 && st.blocks) {
+        if (!mode && e.button === 0 && st.blocks && activeTab !== 'assets') {
             const r = canvas.getBoundingClientRect();
             raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
             const hit = raycaster.intersectObjects(st.blocks.children, false).find(h => h.point.y <= cut.constant);
@@ -1212,8 +1344,11 @@ export async function openDiorama(opts) {
         }
     });
     const endDrag = (e) => {
+        const click = drag && e && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4 && !drag.pan;
+        // ASSETS: a click picks the picture under it.
+        if (click && activeTab === 'assets' && !mode) { drag = null; pickAsset(e); return; }
         // A click on empty space (no orbiting) drops the selection.
-        if (drag && e && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4 && !drag.pan) { if (tools.selected()) tools.select(null); else deselectDoor(); }
+        if (click) { if (tools.selected()) tools.select(null); else deselectDoor(); }
         drag = null;
     };
     canvas.addEventListener('pointerup', (e) => {

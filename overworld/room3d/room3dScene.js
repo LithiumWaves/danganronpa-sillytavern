@@ -38,6 +38,7 @@ import { getModel, idFromRef, getWalkGrid, putWalkGrid, listModels } from './mod
 import { estimateUnitsPerMeter, sharedUnitsPerMeter } from './modelMeta.js';
 import { buildWalkGrid, findFloorAt, moveWithCollision, keepClear, createProbe, placeGroups, nearestCell, bestViewpoint, mainFloorMask, roomViewpoint, gridCacheKey, partsView, clearCells } from './walkGrid.js';
 import { createFloorMapOverlay } from './floorMapOverlay.js';
+import { applyAssetOverrides } from './assetOverrides.js';
 import { figureBounds, fitSprite } from './spriteFit.js';
 import { fitSimilarity, mapHeading, hallwayFit } from './mapFit.js';
 import { room3dStore, roomCfg } from './room3dConfig.js';
@@ -578,6 +579,7 @@ export function createRoom3d(deps) {
             resetParts(model);
             probe = createProbe(THREE, model);
             syncBlocks();
+            syncAssets();
             // People stand only where nothing is (not in chairs or tables).
             if (!info.hallway) {
                 const clear = clearCells(probe, THREE, grid, floorY, u);
@@ -819,6 +821,14 @@ export function createRoom3d(deps) {
 
     // The player's walls and floor patches (set in the diorama): drawn when
     // visible, solid to walk into either way.
+    // This room's changed pictures (diorama ASSETS): the model may be shared
+    // with other rooms, so it's set right for this one each time.
+    function syncAssets() {
+        if (!current?.model || !THREE) return;
+        applyAssetOverrides(THREE, current.model, current.cfg.assets, { onLoad: () => wake() });
+        wake();
+    }
+
     function syncBlocks() {
         disposeBlockMeshes(blockMeshes);
         blockMeshes = null;
@@ -3102,7 +3112,7 @@ export function createRoom3d(deps) {
         setActors,
         sinkActors,
         beginGroupDrag,
-        refreshUi: () => { syncBlocks(); renderUi(); wake(); },
+        refreshUi: () => { syncBlocks(); syncAssets(); renderUi(); wake(); },
         // Settings changed (scale, camera height, character size): re-place
         // the camera and the people now.
         refresh: refreshView,

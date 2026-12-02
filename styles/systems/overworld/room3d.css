@@ -1169,6 +1169,25 @@ body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !importan
     border-left: 2px solid transparent;
 }
 .dangan-dio-door.is-placed { border-left-color: var(--dio-gold); }
+/* ASSETS: a picked picture and the ones changed in this room. */
+.dangan-dio-asset {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    border-left: 3px solid rgba(255, 255, 255, 0.15);
+    background: rgba(255, 255, 255, 0.03);
+    cursor: pointer;
+}
+.dangan-dio-asset + .dangan-dio-asset { margin-top: 4px; }
+.dangan-dio-asset.is-picked { cursor: default; border-left-color: #5ff0ff; background: rgba(95, 240, 255, 0.08); margin-bottom: 6px; }
+.dangan-dio-asset.is-selected { border-left-color: #5ff0ff; }
+.dangan-dio-asset-thumb {
+    flex: none;
+    background: repeating-conic-gradient(#2a2a2e 0 25%, #1c1c20 0 50%) 0 0 / 10px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+}
+.dangan-dio-asset-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #ddd; }
 .dangan-dio-door.is-active { background: rgba(224, 16, 58, 0.18); border-left-color: var(--dio-red); }
 .dangan-dio-door.is-sub { margin-left: 18px; background: rgba(255, 255, 255, 0.02); }
 .dangan-dio-door.is-sub.is-selected { background: rgba(95, 240, 255, 0.1); border-left-color: #5ff0ff; }
