@@ -136,6 +136,9 @@ export function createRoom3d(deps) {
     let pendingSpawnFrom = null;        // room pin id we exited from
     let examining = false;              // a spot's narration is under way
     let spotsBusy = false;              // the room's spots are being made again
+    // Examining or rebuilding spots: the room takes no clicks and its view
+    // holds still (no edge or key panning, the cursor stays put).
+    const roomFrozen = () => examining || spotsBusy;
     // Rooms gone through by a room's door (dining hall -> kitchen), newest
     // last: R in a room walks back the way you came. Cleared in a hallway.
     let roomTrail = [];                 // [{ from: pinId, to: pinId }]
@@ -1225,8 +1228,8 @@ export function createRoom3d(deps) {
             yaw += take;
             turnLag -= take;
         }
-        else if (current && !current.hallway && keys.size && !build) stepRoomKeys(dt);
-        if (current && !current.hallway && (edge.x || edge.y) && !looking && !build) {
+        else if (current && !current.hallway && keys.size && !build && !roomFrozen()) stepRoomKeys(dt);
+        if (current && !current.hallway && (edge.x || edge.y) && !looking && !build && !roomFrozen()) {
             yaw -= edge.x * EDGE_PAN_SPEED * dt;
             pitch -= edge.y * EDGE_PAN_SPEED * 0.6 * dt;
             clampRoomView();
@@ -1535,7 +1538,11 @@ export function createRoom3d(deps) {
             wake();
             return;
         }
-        if (locked && vcur) { moveVirtual(Number(e.movementX) || 0, Number(e.movementY) || 0); return; }
+        if (locked && vcur) {
+            if (roomFrozen()) { if (edge.x || edge.y) edge = { x: 0, y: 0 }; return; }
+            moveVirtual(Number(e.movementX) || 0, Number(e.movementY) || 0);
+            return;
+        }
         trackRoomPointer(e);
         if (!looking) return;
         yaw -= (e.clientX - looking.x) * LOOK_SPEED;
