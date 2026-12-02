@@ -129,7 +129,6 @@ export function createRoom3d(deps) {
     let mapOpen = true;                 // hallway floor map (Tab)
     let entering = null;                // door push-in before entering
     let activeDoor = null;              // the door you're facing up close
-    let hintTimer = 0;
     let vcur = null;                    // rooms: the on-screen cursor while captured
     let vHover = null;                  // element under it
     let reticle = null;                 // the gear cursor (both modes)
@@ -233,7 +232,6 @@ export function createRoom3d(deps) {
         activeDoor = null;
         floorMap.destroy();
         if (capMesh) { capMesh.geometry.dispose(); capMesh.material.dispose(); capMesh = null; }
-        clearTimeout(hintTimer);
         if (document.pointerLockElement) document.exitPointerLock?.();
         document.removeEventListener('pointerlockchange', onLockChange);
         setBodyMode(null);
@@ -937,7 +935,10 @@ export function createRoom3d(deps) {
     }
 
     // Screen rect of each sprite -> its DOM proxy.
-    const tmpV = () => new THREE.Vector3();
+    // Scratch vectors, reused every frame (no garbage while walking).
+    let scratchA = null, scratchB = null;
+    const tmpV = () => (scratchA ||= new THREE.Vector3());
+    const viewV = () => (scratchB ||= new THREE.Vector3());
     function updateProxies() {
         const root = document.getElementById('dangan-overworld');
         if (!root || !root.classList.contains('is-3d')) return;
@@ -956,7 +957,7 @@ export function createRoom3d(deps) {
                 const x0 = fb.left - 0.5, x1 = fb.right - 0.5, y0 = 1 - fb.bottom, y1 = 1 - fb.top;
                 for (const [px, py] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
                     const v = tmpV().set(px, py, 0).applyMatrix4(a.mesh.matrixWorld);
-                    const view = v.clone().applyMatrix4(camera.matrixWorldInverse);
+                    const view = viewV().copy(v).applyMatrix4(camera.matrixWorldInverse);
                     if (view.z > -camera.near) { behind = true; break; }
                     v.project(camera);
                     const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h;
@@ -1309,7 +1310,7 @@ export function createRoom3d(deps) {
         if (k === 'escape' && document.querySelector('.dangan-r3d-leave')) { e.preventDefault(); closeLeave(); return; }
         if (entering || build) return;
         if (current.hallway) {
-            if (k === 'tab') { e.preventDefault(); mapOpen = !mapOpen; syncFloorMap(); showHint(); return; }
+            if (k === 'tab') { e.preventDefault(); mapOpen = !mapOpen; syncFloorMap(); return; }
             if (k === 'enter') { e.preventDefault(); interact(); return; }
         } else {
             if (k === ' ') { e.preventDefault(); notice(); return; }
@@ -1350,8 +1351,10 @@ export function createRoom3d(deps) {
         // yaw 0 looks down -Z
         const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
         const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+        const px = player.pos.x, pz = player.pos.z;
         moveWithCollision(THREE, probe, player.pos, (fx * f + rx * s) * speed, (fz * f + rz * s) * speed, current.u, WALL_GAP_M);
-        keepClear(probe, player.pos, current.u, WALL_GAP_M);
+        // Pressed against a wall, nothing moved: nothing to keep clear of.
+        if (player.pos.x !== px || player.pos.z !== pz) keepClear(probe, player.pos, current.u, WALL_GAP_M);
     }
 
     // Rooms: WASD/arrows pan within the limits. While editing, they fly the
@@ -1560,14 +1563,6 @@ export function createRoom3d(deps) {
         if (!silent) { try { t.onEnd?.(); } catch (err) { console.warn('[3D rooms] talk end', err); } }
     }
 
-    function showHint() {
-        const hint = ui?.querySelector('.dangan-r3d-hint');
-        if (!hint) return;
-        hint.classList.remove('is-gone');
-        clearTimeout(hintTimer);
-        hintTimer = setTimeout(() => hint.classList.add('is-gone'), 6000);
-    }
-
     // ── Edit-mode group drag (Edit Positions) ────────────────────────────
     const ray = () => new THREE.Raycaster();
     function floorPointAt(clientX, clientY) {
@@ -1728,11 +1723,6 @@ export function createRoom3d(deps) {
                 });
                 ui.appendChild(el);
             }
-            const hint = document.createElement('div');
-            hint.className = 'dangan-r3d-hint';
-            hint.textContent = 'WASD walk · Mouse look · Q / E turn · Click to talk or go in · Tab map · Middle-click frees the mouse';
-            ui.appendChild(hint);
-            showHint();
         }
         updateDoorLabels();
         updateCursorUi();
@@ -1746,11 +1736,12 @@ export function createRoom3d(deps) {
         const tx = -door.normal[1], tz = door.normal[0];        // along the wall
         const hw = 0.6 * u, top = 2.15 * u;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        const v = new THREE.Vector3();
+        const v = tmpV();
         const w = window.innerWidth, h = window.innerHeight;
-        for (const [a, y] of [[-1, 0], [1, 0], [-1, top], [1, top]]) {
+        for (let i = 0; i < 4; i++) {
+            const a = i & 1 ? 1 : -1, y = i & 2 ? top : 0;
             v.set(door.pos[0] + tx * hw * a, door.pos[1] + y, door.pos[2] + tz * hw * a);
-            if (v.clone().applyMatrix4(camera.matrixWorldInverse).z > -camera.near) return null;
+            if (viewV().copy(v).applyMatrix4(camera.matrixWorldInverse).z > -camera.near) return null;
             v.project(camera);
             const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h;
             minX = Math.min(minX, sx); maxX = Math.max(maxX, sx); minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);

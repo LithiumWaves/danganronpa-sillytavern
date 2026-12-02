@@ -128,3 +128,28 @@ console.log('walkGrid: all tests passed');
     assert(free.x === 3 && free.z === 3, 'open floor left alone');
     console.log('walkGrid: keepClear ok');
 }
+
+// The baked probe hits exactly what a plain raycast over the meshes hits.
+{
+    const probe = createProbe(THREE, root);
+    const rc = new THREE.Raycaster();
+    let rnd = 7;
+    const r = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+    let checked = 0, hitsSeen = 0;
+    for (let i = 0; i < 400; i++) {
+        const o = new THREE.Vector3(r() * 12, r() * 3, r() * 8);
+        const d = new THREE.Vector3(r() - 0.5, (r() - 0.5) * 0.6, r() - 0.5).normalize();
+        const far = 0.5 + r() * 10;
+        rc.set(o, d); rc.near = 0; rc.far = far;
+        const ref = rc.intersectObject(root, true)[0] || null;
+        const got = probe.cast(o.x, o.y, o.z, d.x, d.y, d.z, far);
+        assert(!!ref === !!got, `hit agreement on ray ${i}`);
+        if (ref) {
+            assert(Math.abs(ref.distance - got.distance) < 1e-4, `distance on ray ${i}: ${ref.distance} vs ${got.distance}`);
+            hitsSeen++;
+        }
+        checked++;
+    }
+    assert(hitsSeen > 50, 'enough rays hit something: ' + hitsSeen);
+    console.log(`walkGrid: baked probe matches raycasting (${checked} rays, ${hitsSeen} hits)`);
+}

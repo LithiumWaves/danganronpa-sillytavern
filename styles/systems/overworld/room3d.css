@@ -63,19 +63,6 @@
 }
 .dangan-r3d-door.is-far { opacity: 0.35; cursor: default; }
 .dangan-r3d-door.is-editing { border-style: dashed; }
-.dangan-r3d-hint {
-    position: fixed;
-    left: 50%;
-    bottom: 12px;
-    transform: translateX(-50%);
-    z-index: 26;
-    padding: 4px 10px;
-    border-radius: 4px;
-    background: rgba(0, 0, 0, 0.6);
-    color: #fff;
-    font-size: 0.85em;
-    pointer-events: none;
-}
 
 /* Toolbar (Exit to hallway, 3D edit) */
 #dangan-room3d-ui { position: fixed; inset: 0; z-index: 26; pointer-events: none; }
@@ -308,8 +295,6 @@ body.dangan-r3d-room .dangan-r3d-toolbar { bottom: 56px; }
 
 /* While the mouse is captured the browser hides the pointer itself; freed
    (middle click / Esc) it is an ordinary pointer everywhere. */
-.dangan-r3d-hint { transition: opacity 0.6s ease; }
-.dangan-r3d-hint.is-gone { opacity: 0; }
 
 /* Hallway floor map (Tab), like the game's: a large see-through plan over
    the middle of the view. The map is pre-tinted (floorMapOverlay.js) so
@@ -741,7 +726,6 @@ html body.dangan-ow-scene-active.dangan-r3d-talk #send_form {
 }
 body.dangan-r3d-talk #dangan-r3d-floormap,
 body.dangan-r3d-talk .dangan-r3d-door,
-body.dangan-r3d-talk .dangan-r3d-hint,
 body.dangan-r3d-talk .dangan-r3d-free,
 body.dangan-r3d-talk .dangan-r3d-edit-btn,
 body.dangan-r3d-talk .dangan-r3d-exit,

@@ -48,43 +48,69 @@ function accelerate(meshes) {
     }
 }
 
+// Every triangle of `meshes` in world space, in one geometry (positions only).
+function bakeWorld(THREE, meshes) {
+    let total = 0;
+    for (const m of meshes) {
+        const g = m.geometry;
+        const pos = g?.attributes?.position;
+        if (!pos) continue;
+        total += g.index ? g.index.count : pos.count;
+    }
+    const arr = new Float32Array(total * 3);
+    const v = new THREE.Vector3();
+    let k = 0;
+    for (const m of meshes) {
+        const g = m.geometry;
+        const pos = g?.attributes?.position;
+        if (!pos) continue;
+        const idx = g.index;
+        const n = idx ? idx.count : pos.count;
+        for (let i = 0; i < n; i++) {
+            v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m.matrixWorld);
+            arr[k++] = v.x; arr[k++] = v.y; arr[k++] = v.z;
+        }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    return geo;
+}
+
+// Rays against a room. The whole model is baked once into one world-space
+// geometry with one bounding-volume tree, so a ray is a single tree walk:
+// no loop over the model's meshes and no matrix maths per mesh (that cost
+// frames while walking, a dozen rays a frame over ~80 meshes each).
 function makeProbe(THREE, root) {
     const meshes = meshesOf(root);
-    accelerate(meshes);
-    const ray = new THREE.Raycaster();
-    ray.firstHitOnly = true;
-    const o = new THREE.Vector3();
-    const d = new THREE.Vector3();
-    const nm = new THREE.Matrix3();
-    const n = new THREE.Vector3();
+    accelerate(meshes);              // findFloorAt still raycasts these
+    const geo = bakeWorld(THREE, meshes);
+    const bvh = geo.attributes.position.count ? new MeshBVH(geo) : null;
+    let extraBvh = null;
+    const ray = new THREE.Ray();
     // First hit along a ray within `far`, with the face normal in world space.
+    // Alpha-cut faces count (fences are real geometry for collision).
     function cast(ox, oy, oz, dx, dy, dz, far) {
-        o.set(ox, oy, oz);
-        d.set(dx, dy, dz).normalize();
-        ray.set(o, d);
-        ray.near = 0;
-        ray.far = far;
-        const hits = ray.intersectObjects(all, false);
-        // Skip alpha-cut faces? They are real geometry for collision (fences),
-        // so keep them.
-        const h = hits[0];
-        if (!h) return null;
-        let ny = 0;
-        if (h.face) {
-            nm.getNormalMatrix(h.object.matrixWorld);
-            n.copy(h.face.normal).applyMatrix3(nm).normalize();
-            ny = n.y;
+        ray.origin.set(ox, oy, oz);
+        ray.direction.set(dx, dy, dz).normalize();
+        let h = bvh ? bvh.raycastFirst(ray, THREE.DoubleSide, 0, far) : null;
+        if (extraBvh) {
+            const e = extraBvh.raycastFirst(ray, THREE.DoubleSide, 0, far);
+            if (e && (!h || e.distance < h.distance)) h = e;
         }
-        return { distance: h.distance, point: h.point.clone(), ny, normal: n.clone() };
+        if (!h || !(h.distance <= far)) return null;
+        const nrm = h.face?.normal;
+        const len = nrm ? Math.hypot(nrm.x, nrm.y, nrm.z) || 1 : 1;
+        const normal = nrm ? { x: nrm.x / len, y: nrm.y / len, z: nrm.z / len } : { x: 0, y: 0, z: 0 };
+        return { distance: h.distance, point: { x: h.point.x, y: h.point.y, z: h.point.z }, ny: normal.y, normal };
     }
     // Extra solid meshes on top of the model (walls and floor patches the
     // player added); replaced as a whole.
-    let all = meshes;
     function setExtra(list = []) {
         const extra = list.filter(m => m?.isMesh);
         extra.forEach(m => m.updateMatrixWorld(true));
-        accelerate(extra);
-        all = extra.length ? meshes.concat(extra) : meshes;
+        const g = extra.length ? bakeWorld(THREE, extra) : null;
+        extraBvh?.geometry?.dispose?.();
+        extraBvh = g && g.attributes.position.count ? new MeshBVH(g) : null;
     }
     return { cast, meshes, setExtra };
 }
