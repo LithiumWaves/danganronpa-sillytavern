@@ -3,7 +3,7 @@
 // here is evidence. Kept per save and made fresh each chapter. Pure helpers,
 // unit tested.
 
-import { describeRoomOwner } from "./examine.js";
+import { describeRoomOwner, spotViewInstructions } from "./examine.js";
 
 export const DAILY_COINS = Object.freeze({ min: 3, max: 10 });
 export const HIDDEN_MONOKUMA_COINS = 10;
@@ -57,17 +57,19 @@ export function normalizeDailyExamine(raw, chapter = 0) {
 }
 
 // The daily version of the spots prompt: no evidence, just things to look at.
-export function buildDailyHotspotPrompt({ roomLabel = "", owner = null, previous = [], min = 4, max = 6 } = {}) {
+// `view`: what the AI can see of the room (spotViewInstructions).
+export function buildDailyHotspotPrompt({ roomLabel = "", owner = null, previous = [], min = 4, max = 6, view = null } = {}) {
     const before = previous.map((l) => text(l, 40)).filter(Boolean);
+    const seen = spotViewInstructions(view);
     return `A Danganronpa school life. List the things in a room the player can look at up close during free time.
 
 ROOM: ${roomLabel || "a room"}
-${owner?.name ? `${describeRoomOwner(owner)}\n` : ""}
+${seen.intro}${owner?.name ? `${describeRoomOwner(owner)}\n` : ""}
 Reply with one JSON object and nothing else:
-{ "spots": [{ "label": "short name of an object or place, 1-4 words" }] }
+{ "spots": [{ "label": "short name of an object or place, 1-4 words"${seen.shape} }] }
 
 Rules:
-- ${min} to ${max} spots: furniture, objects and corners that fit this room and are fun to look at.${owner?.name ? `\n- Fill the room with belongings and details that fit ${owner.name}: their talent, hobbies and personality.` : ""}${before.length ? `\n- This room was already looked at with these spots: ${before.join(", ")}. Pick other objects and places.` : ""}`;
+- ${min} to ${max} spots: furniture, objects and corners that fit this room and are fun to look at.${seen.rules}${owner?.name ? `\n- Fill the room with belongings and details that fit ${owner.name}: their talent, hobbies and personality.` : ""}${before.length ? `\n- This room was already looked at with these spots: ${before.join(", ")}. Pick other objects and places.` : ""}`;
 }
 
 // New spots get Monocoins in one or two of them (3–10 each). `coins`, when

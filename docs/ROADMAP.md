@@ -205,7 +205,7 @@ Built with these differences:
 - One WORLD button in the Truth tab holds both the spoiler-free list and the gated editor
   (`truth/worldTruthEditor.js`), so there's no separate `secretsView.js`.
 - A secret file's spot in its room is picked the first time the room is examined in its
-  chapter (`findSecretAtSpot`); with daily examine off, walking in finds it.
+  chapter (`findSecretAtSpot`).
 - The MARK AS MASTERMIND stamp only reveals the final truth once the final chapter has come.
 - The final trial: `startFinalTrial` sets `worldTruth.finalTrial = "active"`, `caseTruthFor`
   sends `buildWorldTruthBlock`, the vote's answer is the mastermind, and `finishFinalTrial`

@@ -25,31 +25,67 @@ export function describeRoomOwner(owner) {
     return `WHOSE ROOM: this is ${who}'s private room${owner.dead ? ` (${owner.name} is dead)` : ""}.${card ? `\nAbout them: ${card}` : ""}`;
 }
 
+// How the AI sees the room when it picks spots, so it only names things
+// that are really there: a picture of it attached (`view.image`), or,
+// without one, the parts of the room's 3D model its view shows
+// (`view.regions`: [{ id, name, part, x, y, cells, heightM }]).
+// Returns { intro, shape, rules } to drop into a spots prompt.
+export const MAX_VIEW_REGIONS = 40;
+export function spotViewInstructions(view = null) {
+    if (view?.image) {
+        return {
+            intro: "A picture of the room, as the player sees it, is attached.\n",
+            shape: `, "x": 0-100, "y": 0-100`,
+            rules: `\n- Only things you can actually see in the picture, each a different object. Never name anything that isn't in it.\n- "x" and "y": the middle of that object in the picture, in percent from the left edge and from the top edge.`,
+        };
+    }
+    const regions = (Array.isArray(view?.regions) ? view.regions : [])
+        .slice()
+        .sort((a, b) => (b.cells || 0) - (a.cells || 0))
+        .slice(0, MAX_VIEW_REGIONS);
+    if (regions.length) {
+        const lines = regions.map((r) => `${text(r.id, 12)}: ${text(r.name, 40)} (${text(r.part, 12)}) at ${Math.round(r.x)}%, ${Math.round(r.y)}% · ${r.cells} cells · ${r.heightM} m up`).join("\n");
+        return {
+            intro: `WHAT THE PLAYER SEES (parts of the room's 3D model: id: name (kind) at % from left, % from top · size in screen cells · height above the floor):\n${lines}\n`,
+            shape: `, "part": "id of the part it is on"`,
+            rules: `\n- Only things on the parts listed, each on its own part, picked by its id. The names are the model's own and may be cryptic: judge by kind, size, height and place. Skip bare floor, walls and ceiling unless the thing really is there.`,
+        };
+    }
+    return { intro: "", shape: "", rules: "" };
+}
+
 // `previous`: the labels the room had before, when its spots are made again,
-// so the new set looks at different things.
-export function buildHotspotPrompt({ caseFile, roomId, roomLabel, owner = null, previous = [] }) {
+// so the new set looks at different things. `existing`: spots the room
+// already has from daily life; evidence goes into those where it fits.
+// `view`: what the AI can see (spotViewInstructions).
+export function buildHotspotPrompt({ caseFile, roomId, roomLabel, owner = null, previous = [], existing = [], view = null }) {
     const clues = cluesInRoom(caseFile, roomId);
     const isScene = caseFile?.body?.roomId === roomId;
     const clueLines = clues.map((c, i) => `${i + 1}. ${c.text}`).join("\n");
     const before = previous.map((l) => text(l, 40)).filter(Boolean);
+    const known = existing.map((l) => text(l, 40)).filter(Boolean);
+    const seen = spotViewInstructions(view);
     return `A Danganronpa investigation. List the things in a room the player can examine up close.
 
 ROOM: ${roomLabel || roomId}
-${owner?.name ? `${describeRoomOwner(owner)}\n` : ""}${isScene ? `This is the crime scene: ${caseFile.victim}'s body is here. ${caseFile.body.state}\n` : ""}EVIDENCE HIDDEN IN THIS ROOM:
+${seen.intro}${owner?.name ? `${describeRoomOwner(owner)}\n` : ""}${isScene ? `This is the crime scene: ${caseFile.victim}'s body is here. ${caseFile.body.state}\n` : ""}EVIDENCE HIDDEN IN THIS ROOM:
 ${clueLines || "(none)"}
-
+${known.length ? `\nSPOTS THIS ROOM ALREADY HAS:\n${known.map((l, i) => `${i + 1}. ${l}`).join("\n")}\n` : ""}
 Reply with one JSON object and nothing else:
-{ "spots": [{ "label": "short name of an object or place, 1-4 words", "clue": number of the evidence it hides, or null }] }
+{ "spots": [{ "label": "short name of an object or place, 1-4 words", "clue": number of the evidence it hides, or null${seen.shape} }] }
 
 Rules:
 - ${MIN_SPOTS} to ${MAX_SPOTS} spots: ordinary furniture and objects of this room${isScene ? ", including the body" : ""}.
 - Every piece of evidence above is hidden in exactly one spot. The spot's label must not give it away.
-- The other spots hide nothing.${owner?.name ? `\n- Fill the room with belongings and details that fit ${owner.name}: their talent, hobbies and personality. They're only things to look at: never add evidence beyond the list above.` : ""}${before.length ? `\n- This room was already looked at with these spots: ${before.join(", ")}. Pick a fresh set: other objects and places${isScene ? " (the body stays)" : ""}. The evidence still goes in a spot that fits it.` : ""}`;
+- The other spots hide nothing.${seen.rules}${known.length ? `\n- Keep the spots this room already has, with their labels exactly as written (they need no position). Put each piece of evidence in one of them where it really fits; add a new spot only for evidence that fits none of them.` : ""}${owner?.name ? `\n- Fill the room with belongings and details that fit ${owner.name}: their talent, hobbies and personality. They're only things to look at: never add evidence beyond the list above.` : ""}${before.length ? `\n- This room was already looked at with these spots: ${before.join(", ")}. Pick a fresh set: other objects and places${isScene ? " (the body stays)" : ""}. The evidence still goes in a spot that fits it.` : ""}`;
 }
 
 // Turns the model's reply into spots. Every anchor clue gets a spot even if
 // the model forgot one, so nothing planned becomes unfindable.
-export function parseHotspots(raw, { caseFile, roomId, isScene = false } = {}) {
+// With `fill: false` (the AI could see the room) no made-up filler spots
+// are added: fewer real ones beat spots on nothing. Each spot keeps the
+// "x"/"y" (percent of the picture) or "part" the AI gave it.
+export function parseHotspots(raw, { caseFile, roomId, isScene = false, fill = true } = {}) {
     const clues = cluesInRoom(caseFile, roomId);
     const data = parseLooseJson(raw).value;
     const spots = [];
@@ -60,7 +96,10 @@ export function parseHotspots(raw, { caseFile, roomId, isScene = false } = {}) {
         const n = Number(s?.clue);
         const clue = Number.isInteger(n) && n >= 1 && n <= clues.length && !used.has(n - 1) ? clues[n - 1] : null;
         if (clue) used.add(n - 1);
-        spots.push({ label, clueId: clue?.id || "" });
+        const x = Number(s?.x), y = Number(s?.y);
+        const at = s?.x != null && s?.y != null && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 100 && y >= 0 && y <= 100 ? { x, y } : {};
+        const part = text(s?.part, 12);
+        spots.push({ label, clueId: clue?.id || "", ...at, ...(part ? { part } : {}) });
         if (spots.length >= MAX_SPOTS) break;
     }
     clues.forEach((clue, i) => {
@@ -71,7 +110,7 @@ export function parseHotspots(raw, { caseFile, roomId, isScene = false } = {}) {
     });
     if (isScene && !spots.some((s) => /body|corpse/i.test(s.label))) spots.unshift({ label: "The body", clueId: "" });
     const fillers = ["Floor", "Corner", "Shelf", "Table", "Door"];
-    while (spots.length < MIN_SPOTS) {
+    while (fill && spots.length < MIN_SPOTS) {
         const label = fillers.find((f) => !spots.some((s) => s.label === f)) || `Spot ${spots.length + 1}`;
         spots.push({ label, clueId: "" });
     }

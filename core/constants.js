@@ -353,8 +353,6 @@ export const defaultSettings = {
     flashbackLights: true,
     // The chapter the final trial can start from.
     finalChapter: 6,
-    // Examine mode in daily life too (flavour, Monocoins, hidden Monokumas).
-    dailyExamineEnabled: true,
     // This chapter's daily examine spots, coins and hidden Monokumas
     // (core/case/dailyExamine.js).
     dailyExamine: null,

@@ -1,6 +1,6 @@
 import { CASE_STATUS, normalizeCaseFile } from "./caseFile.js";
 import { buildCasePrompt } from "./casePrompts.js";
-import { MAX_SPOTS, MIN_SPOTS, describeRoomOwner, buildExamineNarrationPrompt, buildHotspotPrompt, buildPartnerReactionNote, cluesInRoom, layoutHotspots, normalizeExamine, parseExamineNarration, parseHotspots, placeHotspots } from "./examine.js";
+import { MAX_SPOTS, MIN_SPOTS, spotViewInstructions, describeRoomOwner, buildExamineNarrationPrompt, buildHotspotPrompt, buildPartnerReactionNote, cluesInRoom, layoutHotspots, normalizeExamine, parseExamineNarration, parseHotspots, placeHotspots } from "./examine.js";
 
 function assert(cond, msg) {
     if (!cond) throw new Error(msg);
@@ -92,6 +92,26 @@ function run() {
     const toPartner = buildCasePrompt({ caseFile: pending, phase: "INVESTIGATION", roomId: "kitchen", speakerName: "Kaede Akamatsu" });
     assert(toPartner.reaction && toPartner.text.includes("[INVESTIGATING TOGETHER]"), "partner gets the note");
     assert(!buildCasePrompt({ caseFile: pending, phase: "INVESTIGATION", roomId: "kitchen", speakerName: "Kyoko" }).text.includes("INVESTIGATING TOGETHER"), "others don't");
+
+    // Seeing the room: a picture asks for positions, the 3D model's parts
+    // for part ids; nothing asks for neither.
+    const withPicture = buildHotspotPrompt({ caseFile: cf, roomId: "kitchen", roomLabel: "Kitchen", view: { image: true } });
+    assert(withPicture.includes("picture of the room") && withPicture.includes('"x"'), "picture prompt asks for x/y");
+    const regions = [{ id: "r1", name: "Counter_furniture", part: "furniture", x: 40, y: 60, cells: 12, heightM: 0.9 }];
+    const withParts = buildHotspotPrompt({ caseFile: cf, roomId: "kitchen", roomLabel: "Kitchen", view: { regions } });
+    assert(withParts.includes("r1: Counter_furniture") && withParts.includes('"part"'), "parts prompt lists parts");
+    assert(!buildHotspotPrompt({ caseFile: cf, roomId: "kitchen", roomLabel: "Kitchen" }).includes('"x"'), "no view, no positions");
+    assert(spotViewInstructions(null).intro === "", "empty instructions without a view");
+    // Daily spots already there: evidence goes into them.
+    const reuse = buildHotspotPrompt({ caseFile: cf, roomId: "kitchen", roomLabel: "Kitchen", existing: ["Knife rack", "Fridge"] });
+    assert(reuse.includes("SPOTS THIS ROOM ALREADY HAS") && reuse.includes("2. Fridge") && reuse.includes("labels exactly"), "existing spots in prompt");
+    // Positions and parts come through; off-picture ones don't; no fillers when seen.
+    const seen = parseHotspots(JSON.stringify({ spots: [{ label: "Stove", x: 30, y: 55 }, { label: "Sink", x: 140, y: 10 }, { label: "Table", part: "r1" }] }), { fill: false });
+    assert(seen.length === 3 && seen[0].x === 30 && seen[0].y === 55, `x/y kept: ${JSON.stringify(seen)}`);
+    assert(!("x" in seen[1]), "out-of-range position dropped");
+    assert(seen[2].part === "r1", "part kept");
+    assert(parseHotspots(JSON.stringify({ spots: [{ label: "Stove", x: 30, y: 55 }] }), { fill: false }).length === 1, "no fillers when the AI saw the room");
+    assert(parseHotspots(JSON.stringify({ spots: [{ label: "Stove" }] })).length === MIN_SPOTS, "fillers without a view");
 
     console.log("examine tests passed");
 }

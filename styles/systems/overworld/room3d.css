@@ -159,17 +159,18 @@
     position: fixed !important;
     left: max(12px, 1.5vh);
     bottom: max(12px, 1.5vh);
-    pointer-events: auto;
     padding: 0 !important;
     border: max(1px, 0.25vh) solid #fff !important;
     border-radius: 0 !important;
     background: #111 !important;
     transform: none !important;
     box-shadow: 0 0 0.6vh rgba(0, 0, 0, 0.7) !important;
-    opacity: 0.55;
+    pointer-events: none;
+    opacity: 0;
     transition: opacity 0.2s;
 }
-.dangan-r3d-notice-btn.is-on, .dangan-r3d-notice-btn:hover { opacity: 1; }
+/* Only while Tab's rings are up. */
+.dangan-r3d-notice-btn.is-on { opacity: 1; }
 .dangan-r3d-notice-btn .dangan-ow-room-btn-label {
     display: block;
     transform: none !important;
@@ -192,53 +193,6 @@
     letter-spacing: 0.18em;
     text-align: center;
 }
-
-/* EXIT and HELP, bottom right: THH's gold bars with a black key cap. */
-.dangan-r3d-exit {
-    position: fixed !important;
-    bottom: max(12px, 1.8vh);
-    z-index: 27;
-    display: flex !important;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1.2vh;
-    width: max(110px, 27vh);
-    height: max(26px, 5.4vh);
-    padding: 0 0.6vh 0 2.2vh !important;
-    border: 0 !important;
-    border-radius: 0.9vh !important;
-    background: linear-gradient(#ffd21f, #f2b800) !important;
-    color: #1a1400 !important;
-    transform: none !important;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0.3vh 0.8vh rgba(0, 0, 0, 0.45) !important;
-    pointer-events: auto;
-    cursor: pointer;
-}
-.dangan-r3d-exit .dangan-ow-room-btn-label {
-    transform: none !important;
-    font-family: "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
-    font-size: max(13px, 3vh);
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    color: #1a1400 !important;
-}
-.dangan-r3d-exit .dangan-ow-room-btn-label { font-family: var(--r3d-ui-font); font-weight: 700; font-size: max(15px, 3.3vh); letter-spacing: 0.16em; }
-.dangan-r3d-exit::after {
-    content: attr(data-key);
-    display: grid;
-    place-items: center;
-    min-width: max(20px, 4.2vh);
-    height: max(20px, 4.2vh);
-    padding: 0 0.5vh;
-    box-sizing: border-box;
-    border-radius: 0.6vh;
-    background: #0c0c0c;
-    color: #fff;
-    font: 700 max(10px, 1.8vh) / 1 Arial, sans-serif;
-    box-shadow: inset 0 -0.3vh 0 #333;
-}
-body.dangan-r3d-room .dangan-r3d-exit { right: max(12px, 1.8vh) !important; }
-.dangan-r3d-exit:hover, .dangan-r3d-exit:focus-visible { filter: brightness(1.12); outline: none; }
 
 /* "Leave the area?" */
 .dangan-r3d-leave {
@@ -830,11 +784,12 @@ body.dangan-r3d-talk #dangan-r3d-floormap,
 body.dangan-r3d-talk .dangan-r3d-door,
 body.dangan-r3d-talk .dangan-r3d-free,
 body.dangan-r3d-talk .dangan-r3d-edit-btn,
-body.dangan-r3d-talk .dangan-r3d-exit,
 body.dangan-r3d-talk .dangan-r3d-notice-btn,
 body.dangan-r3d-talk .dangan-r3d-chev { display: none !important; }
 
-#dangan-r3d-talk { position: fixed; inset: 0; z-index: 35; pointer-events: none; }
+/* Under SillyTavern's #sheld (z-index 30), so the dialogue box and the
+   typing bar stay on top of the big sprites; above the room UI (26-27). */
+#dangan-r3d-talk { position: fixed; inset: 0; z-index: 29; pointer-events: none; }
 .dangan-r3d-talk-cast {
     position: absolute;
     inset: 0;
@@ -858,33 +813,6 @@ body.dangan-r3d-talk .dangan-r3d-chev { display: none !important; }
 .dangan-r3d-talk-cast img.is-side.is-speaking { filter: none; opacity: 1; transform: scale(1.04); }
 .dangan-r3d-talk-cast img.is-main:not(.is-speaking) { filter: brightness(0.6); }
 @keyframes dangan-r3d-cast-in { from { opacity: 0; transform: translateY(4vh); } }
-.dangan-r3d-talk-bar {
-    position: absolute;
-    top: 12px;
-    right: 14px;
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    pointer-events: auto;
-}
-.dangan-r3d-talk-heard {
-    padding: 3px 10px;
-    border-radius: 3px;
-    background: rgba(0, 0, 0, 0.6);
-    color: #fff;
-    font-size: 0.85em;
-}
-.dangan-r3d-talk-leave {
-    padding: 5px 12px;
-    border: 2px solid var(--r3d-gold);
-    background: rgba(10, 8, 0, 0.85);
-    color: #fff;
-    font-weight: 800;
-    letter-spacing: 0.1em;
-    cursor: pointer;
-}
-.dangan-r3d-talk-leave kbd { margin-left: 6px; color: var(--r3d-gold); font-family: inherit; font-size: 0.8em; }
-.dangan-r3d-talk-leave:hover, .dangan-r3d-talk-leave:focus-visible { background: var(--r3d-gold); color: #1a1400; outline: none; }
 @media (prefers-reduced-motion: reduce) {
     .dangan-r3d-burst::before, .dangan-r3d-burst::after, .dangan-r3d-talk-cast img, #dangan-r3d-talkmenu { animation: none; }
 }
@@ -1698,3 +1626,76 @@ body.dangan-r3d-hallway .dangan-grab-confirm,
 body.dangan-r3d-room .dangan-grab-confirm { background: var(--r3d-red); color: #fff; }
 body.dangan-r3d-hallway .dangan-grab-confirm:hover:not(:disabled),
 body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff2a55; }
+
+/* Edit mode: examine spots as gold diamonds with their names; drag to move,
+   click to rename or delete. "Add spot" turns the cursor into a crosshair. */
+#dangan-room3d.is-placing, #dangan-room3d.is-placing canvas { cursor: crosshair !important; }
+.dangan-r3d-spotmarks { position: fixed; inset: 0; pointer-events: none; }
+.dangan-r3d-spotmark {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    transform: translate(-11px, -11px);
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+}
+.dangan-r3d-spotmark:active { cursor: grabbing; }
+.dangan-r3d-spotmark-dia {
+    width: 16px;
+    height: 16px;
+    margin: 3px;
+    transform: rotate(45deg);
+    border: 2px solid #f6d21f;
+    background: rgba(20, 16, 0, 0.6);
+    box-shadow: 0 0 8px rgba(246, 210, 31, 0.6);
+}
+.dangan-r3d-spotmark:hover .dangan-r3d-spotmark-dia { background: rgba(246, 210, 31, 0.5); }
+.dangan-r3d-spotmark-name {
+    padding: 1px 6px;
+    background: rgba(0, 0, 0, 0.7);
+    color: #f6d21f;
+    font: 700 12px/1.4 Arial, sans-serif;
+    white-space: nowrap;
+}
+.dangan-r3d-spotform {
+    position: fixed;
+    z-index: 28;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    width: 330px;
+    padding: 6px;
+    box-sizing: border-box;
+    background: rgba(12, 12, 18, 0.92);
+    border: 2px solid #f6d21f;
+    pointer-events: auto;
+}
+.dangan-r3d-spotform input {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    background: #000;
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    font: 13px Arial, sans-serif;
+}
+.dangan-r3d-spotform button {
+    padding: 4px 8px;
+    background: #f6d21f;
+    color: #1a1400;
+    border: 0;
+    font: 700 11px Arial, sans-serif;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+}
+.dangan-r3d-spotform button[data-a="delete"] { background: #e0335c; color: #fff; }
+.dangan-r3d-spotform button[data-a="cancel"] { background: #444; color: #fff; }
+
+/* No EXAMINE button in a 3D room: its spots are found with the cursor. */
+body.dangan-r3d-room .dangan-ow-examine-btn { display: none !important; }

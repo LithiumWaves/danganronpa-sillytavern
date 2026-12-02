@@ -82,6 +82,10 @@ function run() {
     assert(custom.startsWith("Describe the Rug.") && custom.includes("finds 3 Monocoins") && custom.includes("WHOSE ROOM"), "an edited template still gets the finds and the owner");
     assert(describeDailyExamine(rec2).includes("[MONOKUMA]"), "debug listing");
 
+    // The daily prompt sees the room too.
+    const seeing = buildDailyHotspotPrompt({ roomLabel: "Library", view: { image: true } });
+    assert(seeing.includes("picture of the room") && seeing.includes('"x"'), "daily picture prompt");
+
     console.log("dailyExamine tests passed");
 }
 

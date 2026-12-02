@@ -64,7 +64,7 @@ import { openRoutinesView } from "./social/routinesView.js";
 import { openEventsView, openPlanEventDialog } from "./social/eventsView.js";
 import { EVENT_STATUS, addGroupEvent, buildEventProposalPrompt, buildEventTodayNote, describeEventsForCase, describeGroupEvents, describeWhen, eventAttendees, eventFromMarker, eventsForSlot, finishPastEvents, isAtSlot, normalizeGroupEvents, parseEventMarkers, updateGroupEvent, upcomingEvents } from "./core/events/groupEvents.js";
 import { installChatWatch } from "./core/debug/chatWatch.js";
-import { MAX_SPOTS, MIN_SPOTS, buildExamineNarrationPrompt, buildHotspotPrompt, parseExamineNarration, parseHotspots, placeHotspots } from "./core/case/examine.js";
+import { MAX_SPOTS, MIN_SPOTS, buildExamineNarrationPrompt, buildHotspotPrompt, cluesInRoom, parseExamineNarration, parseHotspots, placeHotspots } from "./core/case/examine.js";
 import { ALL_MONOKUMAS_BONUS, HIDDEN_MONOKUMA_COINS, buildDailyHotspotPrompt, buildDailyNarrationPrompt, claimSpot, clearDailyRoom, describeDailyExamine, normalizeDailyExamine, planHiddenMonokumas, setDailySpots, untakenCoins } from "./core/case/dailyExamine.js";
 import { createExamineMode } from "./overworld/examineMode.js";
 import { buildTrialTruthBlock, getCaseBlackened } from "./core/case/trialTruth.js";
@@ -727,8 +727,15 @@ function getRoom3dLayer() {
         openCall: () => overworldSceneController?.showCallToRoomModal?.(),
         openTagAlong: () => overworldSceneController?.showTagAlongModal?.(),
         setRoom3dEnabled: (on) => setTitleToggleSetting("room3dEnabled", on),
+        // Examine spots: made when a room is ready, no button needed.
+        onRoomReady: (pin) => { void syncRoom3dSpots(pin); },
+        onSpotAdd: (label, point) => editRoom3dSpots({ add: { label, point } }),
+        onSpotMove: (id, point) => editRoom3dSpots({ move: { id, point } }),
+        onSpotRename: (id, label) => editRoom3dSpots({ rename: { id, label } }),
+        onSpotDelete: (id) => editRoom3dSpots({ remove: { id } }),
+        // The pause menu opens silently (not the Monopad's open sound).
         playSfx: (name) => {
-            const key = { move: "hover", pick: "click", back: "click", open: "open", close: "close" }[name];
+            const key = { move: "hover", pick: "click", back: "click", close: "close" }[name];
             if (key && sfx[key]) playSfx(sfx[key]);
         },
     });
@@ -1327,11 +1334,6 @@ async function maybeFindSecretFile(roomId, spotLabel) {
     if (shown) await shown;
     learnSecret(secret, { how: "a secret file" });
     return true;
-}
-
-// With daily examine off, a secret file is found just by walking in.
-function maybeFindSecretOnEntry(roomId) {
-    if (getMonopadSetting("dailyExamineEnabled") === false && getCurrentPhase() !== "TRIAL") void maybeFindSecretFile(roomId, "");
 }
 
 // The mastermind stamped in Social: the right person, in the final chapter,
@@ -5564,6 +5566,8 @@ function setInvestigationUnderway(on) {
     if (!investigationUnderway) examineController?.close?.();
     try { refreshPhaseHud(); } catch { /* the HUD may not exist yet */ }
     try { overworldSceneController?.render?.(); } catch { /* not built yet */ }
+    // A 3D room's spots switch between daily life's and the case's.
+    void syncRoom3dSpots();
 }
 
 // ── Phase changes, undo and the Phase HUD ─────────────────────────────────────
@@ -6590,7 +6594,7 @@ function canExamineHere() {
         const caseFile = getCaseFile();
         return Boolean(caseFile?.discovered) && caseFile.status !== CASE_STATUS.CLOSED;
     }
-    return (phase === "DAY" || phase === "NIGHT") && getMonopadSetting("dailyExamineEnabled") !== false;
+    return phase === "DAY" || phase === "NIGHT";
 }
 
 // ── Examine during daily life ─────────────────────────────────────────────────
@@ -6628,22 +6632,18 @@ function listExamineFloors() {
 // Coins left in a room that /examine reset cleared, for its next spots.
 const pendingDailyCoins = new Map();
 
-async function loadDailySpots({ again = false } = {}) {
+async function loadDailySpots({ again = false, reseat = false } = {}) {
     const roomId = getCurrentLocationId();
     const roomLabel = getCurrentRoomLabel() || roomId;
     if (!roomId) return { roomLabel, spots: [] };
     let record = planHiddenMonokumas(getDailyExamine(), listExamineFloors());
     const before = record.rooms[roomId]?.spots;
-    if (again || !before?.length) {
+    if (again || reseat || !before?.length) {
         const previous = again ? (before || []).map((sp) => sp.label) : [];
-        let raw = "";
-        try {
-            raw = await generateIsolated(buildDailyHotspotPrompt({ roomLabel, owner: getRoomOwnerInfo(roomId), previous, min: MIN_SPOTS, max: MAX_SPOTS }), { maxTokens: 1200, reasoning: { effort: "low", exclude: true } });
-        } catch (err) {
-            console.warn("[Dangan][Examine] Daily spots generation failed; using plain spots:", err);
-        }
-        if (previous.length && !raw) throw new Error("The AI didn't answer, so the room keeps its spots. Try again.");
-        const made = parseHotspots(raw, { caseFile: null, roomId });
+        const owner = getRoomOwnerInfo(roomId);
+        const { raw, seen } = await generateSpotsSeeing((view) => buildDailyHotspotPrompt({ roomLabel, owner, previous, min: MIN_SPOTS, max: MAX_SPOTS, view }), "Daily spots");
+        if ((previous.length || reseat) && !raw) throw new Error("The AI didn't answer, so the room keeps its spots. Try again.");
+        const made = placeSeenSpots(parseHotspots(raw, { caseFile: null, roomId, fill: !seen }), seen, roomId);
         // Making a room again never hides new coins: only the ones nobody took.
         const coins = before?.length ? untakenCoins(record, roomId) : pendingDailyCoins.get(roomId) ?? null;
         pendingDailyCoins.delete(roomId);
@@ -6734,27 +6734,172 @@ function getRoomOwnerInfo(roomId) {
 // Makes a room's spots. Evidence already found stays ticked off. When the
 // spots are made again (`previous` labels) and the AI doesn't answer, this
 // throws so the room keeps the spots it had.
+//
+// A room the case leaves alone (no evidence, not the scene) keeps the spots
+// it had in daily life as they are. One with evidence is made from those
+// spots too: the AI is told to hide the evidence in them where it fits and
+// add new spots only for what fits none.
 async function makeExamineSpots(caseFile, roomId, roomLabel, previous = []) {
-    let raw = "";
-    try {
-        raw = await generateIsolated(buildHotspotPrompt({ caseFile, roomId, roomLabel, owner: getRoomOwnerInfo(roomId), previous }), { maxTokens: 1200, reasoning: { effort: "low", exclude: true } });
-    } catch (err) {
-        console.warn("[Dangan][Case] Examine spots generation failed; using plain spots:", err);
+    const isScene = caseFile.body.roomId === roomId;
+    const daily = previous.length ? [] : (getDailyExamine().rooms[roomId]?.spots || []);
+    if (daily.length && !isScene && !cluesInRoom(caseFile, roomId).length) {
+        return daily.map((sp, i) => ({ id: sp.id || `spot${i + 1}`, label: sp.label, clueId: "", examined: false }));
     }
+    const owner = getRoomOwnerInfo(roomId);
+    const existing = daily.map((sp) => sp.label);
+    const { raw, seen } = await generateSpotsSeeing((view) => buildHotspotPrompt({ caseFile, roomId, roomLabel, owner, previous, existing, view }), "Examine spots");
     if (previous.length && !raw) throw new Error("The AI didn't answer, so the room keeps its spots. Try again.");
     const found = new Set(caseFile.clues.filter((c) => c.found).map((c) => c.id));
-    return parseHotspots(raw, { caseFile, roomId, isScene: caseFile.body.roomId === roomId })
+    const parsed = parseHotspots(raw, { caseFile, roomId, isScene, fill: !seen && !existing.length });
+    // Daily spots the AI left out stay (they're still there to look at).
+    for (const label of existing) {
+        if (!parsed.some((sp) => sp.label.toLowerCase() === label.toLowerCase())) parsed.push({ id: `spot${parsed.length + 1}`, label, clueId: "", examined: false });
+    }
+    return placeSeenSpots(parsed.map((sp, i) => ({ ...sp, id: `spot${i + 1}` })), seen, roomId)
         .map((sp) => (sp.clueId && found.has(sp.clueId) ? { ...sp, examined: true } : sp));
 }
 
-async function loadExamineSpots({ again = false } = {}) {
-    if (isDailyExamine()) return loadDailySpots({ again });
+// ── What the AI looks at when it makes a room's spots ─────────────────────────
+// 3D: a picture of the room's fixed view (without the people), and what the
+// model shows there part by part for an AI that can't see pictures; points
+// it names land on the model. 2D: the room's background picture; points go
+// through the way the background is cropped to the screen.
+
+function activeRoom3d() {
+    return room3dLayer?.isActive?.() && !room3dLayer.isHallway?.() ? room3dLayer : null;
+}
+
+function loadImageElement(url) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("The picture didn't load."));
+        img.src = url;
+    });
+}
+
+async function captureExamineView() {
+    const r3 = activeRoom3d();
+    if (r3) {
+        const shot = r3.captureView?.();
+        let regions = [];
+        try { regions = r3.describeView?.() || []; } catch (err) { console.warn("[Dangan][Examine] reading the 3D view failed:", err); }
+        return { kind: "3d", image: shot?.image || "", regions };
+    }
+    const pin = mapPanelController?.getPinByLocationId?.(getCurrentLocationId());
+    const url = getCurrentChatBackgroundUrl() || getBackgroundUrlByName(pin?.bg);
+    if (!url) return { kind: "2d", image: "" };
+    try {
+        const img = await loadImageElement(url);
+        const iw = img.naturalWidth, ih = img.naturalHeight;
+        const k = Math.min(1, 768 / Math.max(1, iw, ih));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(iw * k));
+        c.height = Math.max(1, Math.round(ih * k));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        return { kind: "2d", image: c.toDataURL("image/jpeg", 0.82), iw, ih };
+    } catch (err) {
+        console.warn("[Dangan][Examine] the room's picture couldn't be read:", err);
+        return { kind: "2d", image: "" };
+    }
+}
+
+// The last view spots were made from, for placing them (placeSeenSpots).
+let lastExamineView = null;
+
+// Asks for a room's spots showing the AI the room. makePrompt(view) builds
+// the prompt for what it gets: { image: true }, { regions }, or null (the
+// room's name only). Returns { raw, seen: "image" | "parts" | "" }.
+async function generateSpotsSeeing(makePrompt, what = "Spots") {
+    const view = await captureExamineView();
+    lastExamineView = view;
+    const opts = { maxTokens: 1200, reasoning: { effort: "low", exclude: true } };
+    if (view.image) {
+        try {
+            const raw = await generateVision(makePrompt({ image: true }), view.image, opts);
+            // A model that can't see answers without positions: try another way.
+            if (parseHotspots(raw, { fill: false }).some((sp) => Number.isFinite(sp.x))) return { raw, seen: "image" };
+            console.warn(`[Dangan][Examine] ${what}: the AI gave no positions with the picture; trying without it.`);
+        } catch (err) {
+            console.warn(`[Dangan][Examine] ${what}: the picture couldn't be sent (${err?.message || err}); trying without it.`);
+        }
+    }
+    let raw = "";
+    const parts = view.regions?.length ? { regions: view.regions } : null;
+    try {
+        raw = await generateIsolated(makePrompt(parts), opts);
+    } catch (err) {
+        console.warn(`[Dangan][Examine] ${what} generation failed:`, err);
+    }
+    return { raw, seen: raw && parts ? "parts" : "" };
+}
+
+// A point in the background picture (percent) to the screen (percent), as
+// the background is cropped to cover it, centred; null when it's cropped off.
+function backgroundPctToScreen(x, y, iw, ih) {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    if (!iw || !ih || !vw || !vh) return { x, y };
+    const k = Math.max(vw / iw, vh / ih);
+    const sx = ((x / 100) * iw * k - (iw * k - vw) / 2) / vw * 100;
+    const sy = ((y / 100) * ih * k - (ih * k - vh) / 2) / vh * 100;
+    return sx < 1 || sx > 99 || sy < 1 || sy > 99 ? null : { x: sx, y: sy };
+}
+
+// Saves where each new spot is (3D: on the model, 2D: on screen) and drops
+// the ones the AI saw nothing for. Evidence spots always stay: one with no
+// place of its own goes on a part of the room nothing else is on.
+function placeSeenSpots(spots, seen, roomId) {
+    const view = lastExamineView;
+    const r3 = view?.kind === "3d" ? activeRoom3d() : null;
+    const free = (view?.regions || []).filter((r) => r.part === "furniture").sort((a, b) => b.cells - a.cells);
+    const used = new Set();
+    const kept = [];
+    for (const sp of spots) {
+        const { x, y, part, ...rest } = sp;
+        let placed = false;
+        let region = part ? (view?.regions || []).find((r) => r.id === part) : null;
+        if (r3 && !Number.isFinite(x) && !region && r3.spotPoint?.(rest.label)) {
+            // Already has its place (a daily spot kept for the case).
+            placed = true;
+        } else if (r3) {
+            let at = null;
+            if (Number.isFinite(x)) at = r3.viewPoint?.(x, y);
+            if (!at && region) at = r3.viewPoint?.(region.x, region.y);
+            if (!at && (rest.clueId || !seen)) {
+                region = free.find((r) => !used.has(r.id));
+                if (region) at = r3.viewPoint?.(region.x, region.y);
+            }
+            if (region) used.add(region.id);
+            if (at) { r3.setSpotPoint(rest.label, at); placed = true; }
+            else placed = !!r3.spotPoint?.(rest.label);
+        } else if (view?.kind === "2d" && Number.isFinite(x)) {
+            const at = backgroundPctToScreen(x, y, view.iw, view.ih);
+            if (at) { saveSpotPosition(roomId, rest.label, at.x, at.y); placed = true; }
+        } else if (view?.kind === "2d") {
+            // Already has its place (a daily spot kept for the case).
+            placed = Boolean(getSpotPositions(roomId)[rest.label.toLowerCase()]);
+        }
+        if (placed || rest.clueId || !seen) kept.push(rest);
+    }
+    return kept;
+}
+
+function saveSpotPosition(roomId, label, x, y) {
+    const root = extension_settings[extensionName] ||= {};
+    root.examineSpotPositions ||= {};
+    root.examineSpotPositions[roomId] = { ...(root.examineSpotPositions[roomId] || {}), [String(label).toLowerCase()]: { x, y } };
+    saveSettingsDebounced();
+}
+
+async function loadExamineSpots({ again = false, reseat = false } = {}) {
+    if (isDailyExamine()) return loadDailySpots({ again, reseat });
     const roomId = getCurrentLocationId();
     const roomLabel = getCurrentRoomLabel() || roomId;
     let caseFile = getCaseFile();
     if (!caseFile || !roomId) return { roomLabel, spots: [] };
     let spots = caseFile.examine[roomId]?.spots;
-    if (again || !spots?.length) {
+    if (again || reseat || !spots?.length) {
         spots = await makeExamineSpots(caseFile, roomId, roomLabel, again ? (spots || []).map((sp) => sp.label) : []);
         caseFile = getCaseFile();
         setCaseFile({ ...caseFile, examine: { ...caseFile.examine, [roomId]: { spots } } });
@@ -6889,10 +7034,109 @@ async function examineFreeText(what) {
 function moveExamineSpot(spot, x, y) {
     const roomId = getCurrentLocationId();
     if (!roomId) return;
-    const root = extension_settings[extensionName] ||= {};
-    root.examineSpotPositions ||= {};
-    root.examineSpotPositions[roomId] = { ...(root.examineSpotPositions[roomId] || {}), [spot.label.toLowerCase()]: { x, y } };
-    saveSettingsDebounced();
+    saveSpotPosition(roomId, spot.label, x, y);
+}
+
+// ── Examine in 3D rooms ───────────────────────────────────────────────────────
+// No EXAMINE button: arriving in a room loads its spots (made the first time
+// from a picture of it) and hands them to the 3D layer, where the cursor
+// finds them and Tab rings them.
+let room3dSpotsToken = 0;
+async function syncRoom3dSpots(pin = null) {
+    const r3 = activeRoom3d();
+    if (!r3) return;
+    const pinId = pin?.id || r3.activePinId?.();
+    const token = ++room3dSpotsToken;
+    const roomPin = mapPanelController?.getPinByLocationId?.(getCurrentLocationId());
+    if (!canExamineHere() || (roomPin && pinId && roomPin.id !== pinId)) { r3.setExamineSpots([]); return; }
+    let result;
+    try {
+        result = await loadExamineSpots();
+    } catch (err) {
+        console.warn("[Dangan][Examine] 3D spots failed:", err);
+        notify({ tone: "error", title: "COULDN'T LOOK AROUND", message: err?.message || String(err) });
+        return;
+    }
+    if (token !== room3dSpotsToken || activeRoom3d() !== r3 || r3.activePinId?.() !== pinId) return;
+    let spots = result.spots || [];
+    // Spots from before rooms could be seen have no place on the model:
+    // made again once, from a picture of the room.
+    if (spots.length && !spots.some((sp) => r3.spotPoint?.(sp.label))) {
+        try {
+            spots = (await loadExamineSpots({ reseat: true })).spots || spots;
+        } catch (err) {
+            console.warn("[Dangan][Examine] placing old spots failed:", err);
+        }
+        if (token !== room3dSpotsToken || r3.activePinId?.() !== pinId) return;
+    }
+    const byId = new Map(spots.map((sp) => [sp.id, sp]));
+    r3.setExamineSpots(
+        spots.map((sp) => ({ id: sp.id, label: sp.label, examined: sp.examined, point: r3.spotPoint?.(sp.label) })),
+        { onExamine: (sp) => examineSpot(byId.get(sp.id) || sp) },
+    );
+}
+
+// Edit mode's spot changes, on the room's current spots (the daily record,
+// or the case's during an investigation).
+function editRoom3dSpots({ add = null, move = null, rename = null, remove = null }) {
+    const r3 = activeRoom3d();
+    const roomId = getCurrentLocationId();
+    if (!r3 || !roomId) return;
+    const daily = isDailyExamine();
+    const caseFile = daily ? null : getCaseFile();
+    if (!daily && !caseFile) { toastr.info("Examine spots can be edited in daily life or during an investigation.", "Danganronpa"); return; }
+    const record = daily ? planHiddenMonokumas(getDailyExamine(), listExamineFloors()) : null;
+    let spots = (daily ? record.rooms[roomId]?.spots : caseFile.examine[roomId]?.spots) || [];
+    spots = spots.map((sp) => ({ ...sp }));
+    const find = (id) => spots.find((sp) => sp.id === id);
+    const taken = (label, id = "") => spots.some((sp) => sp.id !== id && sp.label.toLowerCase() === label.toLowerCase());
+    let monokumas = record?.monokumas;
+    if (add) {
+        if (taken(add.label)) { toastr.info(`This room already has a spot called "${add.label}".`, "Danganronpa"); void syncRoom3dSpots(); return; }
+        let n = spots.length + 1;
+        while (find(`spot${n}`)) n += 1;
+        spots.push(daily
+            ? { id: `spot${n}`, label: add.label, examined: false, coins: 0, coinsTaken: false, monokuma: false }
+            : { id: `spot${n}`, label: add.label, clueId: "", examined: false });
+        r3.setSpotPoint(add.label, add.point);
+    }
+    if (move) {
+        const sp = find(move.id);
+        if (sp) r3.setSpotPoint(sp.label, move.point);
+    }
+    if (rename) {
+        const sp = find(rename.id);
+        if (sp && sp.label !== rename.label) {
+            if (taken(rename.label, sp.id)) { toastr.info(`This room already has a spot called "${rename.label}".`, "Danganronpa"); void syncRoom3dSpots(); return; }
+            const point = r3.spotPoint(sp.label);
+            r3.forgetSpotPoint(sp.label);
+            if (point) r3.setSpotPoint(rename.label, point);
+            const pos = getSpotPositions(roomId)[sp.label.toLowerCase()];
+            if (pos) saveSpotPosition(roomId, rename.label, pos.x, pos.y);
+            sp.label = rename.label;
+        }
+    }
+    if (remove) {
+        const sp = find(remove.id);
+        if (sp) {
+            // Evidence never becomes unfindable: it moves to another spot.
+            if (sp.clueId) {
+                const other = spots.find((x) => x.id !== sp.id && !x.clueId);
+                if (!other) { toastr.info("That spot hides evidence and there's no other spot to move it to. Add another spot first.", "Danganronpa"); void syncRoom3dSpots(); return; }
+                other.clueId = sp.clueId;
+            }
+            if (daily && sp.monokuma) {
+                const other = spots.find((x) => x.id !== sp.id);
+                if (other) other.monokuma = true;
+                monokumas = Object.fromEntries(Object.entries(monokumas).map(([k, m]) => [k, m.roomId === roomId && m.spotId === sp.id ? { ...m, spotId: other?.id || "" } : m]));
+            }
+            spots = spots.filter((x) => x.id !== sp.id);
+            r3.forgetSpotPoint(sp.label);
+        }
+    }
+    if (daily) setDailyExamine({ ...record, monokumas, rooms: { ...record.rooms, [roomId]: { spots } } });
+    else setCaseFile({ ...caseFile, examine: { ...caseFile.examine, [roomId]: { spots } } });
+    void syncRoom3dSpots();
 }
 
 let examineHintShown = false;
@@ -9178,6 +9422,35 @@ async function generateTrialDialogueWithProfile(profileId, prompt, { maxTokens =
         topP,
         stop,
     });
+}
+
+// Like generateIsolated, with a picture (a data URL) the model looks at.
+// Throws when the configured connection can't send one, so the caller can
+// fall back to words.
+async function generateVision(prompt, image, { maxTokens = 1200, reasoning = null } = {}) {
+    if (!image) throw new Error("No picture.");
+    const text = String(prompt || "").trim();
+    const content = [{ type: "text", text }, { type: "image_url", image_url: { url: image } }];
+    const messages = [{ role: "user", content }];
+    const source = getConfiguredGenerationSource("generationProvider");
+    if (source === "profile") {
+        const profileId = getProfileIdForSourceSetting("generationProvider");
+        if (profileId) {
+            if (!ConnectionManagerRequestService) throw new Error("ConnectionManagerRequestService is unavailable.");
+            const data = await ConnectionManagerRequestService.sendRequest(profileId, messages, maxTokens, undefined, { temperature: 0.25 });
+            return String(data?.content || "").trim();
+        }
+    }
+    if (source === "openrouter" || isOpenRouterGenerationEnabled()) {
+        return generateWithOpenRouter(content, { maxTokens, temperature: 0.25, topP: 0.9, stop: [], reasoning });
+    }
+    const ctx = window.SillyTavern?.getContext?.();
+    if (!ctx?.generateRaw) throw new Error("generateRaw not available");
+    // Chat Completion takes a message list with the picture in it; Text
+    // Completion can't see pictures.
+    if (ctx.mainApi && ctx.mainApi !== "openai") throw new Error("The main API can't take pictures.");
+    const result = await ctx.generateRaw({ prompt: messages, responseLength: maxTokens });
+    return String(result || "").trim();
 }
 
 // `raw` sends the prompt as is, without the analysis-engine preamble (for
@@ -15804,7 +16077,8 @@ jQuery(async () => {
                     isRoom3dEnabled: () => !!getMonopadSetting("room3dEnabled"),
                     getRoutines: getCharacterRoutines,
                     getTimeOfDay: getRoutineTimeOfDay,
-                    getExamineAction: () => (canExamineHere() ? { label: "Examine", onSelect: () => { void openExamineMode(); } } : null),
+                    // 3D rooms have no EXAMINE button: their spots are always there.
+                    getExamineAction: () => (canExamineHere() && !activeRoom3d() ? { label: "Examine", onSelect: () => { void openExamineMode(); } } : null),
                     onPresenceSynced: () => {
                         try { trialManager?.refreshGroupChatPortraits?.(); }
                         catch (e) { console.warn("[Dangan][Overworld] GCP refresh after presence sync failed:", e); }
@@ -16202,8 +16476,6 @@ $(".monopad-icon").on("mouseenter", function () {
             }
             if (key === "shareSchoolRules") syncMarkerPrompts();
             if (key === "aiMinigamesEnabled") { try { syncAiMinigamePrompt(); } catch { /* ignore */ } }
-            // The overworld's EXAMINE button comes and goes with it.
-            if (key === "dailyExamineEnabled") { try { overworldSceneController?.render?.(); } catch { /* not built yet */ } }
             if (key === "markerPromptsEnabled") {
                 // Warn again the next time it's turned on.
                 if (!next) markerPresetWarningShown = false;
@@ -21799,7 +22071,6 @@ function setCurrentLocationId(locationId) {
     if (prev !== root.map.currentLocationId) {
         maybeDiscoverBodyOnEntry(root.map.currentLocationId);
         try { noteRoomExplored(root.map.currentLocationId); } catch (e) { console.warn("[Dangan][Explore] visit failed:", e); }
-        try { maybeFindSecretOnEntry(root.map.currentLocationId); } catch (e) { console.warn("[Dangan][World] entry check failed:", e); }
         examineController?.close?.();
         try { refreshPhaseHud(); } catch { /* ignore */ }
     }

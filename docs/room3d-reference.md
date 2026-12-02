@@ -48,7 +48,7 @@ These are the behaviours `overworld/room3d/` aims to match. The wiki couldn't be
 - **Cursor:** a small yellow square reticle. Over something interesting, a yellow leader line runs to an icon box: a magnifier for objects, a person for people. A person also shows their name in yellow.
 - **Key points (NOTICE · OBSERVING):** rings pulse out on every examinable thing (**blue**) and every person (**pink**) for about 2 s.
   - A "NOTICE / OBSERVING" badge shows bottom-left.
-  - It plays automatically right after the room assembles and again on demand. Ours: **Q**, or the badge button.
+  - Ours: only on demand, with **Tab** (not on arrival); the badge shows only while the rings do, and the rings stay pinned to their people and things as the view pans.
 - **Examining:** the camera cuts to a close-up of the thing with a line of narration, then eases back (~0.4 s) to the room view. Hidden coins pop a "NICE!" medal (not implemented).
 - **Talking:** clicking a person cuts to their portrait with dialogue.
 - **Leaving:** EXIT (bottom-right) asks **"Leave the area?" Yes / No**.

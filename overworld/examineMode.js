@@ -1,11 +1,14 @@
-// Examine mode, after Killing Harmony's investigations: no markers on the
-// room. A small yellow crosshair roams it, turns into a diamond with a
-// magnifying glass over something you can examine, and the thing's name shows
-// in the yellow bar at the bottom. Clicking examines it. ARRANGE shows where
+// Examine mode, after the games' investigations: no markers on the room.
+// The 3D rooms' exploration cursor (room3d/reticle.js) roams it: over
+// something you can examine it becomes the magnifier in a blue square with a
+// gold line to the thing's name; over a person, the pink ring with a speech
+// bubble (clicking talks to them). Clicking a thing examines it. ARRANGE shows where
 // the spots are so they can be dragged onto the room's picture.
 // index.js supplies the spots and does the examining. While it's open the
 // overworld's right-hand buttons step aside and EXAMINING / LOOK AT… /
 // ARRANGE / REGENERATE take their slots, in the same style.
+
+import { createReticle } from "./room3d/reticle.js";
 
 const STYLE_ID = "dangan-examine-style";
 const ROOT_ID = "dangan-examine";
@@ -14,21 +17,12 @@ const DRAG_THRESHOLD_PX = 6;
 const HIT_RADIUS_VMIN = 6.5;
 
 const GOLD = "#f6d21f";
-const svgCursor = (svg, x, y, fallback) => `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${x} ${y}, ${fallback}`;
-
-const CROSSHAIR = svgCursor(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36"><g fill="none" stroke="#000" stroke-opacity=".55" stroke-width="4"><circle cx="18" cy="18" r="8"/><path d="M18 3v6M18 27v6M3 18h6M27 18h6"/></g><g fill="none" stroke="${GOLD}" stroke-width="2"><circle cx="18" cy="18" r="8"/><path d="M18 3v6M18 27v6M3 18h6M27 18h6"/></g><circle cx="18" cy="18" r="1.6" fill="${GOLD}"/></svg>`,
-    18, 18, "crosshair",
-);
-const DIAMOND = svgCursor(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path d="M32 3 61 32 32 61 3 32Z" fill="rgba(20,16,0,.55)" stroke="#000" stroke-opacity=".5" stroke-width="5"/><path d="M32 3 61 32 32 61 3 32Z" fill="none" stroke="${GOLD}" stroke-width="2.5"/><path d="M32 11 53 32 32 53 11 32Z" fill="none" stroke="${GOLD}" stroke-opacity=".55" stroke-width="1.5"/><circle cx="29" cy="29" r="8" fill="none" stroke="${GOLD}" stroke-width="3"/><path d="M35 35l8 8" stroke="${GOLD}" stroke-width="4" stroke-linecap="round"/></svg>`,
-    32, 32, "zoom-in",
-);
 
 const CSS = `
-#${ROOT_ID} { position: fixed; inset: 0; z-index: 45; cursor: ${CROSSHAIR}; }
-#${ROOT_ID}.dex-hot { cursor: ${DIAMOND}; }
+#${ROOT_ID} { position: fixed; inset: 0; z-index: 45; cursor: none; }
 #${ROOT_ID}.dex-busy { cursor: progress; }
+#${ROOT_ID} .dex-btns, #${ROOT_ID} form.dex-plate, #${ROOT_ID} .dex-text { cursor: auto; }
+#${ROOT_ID}.dex-arrange { cursor: default; }
 #${ROOT_ID} .dex-plate {
     position: absolute; left: 50%; bottom: 7vh; transform: translateX(-50%) skewX(-18deg);
     min-width: min(420px, 70vw); padding: 7px 40px; box-sizing: border-box; text-align: center;
@@ -126,6 +120,8 @@ export function createExamineMode(deps) {
     let endNarration = null;
     let unwatchView = null;
     let lookDrag = null;
+    let reticle = null;
+    let pointer = null;            // last pointer position over the room
 
     // Where a spot is on screen now, in %: fixed in 2D, projected in 3D.
     function spotPos(spot) {
@@ -140,6 +136,8 @@ export function createExamineMode(deps) {
         document.body.classList.remove("dangan-examining");
         root.remove();
         root = null;
+        reticle = null;
+        pointer = null;
         hovered = null;
         unwatchView?.();
         unwatchView = null;
@@ -174,11 +172,13 @@ export function createExamineMode(deps) {
         return best;
     }
 
+    // The bar only says what's going on ("Looking around…"); names show on
+    // the cursor's tag.
     function showPlate(spot) {
         const plate = root?.querySelector("div.dex-plate");
         if (!plate) return;
         clearTimeout(plateTimer);
-        if (spot) {
+        if (spot && arranging) {
             plate.querySelector("span").textContent = spot.label;
             plate.classList.remove("dim", "gone", "thinking");
             plate.classList.toggle("examined", Boolean(spot.examined));
@@ -214,12 +214,35 @@ export function createExamineMode(deps) {
             deps.getView?.()?.look(dx, dy);
             return;
         }
-        if (busy || arranging) return;
-        const spot = spotAt(e.clientX, e.clientY);
-        if (spot === hovered) return;
-        hovered = spot;
-        root.classList.toggle("dex-hot", Boolean(spot));
-        showPlate(spot);
+        pointer = { x: e.clientX, y: e.clientY, onUi: Boolean(e.target.closest?.(".dex-btns, form.dex-plate, .dex-text")) };
+        hovered = busy || arranging || pointer.onUi ? null : spotAt(e.clientX, e.clientY);
+        updateReticle();
+    }
+
+    // A person in the room under the cursor (examine mode lies over them).
+    function personAt(x, y) {
+        for (const el of document.elementsFromPoint(x, y)) {
+            if (root?.contains(el)) continue;
+            const sprite = el.closest?.("#dangan-overworld .dangan-ow-sprite[data-key]");
+            if (sprite && sprite.style.visibility !== "hidden") return sprite;
+        }
+        return null;
+    }
+
+    function personLabel(sprite) {
+        return sprite?.querySelector?.(".dangan-ow-sprite-img")?.alt || sprite?.dataset?.name || "";
+    }
+
+    function updateReticle() {
+        if (!reticle) return;
+        if (!pointer || pointer.onUi || busy || arranging) { reticle.update({ visible: false }); return; }
+        let target = null;
+        if (hovered) target = { kind: "thing", id: hovered.id, label: hovered.examined ? `${hovered.label} ✓` : hovered.label };
+        else {
+            const sprite = personAt(pointer.x, pointer.y);
+            if (sprite) target = { kind: "person", id: sprite.dataset.key, label: personLabel(sprite) };
+        }
+        reticle.update({ visible: true, x: pointer.x, y: pointer.y, target });
     }
 
     // 3D rooms: dragging on the room turns the camera, like outside examine
@@ -241,9 +264,15 @@ export function createExamineMode(deps) {
     async function onClick(e) {
         if (lookDrag?.moved) return;
         if (busy || e.button !== 0 || arranging) return;
-        if (e.target.closest("form.dex-plate, .dex-text")) return;
+        if (e.target.closest("form.dex-plate, .dex-text, .dex-btns")) return;
         const spot = spotAt(e.clientX, e.clientY);
-        if (!spot) return;
+        if (!spot) {
+            // A person: stop examining and talk to them, as a click on them
+            // outside examine mode would.
+            const sprite = personAt(e.clientX, e.clientY);
+            if (sprite) { close(); sprite.click(); }
+            return;
+        }
         deps.playSfx?.();
         await run(() => deps.onExamine(spot), spot.label.toLowerCase());
         spot.examined = true;
@@ -253,13 +282,14 @@ export function createExamineMode(deps) {
     async function run(fn, label = "") {
         busy = true;
         root?.classList.add("dex-busy");
-        root?.classList.remove("dex-hot");
+        updateReticle();
         setThinking(label);
         try { await fn(); } finally {
             busy = false;
             hovered = null;
             root?.classList.remove("dex-busy");
             showPlate(null);
+            updateReticle();
         }
     }
 
@@ -333,7 +363,7 @@ export function createExamineMode(deps) {
         const plate = root.querySelector("div.dex-plate");
         busy = true;
         root.classList.add("dex-busy");
-        root.classList.remove("dex-hot");
+        updateReticle();
         clearTimeout(plateTimer);
         plate.querySelector("span").textContent = "Looking around again";
         plate.classList.remove("dim", "gone", "examined");
@@ -352,6 +382,7 @@ export function createExamineMode(deps) {
                 root.classList.remove("dex-busy");
                 plate.classList.remove("thinking");
                 plate.classList.add("gone");
+                updateReticle();
             }
         }
     }
@@ -388,9 +419,9 @@ export function createExamineMode(deps) {
         arranging = !arranging;
         root.classList.toggle("dex-arrange", arranging);
         root.querySelector('[data-act="arrange"]')?.classList.toggle("on", arranging);
-        root.classList.remove("dex-hot");
         hovered = null;
         showPlate(null);
+        updateReticle();
         deps.onChange?.();
         return arranging;
     }
@@ -457,9 +488,13 @@ export function createExamineMode(deps) {
         });
         btns.addEventListener("pointermove", (e) => {
             e.stopPropagation();
-            if (hovered) { hovered = null; root.classList.remove("dex-hot"); showPlate(null); }
+            pointer = { x: e.clientX, y: e.clientY, onUi: true };
+            hovered = null;
+            updateReticle();
         });
+        reticle = createReticle(root);
         root.addEventListener("pointermove", onPointerMove);
+        root.addEventListener("pointerleave", () => { pointer = null; hovered = null; updateReticle(); });
         root.addEventListener("pointerdown", onPointerDown);
         root.addEventListener("click", (e) => { void onClick(e); });
         root.addEventListener("contextmenu", (e) => {

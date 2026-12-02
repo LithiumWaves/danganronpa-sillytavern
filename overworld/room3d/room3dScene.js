@@ -10,10 +10,13 @@
 //            eye height, nearly level, so the black ceiling and its lamps
 //            frame the top of the view as in the game. It pans a short
 //            way: push the cursor to a screen edge, or WASD/arrows
-//            (chevrons show where it can still go). NOTICE rings on every
-//            person and examined spot (Q, and on arrival), EXIT / Esc ->
-//            "Leave the area?". Arriving, the room assembles: floor, then
-//            furniture rising, then walls dropping in, then the people.
+//            (chevrons show where it can still go). Tab: NOTICE rings on
+//            every person and examine spot. Examine spots are made when
+//            the room is ready (index.js, from a picture of the view) and
+//            found with the cursor. R -> "Leave the area?"; while talking,
+//            R or Esc ends the conversation. Arriving, the room assembles:
+//            floor, then furniture rising, then walls dropping in, then
+//            the people.
 //   hallway  first person, level view: moving the mouse turns (the first
 //            click captures the cursor, Esc frees it), WASD walk, arrows
 //            turn, Shift runs, Tab shows or hides the floor map. E / Enter /
@@ -157,6 +160,14 @@ export function createRoom3d(deps) {
     let groupSpots = new Map();         // gid -> [x, y, z]
     let lastActorSig = '';
     const viewListeners = new Set();     // examine mode, while open
+    // Examine spots (rooms): [{ id, label, examined, point: [x, y, z] }],
+    // pinned to the model; hovered and clicked with the room's cursor.
+    let spots = [];
+    let spotPinId = null;               // the room they belong to
+    let spotHandlers = {};              // { onExamine(spot) }
+    let spotAdding = false;             // edit mode: the next click places one
+    let spotDrag = null;                // edit mode: { id, moved, x0, y0 }
+    let ringAnchors = [];               // NOTICE rings: [{ el, kind, sprite?, point? }]
 
     // ── Layer / renderer lifecycle ───────────────────────────────────────
     function ensureLayer() {
@@ -512,6 +523,8 @@ export function createRoom3d(deps) {
             // The entrance animation moves and hides parts of the room, so it
             // starts only after the probe and the camera have used it whole.
             if (arriving && !info.hallway) startBuild(model, floorY);
+            if (spotPinId !== pin.id) { spots = []; spotPinId = null; spotAdding = false; }
+            if (!info.hallway && !build) requestAnimationFrame(() => { if (token === showToken) roomReady(); });
             lastActorSig = '';
             renderUi();
             layer.classList.add('is-ready');
@@ -1233,6 +1246,12 @@ export function createRoom3d(deps) {
 
     function onPointerDown(e) {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
+        if (editing && spotAdding && current && !current.hallway) {
+            e.preventDefault();
+            const p = surfaceAt(e.clientX / window.innerWidth * 100, e.clientY / window.innerHeight * 100);
+            if (p) { setSpotAdding(false); openSpotForm({ point: p, x: e.clientX, y: e.clientY }); }
+            return;
+        }
         if (editing) {
             looking = { x: e.clientX, y: e.clientY };
             layer.classList.add('is-looking');
@@ -1336,6 +1355,11 @@ export function createRoom3d(deps) {
     function clickVirtual() {
         if (!vcur) return;
         const el = elementUnder(vcur.x, vcur.y);
+        // A spot, when the cursor isn't on a person or a button.
+        if (!el?.closest?.('.dangan-ow-sprite, button, a, [role="button"], #dangan-r3d-talkmenu')) {
+            const s = spotAt(vcur.x, vcur.y);
+            if (s) { examineSpotAt(s, vcur.x, vcur.y); return; }
+        }
         if (!el) return;
         fire(el, 'mousedown', vcur.x, vcur.y);
         fire(el, 'mouseup', vcur.x, vcur.y);
@@ -1365,8 +1389,13 @@ export function createRoom3d(deps) {
         }
         if (!locked || !vcur) { reticle.update({ visible: false }); return; }
         const sprite = vHover?.closest?.('.dangan-ow-sprite');
-        const target = sprite ? { kind: 'person', id: sprite.dataset.key, label: spriteName(sprite) } : null;
-        reticle.update({ visible: true, x: vcur.x, y: vcur.y, target, hot: !!vHover?.closest?.('button, [role="button"]') });
+        let target = sprite ? { kind: 'person', id: sprite.dataset.key, label: spriteName(sprite) } : null;
+        const onButton = !!vHover?.closest?.('button, [role="button"]');
+        if (!target && !onButton) {
+            const s = spotAt(vcur.x, vcur.y);
+            if (s) target = { kind: 'thing', id: `spot:${s.id}`, label: s.examined ? `${s.label} ✓` : s.label };
+        }
+        reticle.update({ visible: true, x: vcur.x, y: vcur.y, target, hot: onButton });
     }
 
     function updateCursorUi() {
@@ -1378,6 +1407,7 @@ export function createRoom3d(deps) {
     }
 
     function onPointerMove(e) {
+        if (spotDrag) { spotDragMove(e); return; }
         if (dragging) { dragMove(e); return; }
         if (!current) return;
         const locked = isLocked();
@@ -1435,7 +1465,8 @@ export function createRoom3d(deps) {
         wake();
     }
 
-    function onPointerUp() {
+    function onPointerUp(e) {
+        if (spotDrag) { spotDragEnd(e); return; }
         if (dragging) { dragEnd(); return; }
         if (!looking) return;
         looking = null;
@@ -1466,9 +1497,10 @@ export function createRoom3d(deps) {
             if (k === 'r' && !e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); menuKey('Escape'); }
             return;
         }
-        // Talking: Esc ends it; every other key belongs to the dialogue box.
+        // Talking: Esc or R ends it; every other key belongs to the dialogue
+        // box (typing an "r" in it never gets here: isTyping above).
         if (talk) {
-            if (k === 'escape') { e.preventDefault(); e.stopPropagation(); endTalk(); capture(null); }
+            if (k === 'escape' || (k === 'r' && !e.repeat)) { e.preventDefault(); e.stopImmediatePropagation(); endTalk(); capture(null); }
             return;
         }
         // The Esc that just freed the cursor has already been dealt with.
@@ -1489,7 +1521,7 @@ export function createRoom3d(deps) {
             if (k === 'tab') { e.preventDefault(); mapOpen = !mapOpen; syncFloorMap(); return; }
             if (k === 'enter') { e.preventDefault(); interact(); return; }
         } else {
-            if (k === ' ') { e.preventDefault(); notice(); return; }
+            if (k === 'tab') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) notice(); return; }
             // R leaves, as in THH (in edit mode it flies the camera up).
             if (k === 'r' && !editing) { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) askLeave(); return; }
         }
@@ -1602,6 +1634,8 @@ export function createRoom3d(deps) {
 
     function toggleEditing() {
         editing = !editing;
+        setSpotAdding(false);
+        closeSpotForm();
         if (editing) release();
         // People are dragged and resized through the overworld's own
         // position editing.
@@ -1730,12 +1764,7 @@ export function createRoom3d(deps) {
                 ${side.filter((_, i) => i % 2 === 0).map(c => `<img class="is-side is-left" data-key="${escapeHtml(c.key)}" src="${escapeHtml(c.url)}" alt="${escapeHtml(c.name)}">`).join('')}
                 ${main?.url ? `<img class="is-main is-speaking" data-key="${escapeHtml(key)}" src="${escapeHtml(main.url)}" alt="${escapeHtml(main.name)}">` : ''}
                 ${side.filter((_, i) => i % 2 === 1).map(c => `<img class="is-side is-right" data-key="${escapeHtml(c.key)}" src="${escapeHtml(c.url)}" alt="${escapeHtml(c.name)}">`).join('')}
-            </div>
-            <div class="dangan-r3d-talk-bar">
-                ${heard.length > 1 ? `<span class="dangan-r3d-talk-heard">In earshot: ${heard.map(k => escapeHtml(byKey.get(k)?.name || '')).filter(Boolean).join(', ')}</span>` : ''}
-                <button type="button" class="dangan-r3d-talk-leave">END TALK <kbd>Esc</kbd></button>
             </div>`;
-        el.querySelector('.dangan-r3d-talk-leave').addEventListener('click', (e) => { e.stopPropagation(); endTalk(); capture(null); });
         document.body.appendChild(el);
         // Whoever the dialogue box names steps forward.
         const nameEl = document.getElementById('dangan-vn-name');
@@ -1867,8 +1896,14 @@ export function createRoom3d(deps) {
                 }));
                 const tip = document.createElement('span');
                 tip.className = 'dangan-r3d-edit-tip';
-                tip.textContent = tip.dataset.base = 'WASD move · R/F up/down · drag to look · wheel over someone to resize them';
+                tip.textContent = tip.dataset.base = 'WASD move · R/F up/down · drag to look · wheel over someone to resize them · drag a spot to move it, click it to rename or delete';
                 bar.appendChild(tip);
+                if (deps.onSpotAdd) {
+                    bar.appendChild(btn('Add spot', 'Place an examine spot: click on the room where it goes', () => {
+                        closeSpotForm();
+                        setSpotAdding(!spotAdding);
+                    }, 'dangan-r3d-addspot'));
+                }
                 bar.appendChild(btn('Reset view', 'Forget the saved view', () => {
                     cfg.camera = null;
                     deps.saveSettings?.();
@@ -1889,13 +1924,11 @@ export function createRoom3d(deps) {
         ui.appendChild(free);
 
         if (!hallway) {
-            // EXIT (bottom right), NOTICE (bottom left) and edge chevrons,
-            // as in the game's room view. The overworld's own cursor names
-            // whoever you point at.
-            const exit = btn('EXIT', 'Leave this room (R)', () => askLeave(), 'dangan-r3d-exit');
-            exit.dataset.key = 'R';
-            ui.appendChild(exit);
-            const badge = btn('NOTICE', 'Show everything you can look at or talk to (Q)', () => notice(), 'dangan-r3d-notice-btn');
+            // NOTICE / OBSERVING (bottom left, only while Tab's rings show)
+            // and edge chevrons, as in the game's room view. R leaves.
+            const badge = document.createElement('div');
+            badge.className = 'dangan-r3d-notice-btn';
+            badge.innerHTML = '<span class="dangan-ow-room-btn-label">NOTICE</span>';
             ui.appendChild(badge);
             for (const dir of ['left', 'right', 'up', 'down']) {
                 const c = document.createElement('div');
@@ -1905,6 +1938,7 @@ export function createRoom3d(deps) {
             const rings = document.createElement('div');
             rings.className = 'dangan-r3d-rings';
             ui.appendChild(rings);
+            if (editing) renderSpotMarks();
         }
 
         if (hallway) {
@@ -2115,7 +2149,7 @@ export function createRoom3d(deps) {
             resetParts(current.model);
             build = null;
             for (const a of actors.values()) if (a.mesh.material.map) a.mesh.visible = true;
-            notice();
+            roomReady();
         }
     }
 
@@ -2136,7 +2170,9 @@ export function createRoom3d(deps) {
         for (const [dir, on] of Object.entries(slack)) {
             ui.querySelector(`.dangan-r3d-chev.is-${dir}`)?.classList.toggle('is-on', on && !build && !editing);
         }
-        // Rings.
+        // Rings (Tab): built once per NOTICE, each pinned to its person or
+        // spot and placed again every frame, so they stay on them as the
+        // view pans.
         const rings = ui.querySelector('.dangan-r3d-rings');
         if (rings) {
             const on = now < noticeUntil;
@@ -2145,27 +2181,39 @@ export function createRoom3d(deps) {
             if (on && !rings.dataset.built) {
                 rings.dataset.built = '1';
                 rings.innerHTML = '';
-                const add = (x, y, kind) => {
+                ringAnchors = [];
+                const add = (kind, anchor) => {
                     const r = document.createElement('div');
                     r.className = `dangan-r3d-ring is-${kind}`;
-                    r.style.left = `${x}px`;
-                    r.style.top = `${y}px`;
                     rings.appendChild(r);
+                    ringAnchors.push({ el: r, kind, ...anchor });
                 };
                 for (const el of document.querySelectorAll('#dangan-overworld.is-3d .dangan-ow-sprite')) {
-                    if (el.style.visibility === 'hidden') continue;
-                    const r = el.getBoundingClientRect();
-                    if (r.width) add(r.left + r.width / 2, r.top + r.height * 0.3, 'person');
+                    if (el.style.visibility !== 'hidden') add('person', { sprite: el });
                 }
-                for (const p of Object.values(current.cfg.examine)) {
-                    const s = toScreenPct(p);
-                    if (s) add(s.x / 100 * w, s.y / 100 * h, 'thing');
-                }
+                for (const sp of spots) add('thing', { point: sp.point });
             } else if (!on && rings.dataset.built) {
                 delete rings.dataset.built;
                 rings.innerHTML = '';
+                ringAnchors = [];
+            }
+            if (on) {
+                for (const a of ringAnchors) {
+                    let at = null;
+                    if (a.sprite) {
+                        if (a.sprite.isConnected && a.sprite.style.visibility !== 'hidden') {
+                            const r = a.sprite.getBoundingClientRect();
+                            if (r.width) at = { x: r.left + r.width / 2, y: r.top + r.height * 0.3 };
+                        }
+                    } else {
+                        at = pointToScreen(a.point);
+                    }
+                    a.el.style.display = at ? '' : 'none';
+                    if (at) { a.el.style.left = `${at.x}px`; a.el.style.top = `${at.y}px`; }
+                }
             }
         }
+        if (editing) placeSpotMarks();
     }
 
     // Settings changed (scale, camera height, character size): re-place the
@@ -2417,6 +2465,283 @@ export function createRoom3d(deps) {
         };
     }
 
+
+    // ── Examine spots (rooms) ────────────────────────────────────────────
+    // index.js makes them (from a picture of the room, §captureView) and
+    // hands them here with their points on the model. No button: hovering
+    // one turns the cursor into the magnifier with its name, clicking
+    // examines it, Tab rings them.
+    const SPOT_HIT_VMIN = 6.5;
+
+    function roomReady() {
+        if (!current || current.hallway || disposed) return;
+        const pin = current.pin;
+        try { deps.onRoomReady?.(pin); } catch (err) { console.warn('[3D rooms] room ready', err); }
+    }
+
+    function setExamineSpots(list, handlers = {}) {
+        if (!current || current.hallway) { spots = []; return; }
+        spotPinId = current.pin.id;
+        spots = (Array.isArray(list) ? list : [])
+            .filter(sp => sp && Array.isArray(sp.point) && sp.point.length === 3 && sp.point.every(Number.isFinite))
+            .map(sp => ({ id: String(sp.id), label: String(sp.label || ''), examined: !!sp.examined, point: sp.point.slice() }));
+        spotHandlers = handlers || {};
+        if (editing) renderSpotMarks();
+        updateReticle();
+        wake();
+    }
+
+    function pointToScreen(point) {
+        if (!point || !camera) return null;
+        const p = toScreenPct(point);
+        return p ? { x: p.x / 100 * window.innerWidth, y: p.y / 100 * window.innerHeight } : null;
+    }
+
+    // The spot nearest a screen point, within reach of the cursor.
+    function spotAt(x, y) {
+        if (!current || current.hallway || !spots.length || build) return null;
+        let best = null, bd = SPOT_HIT_VMIN / 100 * Math.min(window.innerWidth, window.innerHeight);
+        for (const sp of spots) {
+            const p = pointToScreen(sp.point);
+            if (!p) continue;
+            const d = Math.hypot(p.x - x, p.y - y);
+            if (d <= bd) { bd = d; best = sp; }
+        }
+        return best;
+    }
+
+    let examining = false;
+    async function examineSpotAt(sp, x, y) {
+        if (examining || flying || talk) return;
+        examining = true;
+        try {
+            await flyQuestion(x, y);
+            // The narration shows in the dialogue box, which needs the mouse.
+            release();
+            sp.examined = true;
+            updateReticle();
+            await spotHandlers.onExamine?.(sp);
+        } catch (err) {
+            console.warn('[3D rooms] examine', err);
+        } finally {
+            examining = false;
+        }
+    }
+
+    // Draw the room at its fixed view and hand back a picture of it (JPEG
+    // data URL), without the people, for the AI to look at. Points it names
+    // in the picture (percent) go through viewPoint() onto the model.
+    function captureView({ maxW = 768, quality = 0.82 } = {}) {
+        if (!isActive() || current.hallway || !renderer) return null;
+        const saved = { yaw, pitch };
+        const hidden = [];
+        for (const a of actors.values()) if (a.mesh.visible) { a.mesh.visible = false; hidden.push(a.mesh); }
+        try {
+            yaw = baseYaw; pitch = basePitch;
+            applyCamera();
+            camera.updateMatrixWorld();
+            renderer.render(scene, camera);
+            const src = renderer.domElement;
+            const k = Math.min(1, maxW / Math.max(1, src.width));
+            const c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(src.width * k));
+            c.height = Math.max(1, Math.round(src.height * k));
+            c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+            return { image: c.toDataURL('image/jpeg', quality), width: c.width, height: c.height };
+        } catch (err) {
+            console.warn('[3D rooms] capture', err);
+            return null;
+        } finally {
+            for (const m of hidden) m.visible = true;
+            yaw = saved.yaw; pitch = saved.pitch;
+            applyCamera();
+            camera.updateMatrixWorld();
+            wake();
+        }
+    }
+
+    // Run fn with the camera at the room's fixed view (what captureView saw).
+    function atBaseView(fn) {
+        const saved = { yaw, pitch };
+        yaw = baseYaw; pitch = basePitch;
+        applyCamera();
+        camera.updateMatrixWorld();
+        try { return fn(); } finally {
+            yaw = saved.yaw; pitch = saved.pitch;
+            applyCamera();
+            camera.updateMatrixWorld();
+        }
+    }
+
+    // A point in the picture (percent) onto the model's surface, or null.
+    function viewPoint(xPct, yPct) {
+        if (!isActive() || current.hallway) return null;
+        return atBaseView(() => surfaceAt(xPct, yPct));
+    }
+
+    // Without a model that can see pictures: what the fixed view shows, as
+    // regions of the model's parts. A grid of rays from the camera; next
+    // cells that hit the same part join up. [{ id, name, part, x, y, cells, heightM }]
+    function describeView({ cols = 16, rows = 9 } = {}) {
+        if (!isActive() || current.hallway) return [];
+        return atBaseView(() => {
+            const r = ray();
+            const ndc = new THREE.Vector2();
+            const grid = [];
+            for (let j = 0; j < rows; j++) {
+                for (let i = 0; i < cols; i++) {
+                    const x = (i + 0.5) / cols * 100, y = (j + 0.5) / rows * 100;
+                    ndc.set(x / 100 * 2 - 1, -(y / 100) * 2 + 1);
+                    r.setFromCamera(ndc, camera);
+                    const hit = r.intersectObject(current.model, true).find(h => h.object.visible && !String(h.object.material?.name || '').endsWith('_shadow'));
+                    grid.push(hit ? { name: hit.object.name || 'part', part: hit.object.userData.part || 'furniture', x, y, h: (hit.point.y - current.floorY) / current.u } : null);
+                }
+            }
+            const seen = new Array(grid.length).fill(false);
+            const regions = [];
+            for (let k = 0; k < grid.length; k++) {
+                if (!grid[k] || seen[k]) continue;
+                const cells = [];
+                const stack = [k];
+                seen[k] = true;
+                while (stack.length) {
+                    const c = stack.pop();
+                    cells.push(grid[c]);
+                    const ci = c % cols, cj = Math.floor(c / cols);
+                    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                        const ni = ci + di, nj = cj + dj;
+                        if (ni < 0 || nj < 0 || ni >= cols || nj >= rows) continue;
+                        const n = nj * cols + ni;
+                        if (!seen[n] && grid[n] && grid[n].name === grid[k].name) { seen[n] = true; stack.push(n); }
+                    }
+                }
+                const mx = cells.reduce((a, c) => a + c.x, 0) / cells.length;
+                const my = cells.reduce((a, c) => a + c.y, 0) / cells.length;
+                // The cell nearest the middle, so the point is on the part.
+                const mid = cells.reduce((b, c) => (Math.hypot(c.x - mx, c.y - my) < Math.hypot(b.x - mx, b.y - my) ? c : b), cells[0]);
+                regions.push({
+                    id: `r${regions.length + 1}`, name: grid[k].name, part: grid[k].part,
+                    x: Math.round(mid.x), y: Math.round(mid.y), cells: cells.length,
+                    heightM: Math.round(cells.reduce((a, c) => a + c.h, 0) / cells.length * 10) / 10,
+                });
+            }
+            return regions;
+        });
+    }
+
+    // ── Examine spots: edit mode (place, move, rename, delete) ──────────
+    function renderSpotMarks() {
+        if (!ui) return;
+        ui.querySelector('.dangan-r3d-spotmarks')?.remove();
+        if (!editing || !current || current.hallway) return;
+        const box = document.createElement('div');
+        box.className = 'dangan-r3d-spotmarks';
+        for (const sp of spots) {
+            const m = document.createElement('button');
+            m.type = 'button';
+            m.className = 'dangan-r3d-spotmark';
+            m.dataset.id = sp.id;
+            m.title = 'Drag to move · click to rename or delete';
+            m.innerHTML = `<span class="dangan-r3d-spotmark-dia"></span><span class="dangan-r3d-spotmark-name">${escapeHtml(sp.label)}</span>`;
+            m.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                closeSpotForm();
+                spotDrag = { id: sp.id, moved: false, x0: e.clientX, y0: e.clientY };
+            });
+            box.appendChild(m);
+        }
+        ui.appendChild(box);
+        placeSpotMarks();
+    }
+
+    function placeSpotMarks() {
+        const box = ui?.querySelector('.dangan-r3d-spotmarks');
+        if (!box) return;
+        for (const m of box.children) {
+            const sp = spots.find(x => x.id === m.dataset.id);
+            const at = sp && pointToScreen(sp.point);
+            m.style.display = at ? '' : 'none';
+            if (at) { m.style.left = `${at.x}px`; m.style.top = `${at.y}px`; }
+        }
+    }
+
+    function spotDragMove(e) {
+        const d = spotDrag;
+        if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
+        d.moved = true;
+        const p = surfaceAt(e.clientX / window.innerWidth * 100, e.clientY / window.innerHeight * 100);
+        const sp = spots.find(x => x.id === d.id);
+        if (p && sp) { sp.point = p; placeSpotMarks(); wake(); }
+    }
+
+    function spotDragEnd(e) {
+        const d = spotDrag;
+        spotDrag = null;
+        const sp = spots.find(x => x.id === d.id);
+        if (!sp) return;
+        if (d.moved) { try { deps.onSpotMove?.(sp.id, sp.point); } catch (err) { console.warn('[3D rooms] spot move', err); } return; }
+        openSpotForm({ spot: sp, x: e?.clientX ?? d.x0, y: e?.clientY ?? d.y0 });
+    }
+
+    // A small form by the spot: name it (new) or rename / delete it.
+    function openSpotForm({ spot = null, point = null, x, y }) {
+        closeSpotForm();
+        if (!ui) return;
+        const f = document.createElement('form');
+        f.className = 'dangan-r3d-spotform';
+        f.innerHTML = `<input type="text" maxlength="40" placeholder="What is it? (e.g. Bookshelf)" value="${escapeHtml(spot?.label || '')}">
+            <button type="submit">${spot ? 'Rename' : 'Add'}</button>
+            ${spot && deps.onSpotDelete ? '<button type="button" data-a="delete">Delete</button>' : ''}
+            <button type="button" data-a="cancel">Cancel</button>`;
+        f.style.left = `${Math.max(8, Math.min(window.innerWidth - 340, x + 14))}px`;
+        f.style.top = `${Math.max(8, Math.min(window.innerHeight - 60, y + 14))}px`;
+        const input = f.querySelector('input');
+        f.addEventListener('pointerdown', (e) => e.stopPropagation());
+        f.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSpotForm(); } });
+        f.addEventListener('click', (e) => {
+            const a = e.target.closest('[data-a]')?.dataset.a;
+            if (!a) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (a === 'delete' && spot) {
+                spots = spots.filter(s => s.id !== spot.id);
+                renderSpotMarks();
+                try { deps.onSpotDelete?.(spot.id); } catch (err) { console.warn('[3D rooms] spot delete', err); }
+            }
+            closeSpotForm();
+        });
+        f.addEventListener('submit', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const label = input.value.trim().slice(0, 40);
+            if (!label) { input.focus(); return; }
+            closeSpotForm();
+            try {
+                if (spot) { spot.label = label; renderSpotMarks(); deps.onSpotRename?.(spot.id, label); }
+                else deps.onSpotAdd?.(label, point);
+            } catch (err) { console.warn('[3D rooms] spot edit', err); }
+        });
+        ui.appendChild(f);
+        input.focus();
+        input.select();
+    }
+
+    function setSpotAdding(on) {
+        spotAdding = !!on;
+        layer?.classList.toggle('is-placing', spotAdding);
+        const b = ui?.querySelector('.dangan-r3d-addspot');
+        if (b) {
+            b.classList.toggle('is-on', spotAdding);
+            b.querySelector('.dangan-ow-room-btn-label').textContent = spotAdding ? 'Click the room…' : 'Add spot';
+        }
+    }
+
+    function closeSpotForm() {
+        ui?.querySelector('.dangan-r3d-spotform')?.remove();
+    }
+
     return {
         show,
         hide,
@@ -2428,6 +2753,24 @@ export function createRoom3d(deps) {
         burstAt,
         flyQuestion,
         examineView,
+        setExamineSpots,
+        getExamineSpots: () => spots.map(sp => ({ ...sp, point: sp.point.slice() })),
+        // Where each spot sits on this room's model, by label (room cfg
+        // `examine`, shared by every save as the model is).
+        spotPoint: (label) => { const p = current?.cfg?.examine?.[String(label || '').toLowerCase()]; return p ? p.slice() : null; },
+        setSpotPoint: (label, point) => {
+            if (!current?.cfg || !Array.isArray(point)) return;
+            current.cfg.examine[String(label || '').toLowerCase()] = point.slice();
+            deps.saveSettings?.();
+        },
+        forgetSpotPoint: (label) => {
+            if (!current?.cfg) return;
+            delete current.cfg.examine[String(label || '').toLowerCase()];
+            deps.saveSettings?.();
+        },
+        captureView,
+        viewPoint,
+        describeView,
         isActive,
         isHallway: () => !!current?.hallway,
         activePinId: () => current?.pin?.id || null,
