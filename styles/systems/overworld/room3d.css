@@ -76,8 +76,39 @@
     max-width: calc(100vw - 24px);
     pointer-events: auto;
 }
-.dangan-r3d-toolbar .dangan-ow-room-btn { position: static; }
-.dangan-r3d-toolbar .is-on { outline: 2px solid #fff; }
+.dangan-r3d-toolbar { align-items: center; gap: 8px; }
+/* Edit 3D's buttons: the EDIT 3D chip's look (dark, slanted, gold edge). */
+.dangan-r3d-toolbar .dangan-r3d-btn {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    height: max(26px, 4.2vh);
+    margin: 0;
+    padding: 0 1.9vh 0 1.2vh;
+    border: 0;
+    border-left: max(3px, 0.45vh) solid var(--r3d-gold);
+    border-radius: 0;
+    background: linear-gradient(100deg, rgba(10, 8, 4, 0.92) 0 82%, rgba(10, 8, 4, 0.6));
+    clip-path: polygon(0 0, 100% 0, calc(100% - 1.4vh) 100%, 0 100%);
+    box-shadow: inset 0 -0.3vh 0 rgba(246, 200, 31, 0.35);
+    color: #fff;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: background 0.12s;
+}
+.dangan-r3d-toolbar .dangan-r3d-btn .dangan-ow-room-btn-label {
+    font-family: var(--r3d-ui-font);
+    font-weight: 700;
+    font-size: max(12px, 2.2vh);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: inherit;
+}
+.dangan-r3d-toolbar .dangan-r3d-btn:hover,
+.dangan-r3d-toolbar .dangan-r3d-btn:focus-visible { background: linear-gradient(100deg, rgba(60, 48, 10, 0.95) 0 82%, rgba(60, 48, 10, 0.6)); outline: none; }
+.dangan-r3d-toolbar .dangan-r3d-btn.is-on { background: linear-gradient(100deg, var(--r3d-gold) 0 82%, rgba(246, 200, 31, 0.7)); color: #1a1400; border-left-color: #fff; }
+.dangan-r3d-toolbar .dangan-r3d-btn.is-on:hover { filter: brightness(1.08); }
 .dangan-r3d-door-target { max-width: 220px; }
 #dangan-overworld.is-3d .dangan-ow-sprite-img { width: 100%; height: 100%; object-fit: contain; }
 
@@ -331,12 +362,15 @@ body.dangan-r3d-room .dangan-r3d-toolbar { bottom: 56px; }
     #dangan-r3d-floormap { height: auto; width: calc(100vw - 32px); }
 }
 .dangan-r3d-edit-tip {
+    order: 1;                          /* after the buttons */
     align-self: center;
-    padding: 3px 8px;
-    border-radius: 3px;
-    background: rgba(0, 0, 0, 0.6);
-    color: #fff;
-    font-size: 0.8em;
+    padding: 0.5vh 1.2vh;
+    border-left: 2px solid rgba(246, 200, 31, 0.6);
+    background: rgba(0, 0, 0, 0.7);
+    color: #f3ead0;
+    font-family: var(--r3d-ui-font);
+    font-size: max(12px, 1.9vh);
+    letter-spacing: 0.04em;
 }
 
 /* The HUD's diamond minimap steps aside in 3D; the Tab map replaces it. */
@@ -531,19 +565,20 @@ body.dangan-r3d-hallway #dangan-ow-cursor { display: none !important; }
 }
 #dangan-r3d-cover.is-on { opacity: 1; pointer-events: auto; cursor: progress; }
 #dangan-r3d-cover.is-fading { transition: opacity 0.4s ease; }
-/* Loading between areas: black, a small reel turning bottom right. */
+/* Loading between areas: black, a revolver's cylinder bottom right,
+   clicking round one chamber at a time. */
 .dangan-r3d-spinner {
     position: absolute;
     right: 28px;
     bottom: 28px;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    border: 4px dotted var(--r3d-gold, #f6c81f);
-    box-shadow: 0 0 0 3px rgba(246, 200, 31, 0.25);
-    animation: dangan-r3d-spin 0.9s linear infinite;
+    width: max(40px, 6vh);
+    height: max(40px, 6vh);
+    filter: drop-shadow(0 0 0.8vh rgba(246, 200, 31, 0.35));
+    animation: dangan-r3d-cylinder 0.6s cubic-bezier(.55, 0, .25, 1.35) infinite;
 }
-@keyframes dangan-r3d-spin { to { transform: rotate(360deg); } }
+.dangan-r3d-spinner svg { display: block; width: 100%; height: 100%; }
+/* Six-fold, so each turn of one chamber loops seamlessly. */
+@keyframes dangan-r3d-cylinder { 0% { transform: rotate(0deg); } 55%, 100% { transform: rotate(60deg); } }
 
 /* THH's pink neon "?": on a click it drops in from the top right, spinning
    and shrinking, into what you clicked (room3dScene flyQuestion). */

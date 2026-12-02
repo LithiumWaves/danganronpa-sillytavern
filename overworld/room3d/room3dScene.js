@@ -85,6 +85,17 @@ const ROOM_PAN_UP = 0.25;        // enough to see the ceiling and its lamps
 const EDGE_ZONE = 0.06;          // share of the screen at each edge that pans
 const EDGE_PAN_SPEED = 0.9;      // rad/s at the very edge
 const NOTICE_MS = 2000;
+const PREPARE_TIMEOUT_MS = 60000;   // longest the cover waits for a room's spots
+
+// The loading cover's spinner: a revolver's cylinder seen end on, six
+// chambers round the centre pin, flutes between them.
+const CYLINDER_SVG = `<svg viewBox="-50 -50 100 100">
+  <circle r="46" fill="#f6c81f"/>
+  <circle r="46" fill="none" stroke="#7a5a00" stroke-width="3"/>
+  ${[0, 60, 120, 180, 240, 300].map(a => `<g transform="rotate(${a})"><circle cy="-27" r="11.5" fill="#000"/><circle cy="-27" r="11.5" fill="none" stroke="#7a5a00" stroke-width="2"/><path d="M -4 -45.5 Q 0 -38 4 -45.5" fill="#000" transform="rotate(30)"/></g>`).join('')}
+  <circle r="8" fill="#7a5a00"/>
+  <circle r="3.5" fill="#000"/>
+</svg>`;
 
 const isTyping = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
@@ -522,13 +533,26 @@ export function createRoom3d(deps) {
             placeCamera();
             // The entrance animation moves and hides parts of the room, so it
             // starts only after the probe and the camera have used it whole.
-            if (arriving && !info.hallway) startBuild(model, floorY);
             if (spotPinId !== pin.id) { spots = []; spotPinId = null; spotAdding = false; }
-            if (!info.hallway && !build) requestAnimationFrame(() => { if (token === showToken) roomReady(); });
             lastActorSig = '';
             renderUi();
             layer.classList.add('is-ready');
             wake();
+            // A room that still needs its examine spots keeps the loading
+            // cover up while they're made (from a picture of the whole room,
+            // so before the entrance animation takes it apart).
+            if (covering && !info.hallway && deps.prepareRoom) {
+                await nextPaint();
+                if (token !== showToken) return false;
+                try {
+                    await Promise.race([deps.prepareRoom(pin), new Promise(r => setTimeout(r, PREPARE_TIMEOUT_MS))]);
+                } catch (err) {
+                    console.warn('[3D rooms] preparing the room', err);
+                }
+                if (token !== showToken) return false;
+            }
+            if (arriving && !info.hallway) startBuild(model, floorY);
+            if (!info.hallway && !build) requestAnimationFrame(() => { if (token === showToken) roomReady(); });
             // Lift the cover once the room has been drawn; the entrance
             // animation starts as it fades.
             if (covering) requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -558,7 +582,7 @@ export function createRoom3d(deps) {
         if (!coverEl || !coverEl.isConnected) {
             coverEl = document.createElement('div');
             coverEl.id = 'dangan-r3d-cover';
-            coverEl.innerHTML = '<div class="dangan-r3d-spinner" aria-hidden="true"></div>';
+            coverEl.innerHTML = `<div class="dangan-r3d-spinner" aria-hidden="true">${CYLINDER_SVG}</div>`;
             coverEl.setAttribute('role', 'status');
             coverEl.setAttribute('aria-label', 'Loading');
             document.body.appendChild(coverEl);
@@ -1458,10 +1482,9 @@ export function createRoom3d(deps) {
     function trackRoomPointer(e) {
         const inRoom = overRoom(e.target);
         pointer = inRoom ? { x: e.clientX, y: e.clientY, target: e.target } : null;
-        const w = window.innerWidth, h = window.innerHeight;
-        const ex = !inRoom ? 0 : e.clientX < w * EDGE_ZONE ? -1 : e.clientX > w * (1 - EDGE_ZONE) ? 1 : 0;
-        const ey = !inRoom ? 0 : e.clientY < h * EDGE_ZONE ? -1 : e.clientY > h * (1 - EDGE_ZONE) ? 1 : 0;
-        if (ex !== edge.x || ey !== edge.y) { edge = { x: ex, y: ey }; }
+        // A free mouse is just a pointer: only the captured cursor pans at
+        // the screen edges.
+        if (edge.x || edge.y) edge = { x: 0, y: 0 };
         wake();
     }
 

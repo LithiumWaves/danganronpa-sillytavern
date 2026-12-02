@@ -728,6 +728,9 @@ function getRoom3dLayer() {
         openTagAlong: () => overworldSceneController?.showTagAlongModal?.(),
         setRoom3dEnabled: (on) => setTitleToggleSetting("room3dEnabled", on),
         // Examine spots: made when a room is ready, no button needed.
+        // Arriving: the loading cover stays up while a room that has no
+        // spots yet gets them; once it's up they're handed over again.
+        prepareRoom: (pin) => syncRoom3dSpots(pin),
         onRoomReady: (pin) => { void syncRoom3dSpots(pin); },
         onSpotAdd: (label, point) => editRoom3dSpots({ add: { label, point } }),
         onSpotMove: (id, point) => editRoom3dSpots({ move: { id, point } }),
