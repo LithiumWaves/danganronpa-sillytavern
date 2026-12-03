@@ -83,12 +83,13 @@ assert(tagLocationId('1f_to_2f', 'x') === '1f_x_to_2f_x' && tagLocationId('gym',
 
 // ── room config: prototype keys, door targets ──
 const cfg = sanitizeRoomCfg({
-    doors: [{ pos: [1, 0, 1], targetPinId: 'p2', label: 'Gym' }, { pos: [2, 0, 2], targetPinId: 'p99' }],
+    doors: [{ pos: [1, 0, 1], targetPinId: 'p2', label: 'Gym', kind: 'trial' }, { pos: [2, 0, 2], targetPinId: 'p99' }, { pos: [3, 0, 3], kind: 'elevator', image: 'data:image/png;base64,AA' }],
     examine: JSON.parse('{"__proto__": [1,2,3], "Desk": [0,1,0]}'),
     assets: JSON.parse('{"__proto__": {"hidden": true}, "wall": {"image": "javascript:alert(1)"}, "floor": {"hidden": true}}'),
     camera: { pos: [0, 1, 0], yaw: 1, pitch: 0, evil: 1 },
 }, (k) => (k === 'p2' ? 'p2' : ''));
 assert(cfg.doors[0].targetPinId === 'p2' && cfg.doors[1].targetPinId === '', 'door targets only inside the pack');
+assert(cfg.doors[0].kind === 'trial' && cfg.doors[2].kind === 'elevator' && cfg.doors[2].image, 'special doors survive a pack');
 assert(cfg.examine.desk && !Object.prototype.hasOwnProperty.call(cfg.examine, '__proto__'), 'examine proto key dropped');
 assert(Object.getPrototypeOf(cfg.assets) === Object.prototype && !cfg.assets.wall && cfg.assets.floor?.hidden, 'asset proto key dropped, bad image dropped');
 assert(!('evil' in cfg.camera), 'camera keys whitelisted');

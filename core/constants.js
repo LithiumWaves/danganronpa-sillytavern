@@ -329,6 +329,9 @@ export const defaultSettings = {
     caseClueCount: 8,
     // The running investigation's countdown ({ mode, totalMs, remainingMs }).
     investigationClock: null,
+    // 3D: inside the trial elevator's room ({ pinId }), with no way back out
+    // until the ride down to the Class Trial.
+    trialElevator: null,
     // The hidden plan for this chapter's murder (core/case/caseFile.js), made
     // when Monokuma announces a motive. Never shown unless the player asks.
     caseFile: null,

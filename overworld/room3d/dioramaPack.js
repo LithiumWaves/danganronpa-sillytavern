@@ -317,6 +317,7 @@ export function sanitizeRoomCfg(raw, targetOf = () => '', limits = PACK_LIMITS) 
     pick.doors = list(raw.doors, limits.doorsPerRoom).map((d) => (isPlainObject(d) ? {
         id: cleanText(d.id, 40), pos: d.pos, normal: d.normal, size: d.size,
         label: cleanText(d.label, 60), sfxOpen: d.sfxOpen, sfxClose: d.sfxClose, steps: d.steps,
+        kind: d.kind, ...(typeof d.image === 'string' ? { image: d.image } : {}),
         targetPinId: targetOf(String(d.targetPinId || '')),
     } : null)).filter(Boolean);
     pick.blocks = list(raw.blocks, limits.blocksPerRoom).map((b) => (isPlainObject(b) ? {

@@ -2757,3 +2757,29 @@ body.dangan-ow-fading #dangan-minimap {
     border-radius: 3px;
     padding: 3px 6px;
 }
+
+/* ── The trial elevator's ride down (3D): black, or the elevator's picture,
+ * under Court Preparation (2147483645). No spinning, as asked. ── */
+.dangan-elevator-ride {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483000;
+    background: #000 center / cover no-repeat;
+    opacity: 0;
+    transition: opacity 600ms ease;
+    pointer-events: auto;
+}
+.dangan-elevator-ride.on { opacity: 1; }
+
+/* The 3D editor: the elevator's ride picture. */
+.dangan-dio-rideimg {
+    align-items: center;
+    gap: 6px;
+}
+.dangan-dio-ridethumb {
+    width: 54px;
+    height: 32px;
+    object-fit: cover;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+}

@@ -18,6 +18,22 @@ assert(c.spawn === null, 'short spawn vector dropped');
 assert(c.scale === 1, 'bad scale falls back');
 assert(c.doors.length === 1 && c.doors[0].id === 'door0' && c.doors[0].normal.length === 2, 'bad door dropped, id filled');
 assert(c.examine.desk && !c.examine.bad, 'examine keys lowercased, bad dropped');
+assert(c.doors[0].kind === '' && !('image' in c.doors[0]), 'an ordinary door');
+
+// The courtroom door and the trial elevator.
+const img = 'data:image/jpeg;base64,AAAA';
+const special = normalizeRoomCfg({
+    doors: [
+        { pos: [0, 0, 0], targetPinId: 'elev', kind: 'trial', image: img },
+        { pos: [1, 0, 0], kind: 'elevator', image: img },
+        { pos: [2, 0, 0], kind: 'elevator', image: 'javascript:alert(1)' },
+        { pos: [3, 0, 0], targetPinId: 'x', kind: 'portal' },
+    ],
+});
+assert(special.doors[0].kind === 'trial' && !special.doors[0].image, 'trial door, no ride image');
+assert(special.doors[1].kind === 'elevator' && special.doors[1].targetPinId === '' && special.doors[1].image === img, 'elevator kept with no target, image kept');
+assert(!special.doors[2].image, 'only picture data URLs');
+assert(special.doors[3].kind === '', 'unknown kind is an ordinary door');
 
 const root = { room3d: { charScale: 99, rooms: { a: { scale: 2 } } } };
 const store = room3dStore(root);

@@ -714,14 +714,17 @@ function getRoom3dLayer() {
         onEditChange: (on) => overworldSceneController?.setEditMode?.(on),
         onScaleActor: (key, factor) => overworldSceneController?.scaleCharacter3d?.(key, factor),
         // A locked or closed door: the camera doesn't push in, the lock rattles.
-        isDoorBlocked: (pin) => {
+        isDoorBlocked: (pin, door) => {
             if (!pin) return false;
+            // The red door opens only once Monokuma has called the trial.
+            if (door?.kind === "trial") return !isTrialGathering();
             if (mapPanelController.isPinLocked?.(pin) || mapPanelController.isPinClosedNow?.(pin)) return true;
             const partner = mapPanelController.getTransitionPartner?.(pin);
             return !!(partner && mapPanelController.isPinLocked?.(partner));
         },
         onEnterDoor: (pin, door) => {
             if (isMovementBlocked()) return;
+            if (door?.kind === "trial") { enterTrialDoor(pin, door); return; }
             if (mapPanelController.isPinLocked?.(pin)) {
                 playDoorSfx("locked_door");
                 toastr.info(`${pin.label || "That room"} is locked for now.`, "Danganronpa");
@@ -754,6 +757,16 @@ function getRoom3dLayer() {
             performPinArrivalWithFade(pin, { door: true, doorSfx: door });
         },
         canExitToHallway: (pin) => !!mapPanelController.getHallwayFor?.(pin),
+        // The trial elevator: no going back out of its room; its hotspot
+        // rides down to the courtroom.
+        isLeaveLocked: () => isInTrialElevator(),
+        isElevatorOpen: () => isInTrialElevator(),
+        onElevatorLocked: () => {
+            playDoorSfx("locked_door");
+            toastr.info("The elevator isn't running.", "Danganronpa");
+        },
+        onElevatorRide: (door) => { void runElevatorRide(door); },
+        isTrialGathering: () => isTrialGathering(),
         onExitToHallway: (pin, door) => {
             const hall = mapPanelController.getHallwayFor?.(pin);
             if (hall && !isMovementBlocked()) performPinArrivalWithFade(hall, { door: true, doorSfx: door });
@@ -808,6 +821,7 @@ function getRoom3dLayer() {
 // walk to, by floor. Stairs and pins inside a hallway are doorways, not
 // places; locked rooms are left out and rooms shut at night shown closed.
 function room3dTravelPlaces() {
+    if (isInTrialElevator()) return [];
     const here = mapPanelController?.getPinByLocationId?.(getCurrentLocationId());
     if (!here) return [];
     const areas = mapPanelController?.getAllAreas?.() || [];
@@ -5895,6 +5909,7 @@ function undoLastPhaseChange() {
     if (entry.extra) restoreCaseUndo(entry.extra);
     Object.assign(ensureTimeTrackerState(), entry.snapshot.timeTracker);
     setInvestigationUnderway(entry.snapshot.investigationUnderway);
+    if (investigationUnderway) setTrialElevator(null);
     if (wasInvestigating !== investigationUnderway) {
         investigationStartController.setPresetToggle(investigationUnderway);
     }
@@ -6135,10 +6150,160 @@ async function concludeInvestigation(reason = "timer") {
         applyDynamicTheme();
         // The trial-preparation track (if any) keeps playing.
         if (!announced || !(getMonopadSetting("trialPreparationTracks") || []).length) playCurrentPhaseTrack();
+        // 3D with a courtroom door: everyone heads there.
+        if (isTrialDoorFlow() && getCaseFile()?.trialCalled) gatherAtTrialDoor();
         console.log(`[${extensionName}] Investigation concluded (${reason}).`);
         return true;
     } finally {
         investigationConcluding = false;
+    }
+}
+
+// ── 3D: the red door and the trial elevator ─────────────────────────────────
+// With a courtroom door placed in a 3D model (Edit 3D → DOORS → "Courtroom
+// door"), the end of the investigation sends everyone there. The door opens
+// only then; behind it is the elevator's room, which you can't leave, and the
+// elevator rides down to Court Preparation.
+
+function findTrialDoor() {
+    const fromLayer = room3dLayer?.findTrialDoor?.();
+    if (fromLayer) return fromLayer;
+    const rooms = extension_settings[extensionName]?.room3d?.rooms || {};
+    for (const [pinId, r] of Object.entries(rooms)) {
+        const door = (r?.doors || []).find((d) => d?.kind === "trial" && d.targetPinId);
+        if (door) return { pinId, door };
+    }
+    return null;
+}
+
+function isTrialDoorFlow() {
+    if (!getMonopadSetting("room3dEnabled")) return false;
+    if (isFinalTrialActive() || trialManager?.isTrialActive?.() || isClassTrialActive()) return false;
+    if (getTrialSession()?.suspended) return false;
+    const caseFile = getCaseFile();
+    if (!caseFile?.discovered || !isCaseOpen(caseFile)) return false;
+    return !!findTrialDoor();
+}
+
+function isTrialGathering() {
+    return isTrialDoorFlow() && Boolean(getCaseFile()?.trialCalled);
+}
+
+function getTrialElevator() {
+    return extension_settings[extensionName]?.trialElevator || null;
+}
+
+function setTrialElevator(value) {
+    extension_settings[extensionName] ||= {};
+    if ((extension_settings[extensionName].trialElevator || null) === value) return;
+    extension_settings[extensionName].trialElevator = value;
+    saveSettingsDebounced();
+}
+
+// In the elevator's room, waiting to ride down.
+function isInTrialElevator() {
+    const te = getTrialElevator();
+    if (!te?.pinId) return false;
+    const here = mapPanelController?.getPinByLocationId?.(getCurrentLocationId());
+    return here?.id === te.pinId;
+}
+
+// Everyone leaves where they are and waits by the red door. Whoever is in
+// the room with you fades out; partners stop tagging along.
+function gatherAtTrialDoor() {
+    const found = findTrialDoor();
+    const hall = found && (mapPanelController?.getEveryPin?.() || []).find((p) => p.id === found.pinId);
+    if (!hall?.locationId) return false;
+    try { overworldSceneController?.setFollowers?.([]); } catch (e) { console.warn("[Dangan][Trial door] stopping followers failed:", e); }
+    const names = listCaseCast().map((c) => c.name);
+    if (!names.length) return false;
+    const here = getCurrentLocationId();
+    const alreadyHere = new Set((overworldSceneController?.getCharactersInRoom?.(hall.locationId) || []).map((c) => normalizeName(c.name)));
+    overworldSceneController?.moveCharactersTo?.(names, hall.locationId);
+    overworldSceneController?.render?.();
+    // In the hallway with the door: those who were already in it fade in again by the door.
+    if (here === hall.locationId) {
+        const keys = names.filter((n) => alreadyHere.has(normalizeName(n))).map((n) => normalizeName(n));
+        setTimeout(() => room3dLayer?.reappear?.(keys), 60);
+    }
+    toastr.info("Everyone's heading to the courtroom door.", "Class Trial");
+    caseDebug("TRIAL DOOR", `The class gathers in ${hall.label || hall.locationId}.`);
+    return true;
+}
+
+// Through the red door: everyone comes along into the elevator's room, and
+// there's no going back.
+function enterTrialDoor(pin, door) {
+    if (!isTrialGathering()) {
+        playDoorSfx("locked_door");
+        toastr.info("The red door is locked.", "Danganronpa");
+        return;
+    }
+    setTrialElevator({ pinId: pin.id });
+    try { overworldSceneController?.setFollowers?.([]); } catch { /* ignore */ }
+    overworldSceneController?.moveCharactersTo?.(listCaseCast().map((c) => c.name), pin.locationId);
+    performPinArrivalWithFade(pin, { door: true, doorSfx: door });
+}
+
+// A UI sound; resolves when it ends (or about when it should have).
+function playUiSfxAndWait(file, fallbackMs = 2500, { onStart = null, skip = null } = {}) {
+    return new Promise((resolve) => {
+        let done = false;
+        const audio = new Audio(`${extensionFolderPath}/assets/sfx/ui/${file}`);
+        const finish = () => { if (done) return; done = true; clearTimeout(timer); resolve(); };
+        const timer = setTimeout(finish, fallbackMs + 300);
+        audio.addEventListener("ended", finish, { once: true });
+        audio.addEventListener("error", finish, { once: true });
+        skip?.onSkip?.(() => { try { audio.pause(); } catch { /* ignore */ } finish(); });
+        try { playSfx(audio); } catch { finish(); }
+        onStart?.(audio);
+    });
+}
+
+const ELEVATOR_SFX = {
+    start: ["Elevator_Starting.wav", 1970],
+    move: ["Elevator_Move.wav", 3480],
+    arrive: ["Elevator_Arrive.wav", 2000],
+    ding: ["Elevator_Ding.wav", 2180],
+};
+let elevatorRideInFlight = false;
+
+// The ride down: black (or the elevator's picture), the elevator's sounds in
+// order, then Court Preparation. Esc skips the ride.
+async function runElevatorRide(door) {
+    if (elevatorRideInFlight || !isInTrialElevator()) return;
+    elevatorRideInFlight = true;
+    const cover = document.createElement("div");
+    cover.className = "dangan-elevator-ride";
+    cover.setAttribute("aria-hidden", "true");
+    if (door?.image) cover.style.backgroundImage = `url("${door.image}")`;
+    document.body.appendChild(cover);
+    requestAnimationFrame(() => requestAnimationFrame(() => cover.classList.add("on")));
+    const token = createSkipToken();
+    const release = pushSkippable({ kind: "sequence", skip: () => token.skip() });
+    let skipped = false;
+    token.onSkip(() => { skipped = true; });
+    try {
+        void fadeOutAndPauseBgm(600);
+        await new Promise((r) => setTimeout(r, 650));
+        const play = (k, opts) => (skipped ? Promise.resolve() : playUiSfxAndWait(ELEVATOR_SFX[k][0], ELEVATOR_SFX[k][1], { skip: token, ...opts }));
+        await play("start");
+        await play("move");
+        await play("move");
+        // The ding comes just after the elevator settles.
+        let ding = Promise.resolve();
+        const arrive = play("arrive", { onStart: () => { ding = new Promise((r) => setTimeout(() => { void play("ding").then(r); }, 600)); } });
+        await arrive;
+        await ding;
+        release();
+        await triggerTrialStartFromMapPin({ fromElevator: true });
+    } catch (err) {
+        console.warn("[Dangan][Trial elevator] ride failed:", err);
+    } finally {
+        release();
+        cover.classList.remove("on");
+        setTimeout(() => cover.remove(), 700);
+        elevatorRideInFlight = false;
     }
 }
 
@@ -9049,6 +9214,7 @@ function postTrialHallwayPin() {
 
 // After the execution: the trial ends and everyone is out in the hallway.
 async function finishTrialToHallway() {
+    setTrialElevator(null);
     trialManager?.leaveStandingPhase?.();
     trialManager?.clearSegments?.();
     await leaveClassTrial({ confirm: false });
@@ -9124,6 +9290,7 @@ function closeCaseAfterVote(guess) {
     if (!caseFile || isCaseOver(caseFile)) return;
     const correct = normalizeName(String(guess || '')) === normalizeName(caseBlackened(caseFile));
     setCaseFile({ ...caseFile, status: CASE_STATUS.CLOSED, verdict: guess ? (correct ? 'correct' : 'wrong') : '' });
+    setTrialElevator(null);
     caseDebug('VERDICT', `${guess || 'nobody'} — ${correct ? 'correct' : 'wrong'}. The case is closed.`);
 }
 
@@ -9141,7 +9308,23 @@ async function announceInvestigationOver() {
     else playCurrentPhaseTrack();
 }
 
-async function triggerTrialStartFromMapPin() {
+// fromElevator: the ride down in the trial elevator (3D). Before it, with a
+// courtroom door placed, starting the trial sends everyone to that door.
+async function triggerTrialStartFromMapPin({ fromElevator = false } = {}) {
+    if (!fromElevator && isTrialDoorFlow()) {
+        if (investigationUnderway) {
+            await concludeInvestigation("start-trial");
+        } else {
+            // Ended by hand earlier: Monokuma still calls everyone first.
+            if (!getCaseFile()?.trialCalled) {
+                setCaseFile({ ...getCaseFile(), trialCalled: true });
+                await monokumaAnnouncementController?.triggerAsync("INVESTIGATION_END");
+            }
+            if (!isInTrialElevator()) gatherAtTrialDoor();
+        }
+        toastr.info(isInTrialElevator() ? "Take the elevator down to the courtroom." : "Head to the courtroom door.", "Class Trial");
+        return false;
+    }
     await announceInvestigationOver();
     const suspended = getTrialSession();
     if (suspended?.suspended) {
@@ -9194,6 +9377,8 @@ async function triggerTrialStartFromMapPin() {
         }
         trialManager?.start();
         resetAiMinigameCooldown();
+        // Down in the courtroom: the elevator's done its job.
+        setTrialElevator(null);
     } finally {
         // Let the trial chat load + the stage mount/fade in behind the loading
         // screen, then fade the loading screen out into the Class Trial.
@@ -16928,6 +17113,7 @@ jQuery(async () => {
                     isSingleChatOverworldEnabled: () => !!getMonopadSetting("singleChatOverworldEnabled"),
                     editGroup,
                     isTrialActive: () => !!trialManager?.isTrialActive?.(),
+                    isTrialGathering: () => isTrialGathering(),
                     isActionMenuEnabled: () => !!getMonopadSetting("exploreActionMenu"),
                     getHostMenuActions: () => getExploreMenuActions(),
                     isHostCharacter: (name) => isHostCharacter(name),
@@ -23189,7 +23375,7 @@ function performPinArrivalWithFade(pin, { door = false, doorSfx = null } = {}) {
 // While a conversation is open (Single-Chat "View conversation") the player
 // stays put; close it to walk again.
 function isMovementBlocked() {
-    return document.body.classList.contains('dangan-ow-conversation-view');
+    return document.body.classList.contains('dangan-ow-conversation-view') || isInTrialElevator();
 }
 
 function moveToDestination(raw) {

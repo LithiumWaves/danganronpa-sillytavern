@@ -931,14 +931,20 @@ export function createRoom3d(deps) {
         actorsPinId = current.pin.id;
         const keep = new Set(list.map(a => a.key));
         for (const [k, a] of actors) {
-            if (!keep.has(k)) {
-                castGroup.remove(a.mesh); a.mesh.material.dispose();
-                if (a.shadow) { castGroup.remove(a.shadow); a.shadow.material.dispose(); }
-                actors.delete(k);
+            if (keep.has(k)) continue;
+            // Someone walking out of a room you're in fades away, as people
+            // fade in when you arrive; anyone else just goes.
+            const seen = settled && !build && a.mesh.visible && !a.sunk && !a.isHost && !reducedMotion();
+            if (seen) {
+                if (a.anim?.kind !== 'vanish') a.anim = { kind: 'vanish', t0: performance.now() };
+                continue;
             }
+            dropActor(k, a);
         }
         for (const a of list) {
             let act = actors.get(a.key);
+            // Back before they'd faded out: they stay.
+            if (act?.anim?.kind === 'vanish') act.anim = null;
             if (!act) {
                 const mat = new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.5, depthWrite: true, side: THREE.DoubleSide });
                 const mesh = new THREE.Mesh(planeGeo, mat);
@@ -992,7 +998,12 @@ export function createRoom3d(deps) {
         const fresh = placeGroups(current.grid, [...groups.values()], { seed: current.pin.id, view, u: current.u, mask: current.mask });
         const before = groupSpots;
         groupSpots = new Map();
+        const gatherDoor = deps.isTrialGathering?.() ? (current.cfg.doors || []).find(d => d.kind === 'trial') : null;
+        const gatherTaken = [];
         for (const g of groups.values()) {
+            // The investigation is over: everyone waits by the red door.
+            const atDoor = gatherDoor && !g.fixed ? spotNearDoor(gatherDoor, gatherTaken) : null;
+            if (atDoor) { gatherTaken.push(atDoor); groupSpots.set(g.gid, atDoor); continue; }
             // Everyone already standing somewhere stays put.
             if (!g.fixed && before.has(g.gid)) { groupSpots.set(g.gid, before.get(g.gid)); continue; }
             // New arrivals in a hallway: just in front of you.
@@ -1001,6 +1012,59 @@ export function createRoom3d(deps) {
         }
         layoutActors();
         wake();
+    }
+
+    function dropActor(k, a) {
+        castGroup.remove(a.mesh); a.mesh.material.dispose();
+        if (a.shadow) { castGroup.remove(a.shadow); a.shadow.material.dispose(); }
+        actors.delete(k);
+    }
+
+    // Faded-out actors go for good.
+    function reapActors() {
+        let gone = false;
+        for (const [k, a] of actors) if (a.gone) { dropActor(k, a); gone = true; }
+        return gone;
+    }
+
+    // A free floor spot 1.5 to 3.5 m in front of a door, clear of `taken`:
+    // where the class waits by the red door.
+    function spotNearDoor(door, taken = []) {
+        if (!current?.grid) return null;
+        const u = current.u;
+        const nx = door.normal?.[0] || 0, nz = door.normal?.[1] || 0;
+        const tx = -nz, tz = nx;
+        for (const dist of [2, 1.5, 2.6, 3.2, 3.6]) {
+            for (const side of [0, 0.9, -0.9, 1.8, -1.8]) {
+                const x = door.pos[0] + (nx * dist + tx * side) * u, z = door.pos[2] + (nz * dist + tz * side) * u;
+                const c = nearestCell(current.grid, x, z);
+                if (!c || Math.hypot(c[0] - x, c[2] - z) > 0.7 * u) continue;
+                const idx = current.grid.cells.indexOf(c);
+                if (current.mask && idx >= 0 && !current.mask[idx]) continue;
+                if (taken.some(t => Math.hypot(t[0] - c[0], t[2] - c[2]) < 1.1 * u)) continue;
+                return [c[0], c[1], c[2]];
+            }
+        }
+        return null;
+    }
+
+    // Moved within the room you're in: they fade in again where they now stand.
+    function reappear(keys) {
+        const now = performance.now();
+        for (const k of keys || []) {
+            const a = actors.get(k);
+            if (a && !a.isHost) a.anim = { kind: 'appear', t0: now };
+        }
+        wake();
+    }
+
+    // The red door in any room's model: { pinId, door }, or null.
+    function findTrialDoor() {
+        for (const [pinId, r] of Object.entries(store().rooms || {})) {
+            const door = (r?.doors || []).find(d => d?.kind === 'trial' && d.targetPinId);
+            if (door) return { pinId, door };
+        }
+        return null;
     }
 
     // A free spot a couple of metres in front of you, in sight, clear of
@@ -1039,6 +1103,12 @@ export function createRoom3d(deps) {
             if (t >= SHADOW_LEAD_MS + APPEAR_MS) { a.anim = null; return null; }
             const k = Math.min(1, Math.max(0, (t - SHADOW_LEAD_MS) / APPEAR_MS));
             return { dy: 0, sx: 1, sy: 1, op: k * k * (3 - 2 * k), shadowOp: Math.min(1, Math.max(0, t / SHADOW_LEAD_MS)) };
+        }
+        if (an.kind === 'vanish') {
+            const k = Math.min(1, Math.max(0, t / APPEAR_MS));
+            if (k >= 1) { a.gone = true; return { dy: 0, sx: 1, sy: 1, op: 0, shadowOp: 0 }; }
+            const e = 1 - k * k * (3 - 2 * k);
+            return { dy: 0, sx: 1, sy: 1, op: e, shadowOp: e };
         }
         if (an.kind === 'sink') {
             const k = Math.min(1, t / HOST_SINK_MS);
@@ -1263,6 +1333,7 @@ export function createRoom3d(deps) {
         if (disposed || !current) return;
         stepBuild(now);
         if (actorsAnimating()) layoutActors(now);
+        if (reapActors()) layoutActors(now);
         applyCamera();
         faceCamera();
         if (!perf?.skipDraw) renderer.render(scene, camera);
@@ -1720,9 +1791,7 @@ export function createRoom3d(deps) {
             if (['y', 'enter', 'n', 'r', 'escape'].includes(k)) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
-                const yes = k === 'y' || (k === 'enter' && leaveSelected() === 'yes');
-                closeLeave();
-                if (yes) leaveRoom();
+                answerChoice(k === 'y' || (k === 'enter' && leaveSelected() === 'yes'));
                 return;
             }
         }
@@ -2174,7 +2243,7 @@ export function createRoom3d(deps) {
                     el.appendChild(spark);
                 }
                 if (editing) el.appendChild(document.createTextNode(door.label || target?.label || '?'));
-                el.title = editing ? 'Move or remove doors in the diorama' : `Enter ${target?.label || 'room'}`;
+                el.title = editing ? 'Move or remove doors in the diorama' : door.kind === 'elevator' ? 'Trial elevator' : `Enter ${target?.label || 'room'}`;
                 el.addEventListener('click', (e) => {
                     e.stopPropagation();
                     if (editing) {
@@ -2218,7 +2287,7 @@ export function createRoom3d(deps) {
         if (!current || current.hallway || !current.cfg.doors?.length) return null;
         let best = null;
         for (const door of current.cfg.doors) {
-            if (!door.targetPinId) continue;
+            if (!door.targetPinId && door.kind !== 'elevator') continue;
             const r = doorScreenRect(door);
             if (!r || x < r.minX || x > r.maxX || y < r.minY || y > r.maxY) continue;
             const d = camera.position.distanceTo(tmpV().set(door.pos[0], door.pos[1], door.pos[2]));
@@ -2279,6 +2348,15 @@ export function createRoom3d(deps) {
     // The camera turns to the door and pushes toward it, then the normal
     // arrival fade takes over (the door opening is the fade's job).
     async function enterDoor(door, at = null) {
+        // The trial elevator leads nowhere on the map: it asks, then the app
+        // takes the ride down to the courtroom.
+        if (door.kind === 'elevator') {
+            if (entering || flying || examining) return;
+            deps.playSfx?.('door_click');
+            if (!deps.isElevatorOpen?.()) { deps.onElevatorLocked?.(door); return; }
+            askChoice({ kicker: 'Trial elevator', title: 'Ready to enter the courtroom?', onYes: () => deps.onElevatorRide?.(door) });
+            return;
+        }
         const target = deps.getPinById?.(door.targetPinId);
         if (!target || entering || flying || examining) return;
         deps.playSfx?.('door_click');
@@ -2654,23 +2732,40 @@ export function createRoom3d(deps) {
     }
 
     // ── Leaving a room ───────────────────────────────────────────────────
+    // Behind the red door: no going back.
+    function leaveLocked() {
+        if (!deps.isLeaveLocked?.()) return false;
+        deps.playSfx?.('door_click');
+        deps.toast?.('info', "There's no turning back now.");
+        return true;
+    }
+
     function askLeave() {
         if (!ui || !current || current.hallway || build) return;
+        if (leaveLocked()) return;
+        askChoice({ title: 'Leave the area?', onYes: leaveRoom });
+    }
+
+    // A YES / NO question in the room's style (Leave the area?, the trial
+    // elevator). Y / Enter = yes, N / R / Esc = no.
+    let choiceOnYes = null;
+    function askChoice({ kicker = '', title = '', onYes = null } = {}) {
+        if (!ui || !current || build) return;
         if (ui.querySelector('.dangan-r3d-leave')) return;
+        choiceOnYes = onYes;
         const box = document.createElement('div');
         box.className = 'dangan-r3d-leave';
         box.setAttribute('role', 'dialog');
-        box.setAttribute('aria-label', 'Leave the area?');
+        box.setAttribute('aria-label', title);
         const opt = (a, key, label, i) => `<button type="button" data-a="${a}" style="--i:${i}"${a === 'yes' ? ' class="is-sel"' : ''}><span class="dangan-r3d-leave-key">${key}</span><span class="dangan-r3d-leave-label">${label}</span></button>`;
-        box.innerHTML = `<div class="dangan-r3d-leave-q"><span class="dangan-r3d-leave-kicker">${escapeHtml(current.pin?.label || 'Exit')}</span><span class="dangan-r3d-leave-title">Leave the area?</span></div>`
+        box.innerHTML = `<div class="dangan-r3d-leave-q"><span class="dangan-r3d-leave-kicker">${escapeHtml(kicker || current.pin?.label || 'Exit')}</span><span class="dangan-r3d-leave-title">${escapeHtml(title)}</span></div>`
             + `<div class="dangan-r3d-leave-opts">${opt('yes', 'Y', 'YES', 1)}${opt('no', 'N', 'NO', 2)}</div>`;
         box.addEventListener('pointerover', (e) => { const b = e.target.closest('button[data-a]'); if (b) selectLeave(b.dataset.a); });
         box.addEventListener('click', (e) => {
             const a = e.target.closest('[data-a]')?.dataset.a;
             if (!a) return;
             e.stopPropagation();
-            closeLeave();
-            if (a === 'yes') leaveRoom();
+            answerChoice(a === 'yes');
         });
         ui.appendChild(box);
         box.querySelector('[data-a="yes"]')?.focus();
@@ -2678,6 +2773,13 @@ export function createRoom3d(deps) {
 
     function closeLeave() {
         ui?.querySelector('.dangan-r3d-leave')?.remove();
+    }
+
+    function answerChoice(yes) {
+        const fn = choiceOnYes;
+        choiceOnYes = null;
+        closeLeave();
+        if (yes) fn?.();
     }
 
     // The highlighted choice: arrows, the mouse or the room's cursor move it.
@@ -2700,6 +2802,7 @@ export function createRoom3d(deps) {
     function leaveRoom() {
         const pin = current?.pin;
         if (!pin) return;
+        if (leaveLocked()) return;
         // Came in by another room's door: back through it to that room, with
         // that door's sounds.
         const last = roomTrail[roomTrail.length - 1];
@@ -3111,6 +3214,8 @@ export function createRoom3d(deps) {
         activePinId: () => current?.pin?.id || null,
         setActors,
         sinkActors,
+        reappear,
+        findTrialDoor,
         beginGroupDrag,
         refreshUi: () => { syncBlocks(); syncAssets(); renderUi(); wake(); },
         // Settings changed (scale, camera height, character size): re-place

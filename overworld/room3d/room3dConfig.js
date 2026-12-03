@@ -86,6 +86,10 @@ const doorSize = (v) => {
 };
 const doorSfx = (v, fallback) => (v === 'none' || Object.hasOwn(DOOR_SFX, v) ? v : fallback);
 
+export const DOOR_KINDS = ['', 'trial', 'elevator'];
+export const RIDE_IMAGE_MAX_CHARS = 2_500_000;
+const isRideImage = (v) => typeof v === 'string' && /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(v) && v.length <= RIDE_IMAGE_MAX_CHARS;
+
 export function normalizeRoomCfg(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
     const camPos = vec3(r.camera?.pos);
@@ -103,6 +107,11 @@ export function normalizeRoomCfg(raw) {
             sfxOpen: doorSfx(d.sfxOpen, 'door_open'),
             sfxClose: doorSfx(d.sfxClose, 'door_close'),
             steps: d.steps !== false,
+            // '' an ordinary door; 'trial' the red courtroom door (opens only
+            // once Monokuma has called the trial); 'elevator' the trial
+            // elevator's hotspot (no target room; `image` shows during the ride).
+            kind: DOOR_KINDS.includes(d.kind) ? d.kind : '',
+            ...(d.kind === 'elevator' && isRideImage(d.image) ? { image: d.image } : {}),
         };
     }).filter(Boolean) : [];
     const examine = {};

@@ -128,6 +128,7 @@ export function createOverworldSceneController({
     isSingleChatOverworldEnabled, // optional — () => boolean
     editGroup, // optional — (groupId, update, silent) persist group mute/presence
     isTrialActive, // optional — () => boolean
+    isTrialGathering, // optional — () => boolean; the class waits at the red door, nobody wanders off
     onPresenceSynced, // optional — () => void; rebuild GCP after room mute changes
     isActionMenuEnabled, // optional — () => boolean; Single-Chat explore uses one MENU button
     getHostMenuActions, // optional — () => { id, label, active?, onSelect }[] appended to the MENU list
@@ -1221,6 +1222,8 @@ export function createOverworldSceneController({
     // Called on Pass Time / Go to Sleep. Concentrates characters into a smaller
     // pool of "active" rooms so the player isn't walking through empty halls.
     function randomizeLocations() {
+        // Everyone's waiting at the red door for the trial: they stay there.
+        if (isTrialGathering?.()) { scheduleRender(); return; }
         const state = getState();
         const rooms = getRoomKeys();
         const keys = getActiveRosterKeys();
@@ -3438,6 +3441,8 @@ export function createOverworldSceneController({
         moveCharactersTo,
         // Names of the classmates tagging along (your investigation partners).
         getFollowerNames: () => getFollowerKeys().map((k) => characters.get(k)?.name).filter(Boolean),
+        // Nobody tags along any more ([]), or just these keys.
+        setFollowers: (keys = []) => setFollowers(keys),
         playHostExit,
         isRoomFlat,
         setRoomFlat,

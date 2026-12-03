@@ -44,6 +44,29 @@ const GOLD = 0xf6c81f;
 const PINK = 0xff4fa8;
 const CYAN = 0x45e0ff;
 
+// A ride picture, made small enough to keep in the settings: a JPEG at
+// most 1600 px wide.
+function shrinkRideImage(file) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            const k = Math.min(1, 1600 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+            const c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(img.naturalWidth * k));
+            c.height = Math.max(1, Math.round(img.naturalHeight * k));
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            let out = c.toDataURL('image/jpeg', 0.85);
+            if (out.length > 2_400_000) out = c.toDataURL('image/jpeg', 0.6);
+            if (out.length > 2_400_000) { reject(new Error('it is too large')); return; }
+            resolve(out);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('not a picture')); };
+        img.src = url;
+    });
+}
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // opts:
@@ -356,6 +379,84 @@ export async function openDiorama(opts) {
         opts.onChanged?.(st.pin.id);
     }
 
+    // Doors that lead nowhere on the map: the trial elevator (click it to
+    // ride down to the courtroom once you're inside its room).
+    function syncSpecialDoors(box) {
+        const { cfg } = st;
+        const h = document.createElement('div');
+        h.className = 'dangan-dio-sub';
+        h.textContent = 'Special';
+        box.appendChild(h);
+        const elevators = cfg.doors.filter(d => d.kind === 'elevator');
+        const row = document.createElement('div');
+        row.className = 'dangan-dio-door' + (elevators.length ? ' is-placed' : '') + (mode?.kind === 'place' && mode.special === 'elevator' && !mode.doorId ? ' is-active' : '');
+        row.innerHTML = `<span class="dangan-dio-dot"></span><span class="dangan-dio-name">Trial elevator<small>Behind the courtroom door: clicking it rides down to the Class Trial.</small></span>`;
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'dangan-dio-btn';
+        add.textContent = elevators.length ? '+' : 'Place';
+        add.title = 'Click a wall or the floor where the elevator is';
+        add.addEventListener('click', () => setMode({ kind: 'place', special: 'elevator' }));
+        row.appendChild(add);
+        box.appendChild(row);
+        for (const d of elevators) {
+            const sub = document.createElement('div');
+            sub.className = 'dangan-dio-door is-sub' + (selectedDoor === d.id ? ' is-selected' : '');
+            sub.innerHTML = `<span class="dangan-dio-name">elevator</span>`;
+            const mk = (label, title, fn) => {
+                const b = document.createElement('button');
+                b.type = 'button'; b.className = 'dangan-dio-btn'; b.textContent = label; b.title = title;
+                b.addEventListener('click', fn);
+                sub.appendChild(b);
+                return b;
+            };
+            mk('Move', 'Click a wall to move the elevator', () => setMode({ kind: 'place', special: 'elevator', doorId: d.id }));
+            mk('Resize', 'Drag the knobs: width and height', () => selectDoor(d.id));
+            mk('✕', 'Remove the elevator', () => { cfg.doors = cfg.doors.filter(x => x !== d); save(); syncSide(); rebuildMarks(); });
+            box.appendChild(sub);
+            // The picture shown during the ride (black without one).
+            const img = document.createElement('div');
+            img.className = 'dangan-dio-door is-sub dangan-dio-doorsnd dangan-dio-rideimg';
+            const file = document.createElement('input');
+            file.type = 'file';
+            file.accept = 'image/*';
+            file.hidden = true;
+            file.addEventListener('change', async () => {
+                const f = file.files?.[0];
+                file.value = '';
+                if (!f) return;
+                try {
+                    d.image = await shrinkRideImage(f);
+                    save();
+                    syncSide();
+                } catch (err) {
+                    flashHint(`That picture couldn't be used: ${err?.message || err}`);
+                }
+            });
+            const pickBtn = document.createElement('button');
+            pickBtn.type = 'button';
+            pickBtn.className = 'dangan-dio-btn';
+            pickBtn.textContent = d.image ? 'Change ride image' : 'Ride image';
+            pickBtn.title = 'A picture shown during the elevator ride (otherwise the screen is black)';
+            pickBtn.addEventListener('click', () => file.click());
+            img.append(file, pickBtn);
+            if (d.image) {
+                const thumb = document.createElement('img');
+                thumb.src = d.image;
+                thumb.alt = '';
+                thumb.className = 'dangan-dio-ridethumb';
+                const clear = document.createElement('button');
+                clear.type = 'button';
+                clear.className = 'dangan-dio-btn';
+                clear.textContent = 'Clear';
+                clear.title = 'Ride in the dark';
+                clear.addEventListener('click', () => { delete d.image; save(); syncSide(); });
+                img.append(thumb, clear);
+            }
+            box.appendChild(img);
+        }
+    }
+
     function syncSide() {
         const { pin, cfg } = st;
         $('.dangan-dio-kind').textContent = st.hallway
@@ -425,11 +526,24 @@ export async function openDiorama(opts) {
                     steps.addEventListener('change', () => { d.steps = steps.checked; save(); });
                     stepsL.append(steps, ' Footsteps');
                     snd.appendChild(stepsL);
+                    // The red door: locked until Monokuma calls the trial; it
+                    // leads to the trial elevator's room.
+                    if (g === 'room') {
+                        const trialL = document.createElement('label');
+                        trialL.title = 'The red courtroom door: locked until the investigation is over, then everyone gathers here. Point it at the room with the trial elevator.';
+                        const trial = document.createElement('input');
+                        trial.type = 'checkbox';
+                        trial.checked = d.kind === 'trial';
+                        trial.addEventListener('change', () => { d.kind = trial.checked ? 'trial' : ''; save(); });
+                        trialL.append(trial, ' Courtroom door');
+                        snd.appendChild(trialL);
+                    }
                     box.appendChild(snd);
                 }
             }
         }
         if (!targets.length) box.innerHTML = '<div class="dangan-dio-note">No other rooms on this floor.</div>';
+        syncSpecialDoors(box);
         syncTabs();
         syncBlockList();
         // Ceiling
@@ -579,7 +693,9 @@ export async function openDiorama(opts) {
             ghost.visible = false;
             marks.add(ghost);
             const t = (opts.doorTargets?.(st.pin) || []).find(x => x.pin.id === m.targetPinId);
-            hint.textContent = `Click a wall, or the floor of an open doorway, for the door to ${t?.pin.label || 'the room'} · Esc to cancel`;
+            hint.textContent = m.special === 'elevator'
+                ? 'Click the wall (or floor) where the trial elevator is · Esc to cancel'
+                : `Click a wall, or the floor of an open doorway, for the door to ${t?.pin.label || 'the room'} · Esc to cancel`;
         } else if (m?.kind === 'spawn') {
             ghost = startArrow(PINK);
             ghost.visible = false;
@@ -1026,7 +1142,7 @@ export async function openDiorama(opts) {
             el.addEventListener('click', (e) => {
                 e.stopPropagation();
                 selectedDoor = d.id;
-                setMode({ kind: 'place', targetPinId: d.targetPinId, doorId: d.id });
+                setMode(d.kind === 'elevator' ? { kind: 'place', special: 'elevator', doorId: d.id } : { kind: 'place', targetPinId: d.targetPinId, doorId: d.id });
                 rebuildMarks();
             });
             labels.appendChild(el);
@@ -1291,6 +1407,9 @@ export async function openDiorama(opts) {
                 if (mode.doorId) {
                     const door = st.cfg.doors.find(x => x.id === mode.doorId);
                     if (door) { door.pos = d.pos; door.normal = d.normal; }
+                } else {
+                } else if (mode.special === 'elevator') {
+                    st.cfg.doors.push({ id: `door${Date.now().toString(36)}`, pos: d.pos, normal: d.normal, targetPinId: '', label: 'Trial elevator', kind: 'elevator', sfxOpen: 'none', sfxClose: 'none', steps: false });
                 } else {
                     const target = (opts.doorTargets?.(st.pin) || []).find(x => x.pin.id === mode.targetPinId)?.pin;
                     st.cfg.doors.push({ id: `door${Date.now().toString(36)}`, pos: d.pos, normal: d.normal, targetPinId: mode.targetPinId, label: target?.label || '' });
