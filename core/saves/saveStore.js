@@ -21,6 +21,7 @@ export const STORY_KEYS = Object.freeze([
     "progression",
     "timeTracker",
     "investigationUnderway",
+    "investigationClock",
     "caseFile",
     "caseHistory",
     "dailyExamine",

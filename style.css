@@ -2693,3 +2693,67 @@ body.dangan-ow-fading #dangan-minimap {
     from { transform: skewX(8deg) skewY(14deg) rotate(0deg);    }
     to   { transform: skewX(8deg) skewY(14deg) rotate(-360deg); }
 }
+
+/* ── Investigation length (asked the first time an investigation starts) ── */
+.dangan-invmode-card {
+    width: min(480px, 92vw);
+}
+.dangan-invmode-note {
+    padding: 10px 16px 0;
+    font-size: 11px;
+    opacity: 0.75;
+    letter-spacing: 0.04em;
+    font-family: sans-serif;
+}
+.dangan-invmode-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px 16px;
+    overflow-y: auto;
+}
+.dangan-invmode-option {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    text-align: left;
+    padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.04);
+    color: inherit;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.3));
+    border-radius: 4px;
+    cursor: pointer;
+    font-family: inherit;
+}
+.dangan-invmode-option:hover,
+.dangan-invmode-option:focus-visible {
+    background: rgba(255, 255, 255, 0.12);
+    outline: none;
+}
+.dangan-invmode-option b {
+    font-size: 13px;
+    letter-spacing: 0.12em;
+}
+.dangan-invmode-option span {
+    font-size: 12px;
+    opacity: 0.85;
+    font-family: sans-serif;
+    line-height: 1.35;
+}
+.dangan-invmode-minutes {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: -2px 0 4px 12px;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+}
+.dangan-invmode-minutes input {
+    width: 70px;
+    background: rgba(0, 0, 0, 0.4);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 3px;
+    padding: 3px 6px;
+}

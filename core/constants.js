@@ -318,6 +318,15 @@ export const defaultSettings = {
     // Whether Investigation Mode is currently active — persisted so it survives
     // page refreshes (cleared when time advances to the next phase/day).
     investigationUnderway: false,
+    // How an investigation ends (core/phase/investigationClock.js): "manual"
+    // (END INVESTIGATION), "timed" (a countdown of investigationMinutes that
+    // pauses while the game is busy) or "bullets" (once every clue the case
+    // plan hid is found). The first investigation asks once.
+    investigationMode: "manual",
+    investigationMinutes: 20,
+    investigationModeChosen: false,
+    // The running investigation's countdown ({ mode, totalMs, remainingMs }).
+    investigationClock: null,
     // The hidden plan for this chapter's murder (core/case/caseFile.js), made
     // when Monokuma announces a motive. Never shown unless the player asks.
     caseFile: null,

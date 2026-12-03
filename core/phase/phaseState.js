@@ -37,11 +37,12 @@ export function getStatusLine({ phase, day = 1, chapterLabel = "" } = {}) {
 
 // Actions the player can take from the current phase. Each one names the
 // confirmation to show, so the HUD and the Monopad header behave the same.
-export function getPhaseActions({ phase, timeTracker, canUndo = false, undoLabel = "", caseOpen = false, caseCancellable = false, flashbackHeld = false, finalTrialReady = false } = {}) {
+export function getPhaseActions({ phase, timeTracker, canUndo = false, undoLabel = "", caseOpen = false, caseCancellable = false, flashbackHeld = false, finalTrialReady = false, investigationMode = "manual", trialCalled = false } = {}) {
     const actions = [];
 
     if (phase === PHASES.INVESTIGATION) {
-        actions.push({
+        // Timed and evidence investigations end on their own.
+        if (investigationMode !== "timed" && investigationMode !== "bullets") actions.push({
             id: "end-investigation",
             label: "END INVESTIGATION",
             confirm: {
@@ -50,6 +51,11 @@ export function getPhaseActions({ phase, timeTracker, canUndo = false, undoLabel
                 confirmLabel: "END IT",
             },
         });
+        actions.push({ id: "start-trial", label: "START CLASS TRIAL" });
+    }
+
+    // The investigation ended on its own and Monokuma called the trial.
+    if ((phase === PHASES.DAY || phase === PHASES.NIGHT) && caseOpen && trialCalled) {
         actions.push({ id: "start-trial", label: "START CLASS TRIAL" });
     }
 
@@ -141,9 +147,12 @@ export function getPhaseActions({ phase, timeTracker, canUndo = false, undoLabel
 }
 
 // A short hint telling the player what usually comes next.
-export function getNextStepHint({ phase, timeTracker, truthBulletCount = 0, rosterCount = 0, motive = null } = {}) {
+export function getNextStepHint({ phase, timeTracker, truthBulletCount = 0, rosterCount = 0, motive = null, trialCalled = false } = {}) {
     if (phase === PHASES.TRIAL) {
         return "The Class Trial is in session. Use the trial panel to pick a minigame or vote.";
+    }
+    if (trialCalled && (phase === PHASES.DAY || phase === PHASES.NIGHT)) {
+        return "The investigation is over. Start the Class Trial when you're ready.";
     }
     if (rosterCount === 0) {
         return "No classmates yet. Start a NEW GAME from the title screen, or pick them in the Social tab.";

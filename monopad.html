@@ -1456,6 +1456,26 @@
 
                     <div class="settings-item">
                         <div class="settings-text">
+                            <label class="settings-label" for="dangan_investigation_mode">Investigation length</label>
+                            <div class="settings-note">How an investigation ends. Manual: when you press END INVESTIGATION or start the Class Trial. Timed: a countdown (it pauses while the AI is writing or the tab is hidden); at zero Monokuma calls it over. Until key evidence is found: it's over the moment you find every clue Monokuma's plan hid (shown as "EVIDENCE 2/6"); evidence that turns up on its own can still be found but doesn't count.</div>
+                        </div>
+                        <select id="dangan_investigation_mode" class="settings-select">
+                            <option value="manual">Manual</option>
+                            <option value="timed">Timed</option>
+                            <option value="bullets">Until key evidence is found</option>
+                        </select>
+                    </div>
+
+                    <div class="settings-item" id="dangan_investigation_minutes_row">
+                        <div class="settings-text">
+                            <label class="settings-label" for="dangan_investigation_minutes">Investigation time (minutes)</label>
+                            <div class="settings-note">For a Timed investigation: real minutes on the clock.</div>
+                        </div>
+                        <input type="number" id="dangan_investigation_minutes" class="settings-select" min="1" max="180" step="1" value="20">
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
                             <label class="settings-label" for="dangan_case_twists">Case twists</label>
                             <div class="settings-note">How often Monokuma's murder plan isn't a plain "one killer, one victim": the wrong victim, an attacker who dies, two bodies, a suicide, an accomplice, or someone who only thinks they did it. Never the same twist twice in a row.</div>
                         </div>

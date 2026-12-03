@@ -69,6 +69,16 @@ function run() {
     assert(!ids(getPhaseActions({ phase: PHASES.DAY, timeTracker: day, caseOpen: true })).includes("edit-motive"), "not after the murder");
     assert(!ids(getPhaseActions({ phase: PHASES.DAY, timeTracker: day, caseOpen: true })).includes("cancel-motive"), "not after the murder");
     assert(!ids(getPhaseActions({ phase: PHASES.INVESTIGATION, timeTracker: day, caseCancellable: true })).includes("cancel-motive"), "not during an investigation");
+    // Investigation modes: timed / evidence investigations can't be ended by hand.
+    assert(ids(getPhaseActions({ phase: PHASES.INVESTIGATION, timeTracker: day })).includes("end-investigation"), "manual can end");
+    for (const investigationMode of ["timed", "bullets"]) {
+        const a = ids(getPhaseActions({ phase: PHASES.INVESTIGATION, timeTracker: day, investigationMode }));
+        assert(!a.includes("end-investigation") && a.includes("start-trial"), `${investigationMode}: no end button, trial stays`);
+    }
+    // After the investigation ended on its own, the trial is still reachable.
+    assert(ids(getPhaseActions({ phase: PHASES.DAY, timeTracker: day, caseOpen: true, trialCalled: true })).includes("start-trial"), "trial after auto-end");
+    assert(!ids(getPhaseActions({ phase: PHASES.DAY, timeTracker: day, caseOpen: true })).includes("start-trial"), "no trial before it's called");
+    assert(/investigation is over/i.test(getNextStepHint({ phase: PHASES.DAY, timeTracker: day, rosterCount: 3, trialCalled: true })), "hint after auto-end");
     console.log("phaseState tests passed");
 }
 

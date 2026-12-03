@@ -42,6 +42,7 @@ import { maybeShowBootGreeting } from "./core/onboarding/bootGreeting.js";
 import { maybeShowTitleScreen, showTitleScreen } from "./core/title/titleScreen.js";
 import { releaseLoadingCurtain, showLoadingCurtain, waitForSplashToClose } from "./core/title/titleLoader.js";
 import { createPhaseHistory, derivePhase, getNextStepHint, getPhaseActions, getStatusLine } from "./core/phase/phaseState.js";
+import { allPlanCluesFound, clampInvestigationMinutes, createClock, formatClock, isClockExpired, normalizeClock, normalizeInvestigationMode, tickClock } from "./core/phase/investigationClock.js";
 import { notify } from "./core/ui/notify.js";
 import { SAVE_MODES, createSaveStore } from "./core/saves/saveStore.js";
 import { pinInScope } from "./map/mapStorage.js";
@@ -5815,6 +5816,8 @@ function setInvestigationUnderway(on) {
     investigationUnderway = !!on;
     extension_settings[extensionName] ||= {};
     extension_settings[extensionName].investigationUnderway = investigationUnderway;
+    // Undo, a new day...: whatever ends it stops its clock.
+    if (!investigationUnderway && investigationClock) clearInvestigationClock();
     saveSettingsDebounced();
     if (!investigationUnderway) examineController?.close?.();
     try { refreshPhaseHud(); } catch { /* the HUD may not exist yet */ }
@@ -5853,11 +5856,15 @@ function getCurrentStatusLine() {
 function bodyFoundSuffix() {
     const caseFile = getCaseFile();
     if (caseFile?.status === CASE_STATUS.COMMITTED && caseFile.bodyFound && !caseFile.discovered) return " · BODY FOUND";
-    if (getMonopadSetting("showKeyEvidenceFound") && caseFile?.discovered && isCaseOpen(caseFile) && getCurrentPhase() === "INVESTIGATION") {
+    const investigating = getCurrentPhase() === "INVESTIGATION";
+    const clock = investigating && investigationClock?.mode === "timed" ? ` · ${formatClock(investigationClock.remainingMs)}` : "";
+    // An evidence investigation always shows how much is left.
+    const showEvidence = getMonopadSetting("showKeyEvidenceFound") || investigationClock?.mode === "bullets";
+    if (showEvidence && caseFile?.discovered && isCaseOpen(caseFile) && investigating) {
         const { found, total } = countFoundClues(caseFile);
-        if (total) return ` · EVIDENCE ${found}/${total}`;
+        if (total) return `${clock} · EVIDENCE ${found}/${total}`;
     }
-    return "";
+    return clock;
 }
 
 // Reads the tracker without ensureTimeTrackerState(), which swaps in a new
@@ -5900,6 +5907,7 @@ function endInvestigation({ source = "manual" } = {}) {
     if (!investigationUnderway) return false;
 
     rememberPhaseForUndo("End investigation");
+    clearInvestigationClock();
     setInvestigationUnderway(false);
     investigationStartController.setPresetToggle(false);
     syncAfterPhaseChange();
@@ -5911,6 +5919,227 @@ function endInvestigation({ source = "manual" } = {}) {
     });
     console.log(`[${extensionName}] Investigation ended (source: ${source}).`);
     return true;
+}
+
+// ── How an investigation ends: manual, timed or key evidence ────────────────
+// (core/phase/investigationClock.js). The mode is set when the investigation
+// starts; a Timed one counts down while nothing is busy, an evidence one is
+// over once every clue the case plan hid is found. Either way Monokuma calls
+// it over, and the Class Trial is started from the HUD.
+
+let investigationClock = null;
+let investigationTickTimer = null;
+let investigationTickSaveAt = 0;
+let investigationConclusionTimer = null;
+let investigationConcluding = false;
+
+function getInvestigationMode() {
+    return investigationClock?.mode || "manual";
+}
+
+function saveInvestigationClock() {
+    extension_settings[extensionName] ||= {};
+    extension_settings[extensionName].investigationClock = investigationClock ? { ...investigationClock } : null;
+    saveSettingsDebounced();
+}
+
+function isGameBusyForInvestigation() {
+    return Boolean(document.hidden
+        || generationInProgress
+        || isolatedGenerationsInFlight > 0
+        || giftExchangeInFlight
+        || document.body.classList.contains("dangan-vn-aside"));
+}
+
+function stopInvestigationTicker() {
+    if (investigationTickTimer) clearInterval(investigationTickTimer);
+    investigationTickTimer = null;
+}
+
+function startInvestigationTicker() {
+    stopInvestigationTicker();
+    if (!investigationUnderway || investigationClock?.mode !== "timed") return;
+    let last = Date.now();
+    investigationTickTimer = setInterval(() => {
+        const now = Date.now();
+        const dt = now - last;
+        last = now;
+        if (!investigationUnderway || investigationClock?.mode !== "timed" || isClassTrialActive()) return stopInvestigationTicker();
+        // Paused while the AI writes or the tab is hidden (aside reading isn't
+        // a pause: the player is investigating).
+        if (document.hidden || generationInProgress || isolatedGenerationsInFlight > 0) return;
+        investigationClock = tickClock(investigationClock, Math.min(dt, 5000));
+        if (isClockExpired(investigationClock)) {
+            stopInvestigationTicker();
+            saveInvestigationClock();
+            void concludeInvestigation("timer");
+            return;
+        }
+        if (now - investigationTickSaveAt > 5000) {
+            investigationTickSaveAt = now;
+            saveInvestigationClock();
+        }
+        try { refreshPhaseHud(); } catch { /* not built yet */ }
+    }, 1000);
+}
+
+function clearInvestigationClock() {
+    stopInvestigationTicker();
+    if (investigationConclusionTimer) clearTimeout(investigationConclusionTimer);
+    investigationConclusionTimer = null;
+    investigationClock = null;
+    saveInvestigationClock();
+}
+
+// The clock as stored for this save (page load, save switch).
+function restoreInvestigationClock() {
+    stopInvestigationTicker();
+    investigationClock = investigationUnderway
+        ? normalizeClock(extension_settings[extensionName]?.investigationClock)
+        : null;
+    if (investigationClock?.mode === "timed") startInvestigationTicker();
+    else if (investigationClock?.mode === "bullets") checkInvestigationEvidence(null, getCaseFile());
+}
+
+// Chooses the mode once, the first time an investigation starts. Escape or
+// clicking outside keeps Manual.
+function pickInvestigationMode() {
+    return new Promise((resolve) => {
+        document.getElementById("dangan-investigation-mode-modal")?.remove();
+        const modal = document.createElement("div");
+        modal.id = "dangan-investigation-mode-modal";
+        modal.className = "dangan-grab-modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-label", "How should investigations end?");
+        const minutes = clampInvestigationMinutes(getMonopadSetting("investigationMinutes") ?? 20);
+        modal.innerHTML = `
+            <div class="dangan-grab-backdrop"></div>
+            <div class="dangan-grab-card dangan-invmode-card">
+                <div class="dangan-grab-header"><span>HOW SHOULD INVESTIGATIONS END?</span></div>
+                <div class="dangan-invmode-note">You can change this later in Settings → Gameplay → Investigation length.</div>
+                <div class="dangan-invmode-options">
+                    <button type="button" class="dangan-invmode-option" data-mode="manual">
+                        <b>MANUAL</b><span>Investigate as long as you like; end it from the phase menu or start the Class Trial.</span>
+                    </button>
+                    <button type="button" class="dangan-invmode-option" data-mode="timed">
+                        <b>TIMED</b><span>A clock counts down (paused while the AI writes). At zero, the investigation is over.</span>
+                    </button>
+                    <label class="dangan-invmode-minutes">Timed minutes <input type="number" min="1" max="180" step="1" value="${minutes}"></label>
+                    <button type="button" class="dangan-invmode-option" data-mode="bullets">
+                        <b>KEY EVIDENCE</b><span>Over the moment you find every clue the culprit left behind. Other evidence can still turn up.</span>
+                    </button>
+                </div>
+            </div>`;
+        const input = modal.querySelector("input");
+        let done = false;
+        const finish = (mode) => {
+            if (done) return;
+            done = true;
+            document.removeEventListener("keydown", onKey, true);
+            const m = normalizeInvestigationMode(mode);
+            setMonopadSetting("investigationMode", m);
+            setMonopadSetting("investigationMinutes", clampInvestigationMinutes(input?.value));
+            setMonopadSetting("investigationModeChosen", true);
+            const sel = document.getElementById("dangan_investigation_mode");
+            if (sel) sel.value = m;
+            const min = document.getElementById("dangan_investigation_minutes");
+            if (min) min.value = String(clampInvestigationMinutes(input?.value));
+            syncInvestigationMinutesRow();
+            modal.remove();
+            resolve(m);
+        };
+        const onKey = (e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            e.stopPropagation();
+            finish("manual");
+        };
+        modal.querySelector(".dangan-grab-backdrop").addEventListener("click", () => finish("manual"));
+        modal.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => finish(b.dataset.mode)));
+        document.addEventListener("keydown", onKey, true);
+        document.body.appendChild(modal);
+        modal.querySelector("[data-mode]")?.focus({ preventScroll: true });
+    });
+}
+
+function syncInvestigationMinutesRow() {
+    const row = document.getElementById("dangan_investigation_minutes_row");
+    if (row) row.hidden = normalizeInvestigationMode(getMonopadSetting("investigationMode")) !== "timed";
+}
+
+// A new investigation: ask the mode the first time, then set its clock.
+async function beginInvestigationClock() {
+    if (!getMonopadSetting("investigationModeChosen")) await pickInvestigationMode();
+    if (!investigationUnderway) return;
+    investigationClock = createClock({
+        mode: normalizeInvestigationMode(getMonopadSetting("investigationMode")),
+        minutes: getMonopadSetting("investigationMinutes") ?? 20,
+    });
+    // No case plan with clues to find: nothing to count, so it's ended by hand.
+    if (investigationClock.mode === "bullets" && !countFoundClues(getCaseFile()).total) {
+        investigationClock = createClock({ mode: "manual" });
+        notify({ title: "INVESTIGATION", message: "This investigation has no key evidence to count, so end it yourself from the phase menu." });
+    }
+    saveInvestigationClock();
+    if (investigationClock.mode === "timed") startInvestigationTicker();
+    if (investigationClock.mode === "bullets") checkInvestigationEvidence(null, getCaseFile());
+    try { refreshPhaseHud(); } catch { /* ignore */ }
+}
+
+// Evidence mode: the moment the case plan's last clue is found, the
+// investigation is over (once whatever's being narrated has finished).
+function checkInvestigationEvidence(before, after) {
+    if (!investigationUnderway || investigationClock?.mode !== "bullets") return;
+    if (!after?.discovered || !isCaseOpen(after)) return;
+    if (!allPlanCluesFound(after) || (before && allPlanCluesFound(before))) return;
+    queueInvestigationConclusion("bullets");
+}
+
+function queueInvestigationConclusion(reason) {
+    if (investigationConclusionTimer) return;
+    const poll = () => {
+        investigationConclusionTimer = null;
+        if (!investigationUnderway || isClassTrialActive()) return;
+        if (isGameBusyForInvestigation()) {
+            investigationConclusionTimer = setTimeout(poll, 500);
+            return;
+        }
+        void concludeInvestigation(reason);
+    };
+    investigationConclusionTimer = setTimeout(poll, 800);
+}
+
+// The investigation is over on its own: Monokuma says so, and the trial is
+// started from the HUD. No undo: that's it.
+async function concludeInvestigation(reason = "timer") {
+    if (!investigationUnderway || investigationConcluding) return false;
+    investigationConcluding = true;
+    try {
+        clearInvestigationClock();
+        const caseFile = getCaseFile();
+        const announced = Boolean(caseFile?.discovered && !caseFile.trialCalled);
+        if (announced) {
+            await announceInvestigationOver();
+        } else {
+            notify({
+                title: reason === "timer" ? "TIME'S UP" : "INVESTIGATION OVER",
+                message: reason === "timer" ? "The investigation is over." : "Every key clue has been found. The investigation is over.",
+            });
+        }
+        setInvestigationUnderway(false);
+        investigationStartController.setPresetToggle(false);
+        saveSettingsDebounced();
+        renderTimeTrackerUi();
+        applyTimeContextToGeneration();
+        applyDynamicTheme();
+        // The trial-preparation track (if any) keeps playing.
+        if (!announced || !(getMonopadSetting("trialPreparationTracks") || []).length) playCurrentPhaseTrack();
+        console.log(`[${extensionName}] Investigation concluded (${reason}).`);
+        return true;
+    } finally {
+        investigationConcluding = false;
+    }
 }
 
 // ── Monokuma's motive and the hidden Case File ───────────────────────────────
@@ -5925,11 +6154,13 @@ function getCaseFile() {
 }
 
 function setCaseFile(caseFile) {
-    const wasExaminable = Boolean(getCaseFile()?.discovered);
+    const before = getCaseFile();
+    const wasExaminable = Boolean(before?.discovered);
     extension_settings[extensionName] ||= {};
     extension_settings[extensionName].caseFile = caseFile ? normalizeCaseFile(caseFile) : null;
     saveSettingsDebounced();
     refreshPhaseHud();
+    try { checkInvestigationEvidence(before, getCaseFile()); } catch (e) { console.warn("[Dangan][Investigation] evidence check failed:", e); }
     // The overworld's EXAMINE button comes and goes with the found body.
     if (wasExaminable !== Boolean(caseFile?.discovered)) {
         try { overworldSceneController?.render?.(); } catch { /* not built yet */ }
@@ -7813,6 +8044,7 @@ function renderPhaseMenu() {
         truthBulletCount: getTruthBullets().length,
         rosterCount: characters.size,
         motive: caseOpen && caseFile.status === CASE_STATUS.PLANNED ? caseFile.motive : null,
+        trialCalled: caseOpen && Boolean(caseFile?.trialCalled),
     }) + (() => {
         const explore = phase === "DAY" || phase === "NIGHT" ? describeExploreHint(getFloorExplore()) : "";
         return explore ? ` ${explore}.` : "";
@@ -7829,6 +8061,8 @@ function renderPhaseMenu() {
         caseCancellable: caseFile?.status === CASE_STATUS.PLANNED,
         flashbackHeld: Boolean(world?.flashbackPending),
         finalTrialReady: Boolean(world) && worldMysteriesOn() && world.finalTrial !== "done" && isFinalChapterReached(world) && !caseOpen,
+        investigationMode: getInvestigationMode(),
+        trialCalled: caseOpen && Boolean(caseFile?.trialCalled),
     });
     const list = hud.querySelector(".dangan-phase-actions");
     list.replaceChildren(...actions.map((action) => {
@@ -8657,6 +8891,8 @@ const investigationStartController = {
         renderTimeTrackerUi();
         applyDynamicTheme();
         if (starting) onCaseInvestigationStarted();
+        // After the banner, so the first-time question doesn't cover it.
+        if (starting) setTimeout(() => { void beginInvestigationClock(); }, bannerShown ? displayDuration : 0);
 
         const didAnything = Boolean(bannerShown || sfxResult?.played || toggled);
         if (!didAnything) {
@@ -8893,6 +9129,8 @@ function closeCaseAfterVote(guess) {
 async function announceInvestigationOver() {
     const caseFile = getCaseFile();
     if (!investigationUnderway || !caseFile?.discovered || caseFile.trialCalled) return;
+    // The trial is called: a Timed / evidence investigation's clock stops.
+    if (!investigationConcluding) clearInvestigationClock();
     setCaseFile({ ...caseFile, trialCalled: true });
     caseDebug("INVESTIGATION OVER", "Monokuma calls everyone to the trial.");
     await monokumaAnnouncementController?.triggerAsync("INVESTIGATION_END");
@@ -9550,26 +9788,42 @@ description: ${gift.description}
 intended_effect: ${gift.effect || "unknown"}
 `.trim();
 
-    try {
-        const result = await generateIsolated(prompt, { raw: true, maxTokens: 220 });
-        const replyMatch = String(result || "").match(/^\s*reply:\s*([\s\S]+?)(?=^\s*verdict:|$(?![\s\S]))/im);
-        const verdictMatch = String(result || "").match(/^\s*verdict:\s*(.+)$/im);
-        const reply = (replyMatch?.[1] || "")
-            .replace(/[—–]/g, ", ")
-            .replace(/\*/g, "")
-            .replace(/\s+/g, " ")
-            .trim();
-        return {
-            reply: reply || `${characterName} studies the ${gift.name} with a hard-to-read expression.`,
-            verdict: normalizeGiftVerdict(verdictMatch?.[1] || "NEUTRAL"),
-        };
-    } catch (err) {
-        console.warn("[Dangan][Items] Gift reply generation failed:", err);
-        return {
-            reply: `${characterName} accepts the ${gift.name} with a measured nod.`,
-            verdict: "NEUTRAL",
-        };
+    // Room for reasoning models: with a small budget the thinking used it all
+    // and every character fell back to the same canned line.
+    const opts = { raw: true, maxTokens: 700, reasoning: { effort: "low", exclude: true } };
+    let lastRaw = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const retry = attempt ? "\n\nAnswer in the exact two-line format: a `reply:` line, then a `verdict:` line." : "";
+            const result = String(await generateIsolated(`${prompt}${retry}`, opts) || "");
+            lastRaw = result;
+            const parsed = parseGiftReply(result);
+            if (parsed.reply) return parsed;
+        } catch (err) {
+            console.warn("[Dangan][Items] Gift reply generation failed:", err);
+        }
     }
+    console.warn("[Dangan][Items] Gift reply came back unusable; raw output:", lastRaw);
+    return {
+        reply: `${characterName} studies the ${gift.name} with a hard-to-read expression.`,
+        verdict: "NEUTRAL",
+    };
+}
+
+// `reply: ...` / `verdict: ...`; without a reply label, the whole answer
+// (minus the verdict line) is the reply.
+function parseGiftReply(text) {
+    const raw = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+    const verdictMatch = raw.match(/^\s*\**verdict\**\s*:\s*(.+)$/im);
+    const replyMatch = raw.match(/^\s*\**reply\**\s*:\s*([\s\S]+?)(?=^\s*\**verdict\**\s*:|$(?![\s\S]))/im);
+    const body = replyMatch?.[1] ?? raw.replace(/^\s*\**verdict\**\s*:.*$/gim, "");
+    const reply = body
+        .replace(/[—–]/g, ", ")
+        .replace(/\*/g, "")
+        .replace(/^\s*(reply|response|reaction)\s*:\s*/i, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    return { reply, verdict: normalizeGiftVerdict(verdictMatch?.[1] || "NEUTRAL") };
 }
 
 // Returns the trust change it made, for the message effects ledger.
@@ -9877,7 +10131,12 @@ async function generateTrialDialogueWithProfile(profileId, prompt, { maxTokens =
 // Like generateIsolated, with a picture (a data URL) the model looks at.
 // Throws when the configured connection can't send one, so the caller can
 // fall back to words.
-async function generateVision(prompt, image, { maxTokens = 1200, reasoning = null } = {}) {
+async function generateVision(...args) {
+    isolatedGenerationsInFlight++;
+    try { return await generateVisionInner(...args); } finally { isolatedGenerationsInFlight--; }
+}
+
+async function generateVisionInner(prompt, image, { maxTokens = 1200, reasoning = null } = {}) {
     if (!image) throw new Error("No picture.");
     const text = String(prompt || "").trim();
     const content = [{ type: "text", text }, { type: "image_url", image_url: { url: image } }];
@@ -9905,7 +10164,15 @@ async function generateVision(prompt, image, { maxTokens = 1200, reasoning = nul
 
 // `raw` sends the prompt as is, without the analysis-engine preamble (for
 // prose like the examine narration, which the preamble turns into reports).
-async function generateIsolated(prompt, { allowDialogue = false, maxTokens = 300, reasoning = null, onMeta = null, raw = false } = {}) {
+// Hidden calls in flight (examine narration, gift replies...): a Timed
+// investigation's clock pauses while any runs.
+let isolatedGenerationsInFlight = 0;
+async function generateIsolated(...args) {
+    isolatedGenerationsInFlight++;
+    try { return await generateIsolatedInner(...args); } finally { isolatedGenerationsInFlight--; }
+}
+
+async function generateIsolatedInner(prompt, { allowDialogue = false, maxTokens = 300, reasoning = null, onMeta = null, raw = false } = {}) {
     const fullPrompt = raw ? String(prompt || "").trim() : `
 You are an analysis engine.
 You do NOT roleplay.
@@ -14691,6 +14958,11 @@ function applySettingsTabUI() {
         const raw = String(tab.caseTwists || "sometimes");
         twistsSelect.value = ["off", "sometimes", "often"].includes(raw) ? raw : "sometimes";
     }
+    const investigationModeSelect = document.getElementById("dangan_investigation_mode");
+    if (investigationModeSelect) investigationModeSelect.value = normalizeInvestigationMode(tab.investigationMode);
+    const investigationMinutesInput = document.getElementById("dangan_investigation_minutes");
+    if (investigationMinutesInput) investigationMinutesInput.value = String(clampInvestigationMinutes(tab.investigationMinutes ?? 20));
+    syncInvestigationMinutesRow();
     const minigameStyleSelect = document.getElementById("dangan_trial_minigame_style");
     if (minigameStyleSelect) minigameStyleSelect.value = normalizeMinigameStyle(tab.trialMinigameStyle);
     const motiveKindsSelect = document.getElementById("dangan_motive_kinds");
@@ -17035,7 +17307,7 @@ $(".monopad-icon").on("mouseenter", function () {
         // The header buttons go through the same confirmations as the Phase HUD.
         const runHeaderPhaseAction = async (actionId) => {
             playSfx(sfx.click);
-            const action = getPhaseActions({ phase: getCurrentPhase(), timeTracker: ensureTimeTrackerState() })
+            const action = getPhaseActions({ phase: getCurrentPhase(), timeTracker: ensureTimeTrackerState(), investigationMode: getInvestigationMode() })
                 .find((a) => a.id === actionId);
             await runPhaseAction(action);
         };
@@ -17668,6 +17940,18 @@ $(".monopad-icon").on("mouseenter", function () {
             setMonopadSetting("caseTwists", ["off", "sometimes", "often"].includes(next) ? next : "sometimes");
         });
 
+        $("#dangan_investigation_mode").on("change", function () {
+            setMonopadSetting("investigationMode", normalizeInvestigationMode(this.value));
+            setMonopadSetting("investigationModeChosen", true);
+            syncInvestigationMinutesRow();
+        });
+
+        $("#dangan_investigation_minutes").on("change", function () {
+            const minutes = clampInvestigationMinutes(this.value);
+            this.value = String(minutes);
+            setMonopadSetting("investigationMinutes", minutes);
+        });
+
         $("#dangan_trial_minigame_style").on("change", function () {
             setMonopadSetting("trialMinigameStyle", normalizeMinigameStyle(this.value));
         });
@@ -17924,6 +18208,7 @@ ensureTimeTrackerState();
 // Restore Investigation Mode from the persisted flag so it survives refreshes;
 // renderTimeTrackerUi + applyDynamicTheme below pick it up.
 investigationUnderway = !!extension_settings[extensionName]?.investigationUnderway;
+restoreInvestigationClock();
 renderTimeTrackerUi();
 applyTimeContextToGeneration();
 applyDynamicTheme();
@@ -20227,6 +20512,7 @@ function reloadStoryStateFromSettings() {
     const wasInvestigating = investigationUnderway;
     ensureTimeTrackerState();
     investigationUnderway = !!root.investigationUnderway;
+    restoreInvestigationClock();
     phaseHistory.clear();
     if (wasInvestigating !== investigationUnderway) {
         investigationStartController.setPresetToggle(investigationUnderway);
