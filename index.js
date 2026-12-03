@@ -9949,11 +9949,11 @@ async function generateGiftReply({ gift, characterName, characterSource, playerN
     const player = String(playerName || "").trim() || "the protagonist";
     const prompt = `
 You write one short in-character moment for a Danganronpa-style visual novel.
-${player} just handed ${characterName} a gift. Write ${characterName}'s reaction in their own voice, then judge whether the gift suits them.
+${player} just handed ${characterName} a gift. First judge whether the gift suits ${characterName}, then write their reaction in their own voice, matching that judgement.
 
-Return EXACTLY this format and nothing else:
-reply: <1 to 3 sentences: ${characterName}'s spoken words in quotes, optionally with a brief action in plain prose>
+Return EXACTLY these two lines and nothing else (the verdict line first):
 verdict: <GOOD|NEUTRAL|BAD>
+reply: <1 to 3 short sentences: ${characterName}'s spoken words in quotes, optionally with a brief action in plain prose; end on a complete sentence>
 
 Rules:
 - Stay true to ${characterName}'s personality, speech style and feelings about ${player}.
@@ -9976,21 +9976,26 @@ description: ${gift.description}
 intended_effect: ${gift.effect || "unknown"}
 `.trim();
 
-    // Room for reasoning models: with a small budget the thinking used it all
-    // and every character fell back to the same canned line.
-    const opts = { raw: true, maxTokens: 700, reasoning: { effort: "low", exclude: true } };
+    // Room for reasoning models (their thinking comes out of the same
+    // budget): too little, and the answer was cut off before the verdict.
+    const opts = { raw: true, maxTokens: 1500, reasoning: { effort: "low", exclude: true } };
     let lastRaw = "";
+    let best = null;
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
-            const retry = attempt ? "\n\nAnswer in the exact two-line format: a `reply:` line, then a `verdict:` line." : "";
+            const retry = attempt ? "\n\nAnswer with exactly two short lines: `verdict:` first, then `reply:` (one to three short sentences)." : "";
             const result = String(await generateIsolated(`${prompt}${retry}`, opts) || "");
             lastRaw = result;
             const parsed = parseGiftReply(result);
-            if (parsed.reply) return parsed;
+            if (parsed.reply && parsed.hasVerdict && !parsed.cutOff) return parsed;
+            // Keep the most usable answer in case the retry is worse.
+            if (parsed.reply && (!best || (parsed.hasVerdict && !best.hasVerdict))) best = parsed;
+            console.warn(`[Dangan][Items] Gift reply ${!parsed.reply ? "empty" : !parsed.hasVerdict ? "had no verdict" : "was cut off"} (attempt ${attempt + 1}); raw output:`, result);
         } catch (err) {
             console.warn("[Dangan][Items] Gift reply generation failed:", err);
         }
     }
+    if (best) return { reply: trimToLastSentence(best.reply), verdict: best.verdict };
     console.warn("[Dangan][Items] Gift reply came back unusable; raw output:", lastRaw);
     return {
         reply: `${characterName} studies the ${gift.name} with a hard-to-read expression.`,
@@ -9998,11 +10003,12 @@ intended_effect: ${gift.effect || "unknown"}
     };
 }
 
-// `reply: ...` / `verdict: ...`; without a reply label, the whole answer
-// (minus the verdict line) is the reply.
+// `verdict: ...` / `reply: ...` (either order); without a reply label, the
+// whole answer (minus the verdict line) is the reply. cutOff: the reply stops
+// mid-sentence (the model ran out of room).
 function parseGiftReply(text) {
     const raw = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-    const verdictMatch = raw.match(/^\s*\**verdict\**\s*:\s*(.+)$/im);
+    const verdictMatch = raw.match(/^\s*\**verdict\**\s*:\s*\**\s*(GOOD|NEUTRAL|BAD)\b/im);
     const replyMatch = raw.match(/^\s*\**reply\**\s*:\s*([\s\S]+?)(?=^\s*\**verdict\**\s*:|$(?![\s\S]))/im);
     const body = replyMatch?.[1] ?? raw.replace(/^\s*\**verdict\**\s*:.*$/gim, "");
     const reply = body
@@ -10011,7 +10017,31 @@ function parseGiftReply(text) {
         .replace(/^\s*(reply|response|reaction)\s*:\s*/i, "")
         .replace(/\s+/g, " ")
         .trim();
-    return { reply, verdict: normalizeGiftVerdict(verdictMatch?.[1] || "NEUTRAL") };
+    return {
+        reply,
+        verdict: normalizeGiftVerdict(verdictMatch?.[1] || "NEUTRAL"),
+        hasVerdict: Boolean(verdictMatch),
+        cutOff: Boolean(reply) && isCutOffLine(reply),
+    };
+}
+
+// Ends mid-sentence, or with a quote left open.
+function isCutOffLine(text) {
+    const t = String(text || "").trim();
+    if (!t) return false;
+    const quotes = (t.match(/"/g) || []).length;
+    if (quotes % 2 === 1) return true;
+    return !/[.!?…~)\]"'”’*]$/.test(t);
+}
+
+// A cut-off reply, shortened to its last whole sentence (and its quote closed).
+function trimToLastSentence(text) {
+    let t = String(text || "").trim();
+    if (!isCutOffLine(t)) return t;
+    const m = t.match(/^[\s\S]*[.!?…](?=\s|"|”|$)["”]?/);
+    if (m && m[0].replace(/["”\s]/g, "").length >= 3) t = m[0].trim();
+    if ((t.match(/"/g) || []).length % 2 === 1) t += '"';
+    return t;
 }
 
 // Returns the trust change it made, for the message effects ledger.
