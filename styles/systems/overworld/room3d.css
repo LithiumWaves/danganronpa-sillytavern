@@ -1918,7 +1918,6 @@ body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff
 .dangan-r3d-spotform button[data-a="cancel"] { background: #444; color: #fff; }
 
 /* No EXAMINE button in a 3D room: its spots are found with the cursor. */
-body.dangan-r3d-room .dangan-ow-examine-btn { display: none !important; }
 
 .dangan-dio-doorsnd { gap: 8px; flex-wrap: wrap; }
 .dangan-dio-doorsnd label { display: flex; align-items: center; gap: 6px; font-size: 11px; }

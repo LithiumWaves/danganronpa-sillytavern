@@ -140,7 +140,7 @@ export function createOverworldSceneController({
     getRoom3d, // optional — () => the 3D room layer (overworld/room3d/room3dScene.js)
     isRoom3dEnabled, // optional — () => bool
     isInvestigating, // optional — () => true during an investigation ("Tag Along" reads "Investigate With")
-    getExamineAction, // optional — () => { label, onSelect } while the room can be examined, else null
+    onRoomShown, // optional — ({ roomId, is3d }) => void; after each render settles the room (2D examine follows it)
     getRoutines, // optional — () => { [name]: { day: [roomId], night: [roomId] } }; weights the shuffle
     getTimeOfDay, // optional — () => "day" | "night"
 }) {
@@ -1543,6 +1543,7 @@ export function createOverworldSceneController({
 
         const flatMode = !is3d && isRoomFlat(playerRoom);
         setBodyMode("scene");
+        try { onRoomShown?.({ roomId: playerRoom, is3d }); } catch (e) { console.warn("[Dangan][Overworld] onRoomShown failed:", e); }
 
         // Build into a fresh detached root each pass — the live overworld
         // stays mounted with its existing sprites visible until the new
@@ -1785,7 +1786,6 @@ export function createOverworldSceneController({
                 if (total >= 1 || getFollowerKeys().length) root.appendChild(buildTagAlongBtn());
                 if (total >= 1) root.appendChild(buildEditPositionsBtn());
             }
-            if (!editMode) appendExamineBtn(root);
         } else {
             if (total >= 2) {
                 const btn = document.createElement("button");
@@ -1813,7 +1813,6 @@ export function createOverworldSceneController({
                     root.appendChild(buildEditPositionsBtn());
                 }
             }
-            if (!editMode) appendExamineBtn(root);
         }
 
         const liveRoot = getDomRoot();
@@ -2035,28 +2034,6 @@ export function createOverworldSceneController({
             else openActionMenu(total);
         });
         return btn;
-    }
-
-    // EXAMINE: right column, under MENU (or under the last button without it),
-    // only while the room can be examined during an investigation.
-    function appendExamineBtn(root) {
-        let action = null;
-        try { action = getExamineAction?.(); } catch { action = null; }
-        if (!action) return;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "dangan-ow-room-btn dangan-ow-call-btn dangan-ow-examine-btn";
-        const label = document.createElement("span");
-        label.className = "dangan-ow-room-btn-label";
-        label.textContent = action.label || "Examine";
-        btn.appendChild(label);
-        btn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            playOwSfx("click");
-            closeActionMenu();
-            action.onSelect?.();
-        });
-        root.appendChild(btn);
     }
 
     function buildExploreBtn() {

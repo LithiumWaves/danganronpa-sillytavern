@@ -5899,7 +5899,8 @@ function setInvestigationUnderway(on) {
     // Undo, a new day...: whatever ends it stops its clock.
     if (!investigationUnderway && investigationClock) clearInvestigationClock();
     saveSettingsDebounced();
-    if (!investigationUnderway) examineController?.close?.();
+    // A flat room's spots switch between daily life's and the case's too.
+    void syncRoom2dExamine();
     try { refreshPhaseHud(); } catch { /* the HUD may not exist yet */ }
     try { overworldSceneController?.render?.(); } catch { /* not built yet */ }
     // A 3D room's spots switch between daily life's and the case's.
@@ -7934,38 +7935,109 @@ function editRoom3dSpots({ add = null, move = null, rename = null, remove = null
     void syncRoom3dSpots();
 }
 
-let examineHintShown = false;
+// ── Examine in flat (2D) rooms ────────────────────────────────────────────────
+// As in 3D: no button. Arriving in a room hands its spots to the examine
+// layer (overworld/examineMode.js), made the first time behind a black
+// cover; the exploration cursor then roams the room.
+let room2dSpotsToken = 0;
+let room2dSpotsPending = "";   // the key whose spots are being loaded
+const EXAMINE_COVER_DELAY_MS = 120;     // spots that are already made come up without it
+const EXAMINE_COVER_MAX_MS = 60000;     // longest the cover waits for a room's spots
 
-async function openExamineMode({ ask = false } = {}) {
-    if (!canExamineHere()) {
-        notify({ tone: "warn", title: "NOTHING TO EXAMINE", message: "Examine works in a room on this save's map: during an investigation, or in daily life (Settings → Gameplay → Examine during daily life)." });
-        return false;
-    }
+function getExamineController() {
     examineController ||= createExamineMode({
-        loadSpots: loadExamineSpots,
-        regenerateSpots: () => loadExamineSpots({ again: true }),
-        onError: (message) => notify({ tone: "error", title: "COULDN'T LOOK AROUND", message }),
         onExamine: examineSpot,
-        onFreeText: examineFreeText,
         onMove: moveExamineSpot,
-        getView: () => (room3dLayer?.isActive?.() ? room3dLayer.examineView() : null),
         playSfx: (name) => playSfx(name === "hover" ? sfx.character_hover : name === "spot" ? sfx.character_click : sfx.click),
-        onChange: () => {},
         // Escape or right-click while a line is up ends it.
         onDismiss: () => {
             vnModeController?.dismissAside?.();
             examineController?.dismissNarration?.();
         },
     });
-    if (!examineHintShown) {
-        examineHintShown = true;
-        notify({ title: "EXAMINE", message: "Look around the room with the cursor and click what you want to examine. Right-click or Esc to stop.", durationMs: 7000 });
+    return examineController;
+}
+
+// Black, with the revolver cylinder bottom right, while a room's spots are
+// made (as a 3D room's loading cover). Straight to black when a room change
+// is already fading.
+function showExamineCover() {
+    const el = document.createElement("div");
+    el.className = "dangan-examine-cover";
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-label", "Looking around…");
+    el.innerHTML = `<div class="dangan-r3d-spinner" aria-hidden="true">${CYLINDER_SVG}</div>`;
+    if (document.body.classList.contains("dangan-ow-fading")) el.classList.add("on", "instant");
+    document.body.appendChild(el);
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("on")));
+    let gone = false;
+    return () => {
+        if (gone) return;
+        gone = true;
+        el.classList.remove("instant", "on");
+        setTimeout(() => el.remove(), 400);
+    };
+}
+
+// Which spots the layer holds: this room's, daily life's or the case's.
+function room2dExamineKey() {
+    const roomId = getCurrentLocationId();
+    return roomId ? `${roomId}|${isDailyExamine() ? "daily" : `case:${getCaseFile()?.id || ""}`}` : "";
+}
+
+// After every overworld render: a flat room that can be examined gets its
+// spots (once per room); anywhere else the layer goes.
+async function syncRoom2dExamine({ is3d = room3dLayer?.isActive?.() } = {}) {
+    if (is3d || trialManager?.isTrialActive?.() || !canExamineHere()) {
+        room2dSpotsToken += 1;
+        examineController?.close?.();
+        return;
     }
-    const result = await examineController.open({ ask });
-    if (result && !result.ok && result.error) {
-        notify({ tone: "error", title: "COULDN'T LOOK AROUND", message: result.error });
+    const key = room2dExamineKey();
+    if (!key || (examineController?.isOpen?.() && examineController.roomKey() === key)) return;
+    if (room2dSpotsPending === key) return;
+    const token = ++room2dSpotsToken;
+    room2dSpotsPending = key;
+    examineController?.close?.();
+    let hideCover = null;
+    const coverTimer = setTimeout(() => { if (token === room2dSpotsToken) hideCover = showExamineCover(); }, EXAMINE_COVER_DELAY_MS);
+    const loading = loadExamineSpots();
+    let result = null;
+    try {
+        // The cover lifts after a while even if the AI is slow; the spots
+        // still arrive when they're made.
+        const first = await Promise.race([loading.then((r) => ({ r })), new Promise((r) => setTimeout(() => r(null), EXAMINE_COVER_MAX_MS))]);
+        clearTimeout(coverTimer);
+        hideCover?.();
+        result = first ? first.r : await loading;
+    } catch (err) {
+        console.warn("[Dangan][Examine] 2D spots failed:", err);
+        notify({ tone: "error", title: "COULDN'T LOOK AROUND", message: err?.message || String(err) });
+    } finally {
+        clearTimeout(coverTimer);
+        hideCover?.();
+        if (room2dSpotsPending === key) room2dSpotsPending = "";
     }
-    return true;
+    if (!result || token !== room2dSpotsToken || room2dExamineKey() !== key || room3dLayer?.isActive?.()) return;
+    getExamineController().open(result.spots || [], key);
+}
+
+// /examine regenerate in a flat room: the spots made again, behind the cover.
+async function regenerateRoom2dSpots() {
+    if (!canExamineHere()) return false;
+    const key = room2dExamineKey();
+    const hide = showExamineCover();
+    try {
+        const result = await loadExamineSpots({ again: true });
+        if (room2dExamineKey() === key && !room3dLayer?.isActive?.()) getExamineController().open(result.spots || [], key);
+        notify({ title: "SPOTS REBUILT", message: `${getCurrentRoomLabel() || "This room"} has new things to look at.` });
+        return true;
+    } catch (err) {
+        notify({ tone: "error", title: "COULDN'T LOOK AROUND", message: err?.message || String(err) });
+        return false;
+    } finally {
+        hide();
+    }
 }
 
 // ── The Case File editor (spoilers, behind a gate kept per save) ──────────────
@@ -17223,7 +17295,7 @@ jQuery(async () => {
                     getRoutines: getCharacterRoutines,
                     getTimeOfDay: getRoutineTimeOfDay,
                     // 3D rooms have no EXAMINE button: their spots are always there.
-                    getExamineAction: () => (canExamineHere() && !activeRoom3d() ? { label: "Examine", onSelect: () => { void openExamineMode(); } } : null),
+                    onRoomShown: ({ is3d }) => { void syncRoom2dExamine({ is3d }); },
                     onPresenceSynced: () => {
                         try { trialManager?.refreshGroupChatPortraits?.(); }
                         catch (e) { console.warn("[Dangan][Overworld] GCP refresh after presence sync failed:", e); }
@@ -23093,14 +23165,28 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
             const hadSpots = isDailyExamine()
                 ? Boolean(getDailyExamine().rooms[getCurrentLocationId()]?.spots?.length)
                 : Boolean(getCaseFile()?.examine?.[getCurrentLocationId()]?.spots?.length);
+            if (activeRoom3d()) { await rebuildRoom3dSpots(); return ''; }
+            if (!hadSpots) { await syncRoom2dExamine(); return ''; }
+            await regenerateRoom2dSpots();
+            return '';
+        }
+        if (what.toLowerCase() === 'arrange') {
+            // Flat rooms: the spots as diamonds, to drag onto the picture.
             if (!examineController?.isOpen?.()) {
-                if (!(await openExamineMode()) || !hadSpots) return '';
+                notify({ tone: 'warn', title: '/examine arrange', message: 'Arrange works in a flat (2D) room you can examine.' });
+                return '';
             }
-            await examineController?.regenerate?.();
+            const on = examineController.toggleArrange();
+            notify({ title: 'ARRANGE SPOTS', message: on ? 'Drag the diamonds onto what they are. /examine arrange again (or Esc) when done.' : 'Done arranging.' });
             return '';
         }
         if (!what) {
-            await openExamineMode();
+            if (!canExamineHere()) {
+                notify({ tone: 'warn', title: 'NOTHING TO EXAMINE', message: 'Examine works in a room on this save\'s map: during an investigation, or in daily life (Settings → Gameplay).' });
+                return '';
+            }
+            if (!activeRoom3d()) await syncRoom2dExamine();
+            notify({ title: 'EXAMINE', message: 'Point at things in the room with the cursor and click to examine them.', durationMs: 6000 });
             return '';
         }
         if (!canExamineHere()) {
@@ -23110,7 +23196,7 @@ SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         await examineFreeText(what);
         return '';
     },
-    helpString: 'During an investigation: <code>/examine</code> opens examine mode for this room; <code>/examine the window latch</code> looks at something specific; <code>/examine regenerate</code> makes this room\'s spots again now (evidence you found stays found); <code>/examine reset</code> forgets this room\'s spots so they\'re made again (a classmate\'s room uses their card); <code>/examine coins</code> lists where this chapter\'s Monocoins are (spoilers). In daily life the same commands use the daily spots.',
+    helpString: 'During an investigation: rooms get their examinable spots when you walk in; point at them with the cursor and click. <code>/examine the window latch</code> looks at something specific; <code>/examine regenerate</code> makes this room\'s spots again now (evidence you found stays found); <code>/examine arrange</code> lets you drag a flat room\'s spots onto its picture; <code>/examine reset</code> forgets this room\'s spots so they\'re made again (a classmate\'s room uses their card); <code>/examine coins</code> lists where this chapter\'s Monocoins are (spoilers). In daily life the same commands use the daily spots.',
     unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'what to examine (optional)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
 }));
 
