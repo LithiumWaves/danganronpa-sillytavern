@@ -67,6 +67,8 @@ function shrinkRideImage(file) {
     });
 }
 
+// A door placed this session may not have been through normalizeRoomCfg yet.
+const doorSizeOf = (d) => (Array.isArray(d?.size) && d.size.length >= 2 ? d.size : DOOR_SIZE_DEFAULT);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // opts:
@@ -232,7 +234,7 @@ export async function openDiorama(opts) {
     const doorBlock = (d) => {
         const u = st.u;
         const b = { id: d.id, kind: 'wall', yaw: Math.atan2(d.normal[0], d.normal[1]),
-            pos: d.pos.slice(), size: [d.size[0] * u, d.size[1] * u, 0.08 * u] };
+            pos: d.pos.slice(), size: [doorSizeOf(d)[0] * u, doorSizeOf(d)[1] * u, 0.08 * u] };
         doorProxies.set(d.id, b);
         return b;
     };
@@ -788,6 +790,8 @@ export async function openDiorama(opts) {
             mapView.tex.needsUpdate = true;
             mapView.sig = '';
         }
+        // Still decoding (another call started it): not ready yet.
+        if (!mapView.rect) return false;
         // Dots placed when this picture was shown stretched over the whole
         // map space: move them onto the picture as the game draws it.
         if (st.cfg.mapPointsOn !== 'fitted') {
@@ -1168,7 +1172,7 @@ export async function openDiorama(opts) {
             let p = null;
             if (el.dataset.doorId) {
                 const d = st.cfg.doors.find(x => x.id === el.dataset.doorId);
-                if (d) p = [d.pos[0], d.pos[1] + d.size[1] * 1.15 * st.u, d.pos[2]];
+                if (d) p = [d.pos[0], d.pos[1] + doorSizeOf(d)[1] * 1.15 * st.u, d.pos[2]];
             } else if (el.dataset.mappt) {
                 const pt = points().find(x => x.id === el.dataset.mappt);
                 if (!pt?.at) { el.style.display = 'none'; continue; }
@@ -1408,10 +1412,10 @@ export async function openDiorama(opts) {
                     const door = st.cfg.doors.find(x => x.id === mode.doorId);
                     if (door) { door.pos = d.pos; door.normal = d.normal; }
                 } else if (mode.special === 'elevator') {
-                    st.cfg.doors.push({ id: `door${Date.now().toString(36)}`, pos: d.pos, normal: d.normal, targetPinId: '', label: 'Trial elevator', kind: 'elevator', sfxOpen: 'none', sfxClose: 'none', steps: false });
+                    st.cfg.doors.push({ id: `door${Date.now().toString(36)}`, pos: d.pos, normal: d.normal, targetPinId: '', label: 'Trial elevator', kind: 'elevator', size: DOOR_SIZE_DEFAULT.slice(), sfxOpen: 'none', sfxClose: 'none', steps: false });
                 } else {
                     const target = (opts.doorTargets?.(st.pin) || []).find(x => x.pin.id === mode.targetPinId)?.pin;
-                    st.cfg.doors.push({ id: `door${Date.now().toString(36)}`, pos: d.pos, normal: d.normal, targetPinId: mode.targetPinId, label: target?.label || '' });
+                    st.cfg.doors.push({ id: `door${Date.now().toString(36)}`, pos: d.pos, normal: d.normal, targetPinId: mode.targetPinId, label: target?.label || '', size: DOOR_SIZE_DEFAULT.slice() });
                 }
             } else if (mode.kind === 'spawn') {
                 const s = spawnFromHit(hit);
