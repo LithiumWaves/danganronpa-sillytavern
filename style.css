@@ -1783,7 +1783,14 @@ body.dangan-ow-scene-active:not(.dangan-legacy-explore-composer) #send_form {
 body.dangan-ow-scene-active.dangan-vn-aside #dangan-vn-overlay {
     opacity: 1 !important;
     visibility: visible !important;
-    pointer-events: auto !important;
+}
+
+/* The overlay covers the whole screen: it never takes clicks itself (they'd
+ * never reach the typing bar under it). The box inside it (.dangan-vn-frame,
+ * its buttons) takes its own. */
+#dangan-vn-overlay,
+#dangan-vn-overlay.active {
+    pointer-events: none !important;
 }
 
 /* Keep Prome / ST group sprites hidden for the whole single-chat session.

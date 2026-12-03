@@ -957,7 +957,12 @@ body.dangan-r3d-hallway #dangan_monopad_button { display: none !important; }
 @keyframes dangan-r3d-menu-slide-l { from { opacity: 0; transform: translateX(5vh); } }
 
 /* The dialogue box and composer come back over the 3D view while talking. */
-html body.dangan-ow-scene-active.dangan-r3d-talk #dangan-vn-overlay,
+/* The overlay itself stays click-through: it covers the whole screen, and
+   the typing bar sits under it (the box inside it takes its own clicks). */
+html body.dangan-ow-scene-active.dangan-r3d-talk #dangan-vn-overlay {
+    opacity: 1 !important;
+    visibility: visible !important;
+}
 html body.dangan-ow-scene-active.dangan-r3d-talk #form_sheld,
 html body.dangan-ow-scene-active.dangan-r3d-talk #send_form {
     opacity: 1 !important;
