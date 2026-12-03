@@ -1407,7 +1407,6 @@ export async function openDiorama(opts) {
                 if (mode.doorId) {
                     const door = st.cfg.doors.find(x => x.id === mode.doorId);
                     if (door) { door.pos = d.pos; door.normal = d.normal; }
-                } else {
                 } else if (mode.special === 'elevator') {
                     st.cfg.doors.push({ id: `door${Date.now().toString(36)}`, pos: d.pos, normal: d.normal, targetPinId: '', label: 'Trial elevator', kind: 'elevator', sfxOpen: 'none', sfxClose: 'none', steps: false });
                 } else {
