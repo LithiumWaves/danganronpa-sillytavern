@@ -2790,3 +2790,15 @@ body.dangan-ow-fading #dangan-minimap {
     border-radius: 3px;
     border: 1px solid rgba(255, 255, 255, 0.3);
 }
+
+/* Pass Time / Sleep in 3D: the screen goes black while time passes. Sits
+   under Monokuma's announcement and the phase banners. */
+.dangan-time-cut {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483000;
+    background: #000;
+    opacity: 0;
+    pointer-events: auto;
+}
+.dangan-time-cut.on { opacity: 1; }

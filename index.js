@@ -653,25 +653,71 @@ function renderTimeTrackerUi() {
     syncMarkerPrompts();
 }
 
+// In 3D, time passes behind a black screen: everyone moves while it's dark,
+// Monokuma's announcement and the banner play over it, and the room fades
+// back in with everyone in their new places. The player can't walk meanwhile.
+const TIME_CUT_IN_MS = 450;
+const TIME_CUT_OUT_MS = 600;
+async function beginTimeCut() {
+    const layer = room3dLayer;
+    if (!layer?.isActive?.()) return { end: async () => {} };
+    layer.setFrozen?.(true);
+    const cover = document.createElement("div");
+    cover.className = "dangan-time-cut";
+    cover.style.transition = `opacity ${TIME_CUT_IN_MS}ms ease`;
+    document.body.appendChild(cover);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    cover.classList.add("on");
+    await new Promise((r) => setTimeout(r, TIME_CUT_IN_MS + 30));
+    let ended = false;
+    return {
+        end: async () => {
+            if (ended) return;
+            ended = true;
+            cover.style.transition = `opacity ${TIME_CUT_OUT_MS}ms ease`;
+            cover.classList.remove("on");
+            await new Promise((r) => setTimeout(r, TIME_CUT_OUT_MS));
+            cover.remove();
+            layer.setFrozen?.(false);
+        },
+    };
+}
+
+// Sleeping in 3D: you wake up in your own dorm room, if the map has one.
+async function moveToPlayerDormForMorning() {
+    if (!room3dLayer?.isActive?.()) return;
+    const dorm = (mapPanelController?.getEveryPin?.() || []).find((p) => p?._dormKey === DORM_PLAYER_KEY);
+    if (!dorm?.locationId || dorm.locationId === getCurrentLocationId()) return;
+    try { overworldSceneController?.setFollowers?.([]); } catch { /* ignore */ }
+    performPinArrivalWithFade(dorm);
+    await new Promise((r) => setTimeout(r, ROOM_FADE_IN_MS + ROOM_BLACK_HOLD_MS + 400));
+}
+
 async function passTimeToNight({ source = "manual" } = {}) {
     const state = ensureTimeTrackerState();
     if (state.phase !== TIME_PHASE_DAY || state.dayActionUsed) return false;
 
-    rememberPhaseForUndo("Pass time");
-    const murdered = maybeCommitMurder("day");
-    state.phase = TIME_PHASE_NIGHT;
-    state.dayActionUsed = true;
-    setInvestigationUnderway(false); // advancing time ends the investigation
+    const cut = await beginTimeCut();
+    let murdered;
+    try {
+        rememberPhaseForUndo("Pass time");
+        murdered = maybeCommitMurder("day");
+        state.phase = TIME_PHASE_NIGHT;
+        state.dayActionUsed = true;
+        setInvestigationUnderway(false); // advancing time ends the investigation
 
-    saveSettingsDebounced();
-    renderTimeTrackerUi();
-    applyTimeContextToGeneration();
-    overworldSceneController?.randomizeLocations?.();
-    await monokumaAnnouncementController?.triggerAsync("NIGHT_ANNOUN");
-    await nightTimeStartController.triggerAsync();
-    playNighttimeTrack();
-    applyDynamicTheme();
-    refreshChapterLockedFloors();
+        saveSettingsDebounced();
+        renderTimeTrackerUi();
+        applyTimeContextToGeneration();
+        overworldSceneController?.randomizeLocations?.();
+        await monokumaAnnouncementController?.triggerAsync("NIGHT_ANNOUN");
+        await nightTimeStartController.triggerAsync();
+        playNighttimeTrack();
+        applyDynamicTheme();
+        refreshChapterLockedFloors();
+    } finally {
+        await cut.end();
+    }
     await leaveRoomClosedAtNight();
     gatherGroupEventsForSlot();
     if (murdered) await discoverBodyIfWitnessed();
@@ -767,6 +813,19 @@ function getRoom3dLayer() {
         },
         onElevatorRide: (door) => { void runElevatorRide(door); },
         isTrialGathering: () => isTrialGathering(),
+        // Esc menu: Pass Time by day, Sleep at night, with the Phase HUD's confirm.
+        getTimeAction: () => {
+            if (trialManager?.isTrialActive?.() || isInTrialElevator()) return null;
+            const action = getPhaseActions({ phase: getCurrentPhase(), timeTracker: ensureTimeTrackerState(), investigationMode: getInvestigationMode() })
+                .find((a) => a.id === "pass-time" || a.id === "sleep");
+            if (!action) return null;
+            return {
+                label: action.id === "sleep" ? "Sleep" : "Pass time",
+                note: action.disabled ? (action.reason || "") : (action.id === "sleep" ? "Wake up in your room tomorrow" : "Skip ahead to nighttime"),
+                disabled: !!action.disabled,
+                run: () => { void runPhaseAction(action); },
+            };
+        },
         onExitToHallway: (pin, door) => {
             const hall = mapPanelController.getHallwayFor?.(pin);
             if (hall && !isMovementBlocked()) performPinArrivalWithFade(hall, { door: true, doorSfx: door });
@@ -1214,27 +1273,34 @@ async function sleepToNextDay({ source = "manual" } = {}) {
     const state = ensureTimeTrackerState();
     if (state.phase !== TIME_PHASE_NIGHT) return false;
 
-    rememberPhaseForUndo("Sleep");
-    const murdered = maybeCommitMurder("night");
-    state.day = Math.max(1, Number(state.day || 1) + 1);
-    state.phase = TIME_PHASE_DAY;
-    state.dayActionUsed = false;
-    setInvestigationUnderway(false); // advancing to a new day ends the investigation
+    const cut = await beginTimeCut();
+    let murdered;
+    try {
+        rememberPhaseForUndo("Sleep");
+        murdered = maybeCommitMurder("night");
+        state.day = Math.max(1, Number(state.day || 1) + 1);
+        state.phase = TIME_PHASE_DAY;
+        state.dayActionUsed = false;
+        setInvestigationUnderway(false); // advancing to a new day ends the investigation
 
-    saveSettingsDebounced();
-    renderTimeTrackerUi();
-    applyTimeContextToGeneration();
-    overworldSceneController?.randomizeLocations?.();
-    // Hide the BGM visualizer for the duration of the announcement + theme swap
-    // (mirrors /passtime so the visualizer doesn't pop back as the daytime track
-    // resumes before the theme has finished applying).
-    audioVisualizer?.suppress?.();
-    await monokumaAnnouncementController?.triggerAsync("DAY_ANNOUN");
-    await freeTimeStartController.triggerAsync();
-    playDaytimeTrack();
-    applyDynamicTheme();
-    audioVisualizer?.unsuppress?.();
-    refreshChapterLockedFloors();
+        saveSettingsDebounced();
+        renderTimeTrackerUi();
+        applyTimeContextToGeneration();
+        overworldSceneController?.randomizeLocations?.();
+        await moveToPlayerDormForMorning();
+        // Hide the BGM visualizer for the duration of the announcement + theme swap
+        // (mirrors /passtime so the visualizer doesn't pop back as the daytime track
+        // resumes before the theme has finished applying).
+        audioVisualizer?.suppress?.();
+        await monokumaAnnouncementController?.triggerAsync("DAY_ANNOUN");
+        await freeTimeStartController.triggerAsync();
+        playDaytimeTrack();
+        applyDynamicTheme();
+        audioVisualizer?.unsuppress?.();
+        refreshChapterLockedFloors();
+    } finally {
+        await cut.end();
+    }
     gatherGroupEventsForSlot();
     console.log(`[${extensionName}] Time advanced to DAY ${state.day} (source: ${source}).`);
     if (murdered) await discoverBodyIfWitnessed();

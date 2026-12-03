@@ -1421,8 +1421,18 @@ export function createRoom3d(deps) {
             || isTyping(document.activeElement);
     }
 
+    // Time passing (Pass Time, Sleep): the screen is black and the room
+    // takes no input until it fades back in.
+    let frozen = false;
+    function setFrozen(on) {
+        frozen = !!on;
+        keys.clear();
+        if (frozen) { closeLeave(); if (pause?.isOpen()) closePause(); release(); }
+        wake();
+    }
+
     function capture(at) {
-        if (!layer || isLocked() || editing || !current || talk) return;
+        if (!layer || isLocked() || editing || !current || talk || frozen) return;
         if (blockers()) return;
         if (!current.hallway) {
             vcur = at ? { x: at.x, y: at.y } : (vcur || { x: window.innerWidth / 2, y: window.innerHeight / 2 });
@@ -1490,7 +1500,7 @@ export function createRoom3d(deps) {
     }
 
     function onPointerDown(e) {
-        if (spotsBusy) return;
+        if (spotsBusy || frozen) return;
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         if (editing && spotAdding && current && !current.hallway) {
             e.preventDefault();
@@ -1758,6 +1768,7 @@ export function createRoom3d(deps) {
             return;
         }
         if (!current || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (frozen) { if (WALK_KEYS.has(e.key.toLowerCase()) || e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); } return; }
         // The pause menu works its own keys.
         if (pause?.isOpen()) return;
         // Don't steal keys from an open dialog, the Monopad or examine mode.
@@ -2651,6 +2662,9 @@ export function createRoom3d(deps) {
             if (deps.getTravelPlaces) rows.push({ kind: 'page', label: 'Fast travel', note: 'Go straight to a room', title: 'FAST TRAVEL', rows: travelRows });
             if (deps.openCall) rows.push({ kind: 'action', label: 'Call someone here', key: 'C', run: thenDo(() => deps.openCall()) });
             if (deps.openTagAlong) rows.push({ kind: 'action', label: 'Tag Along', note: 'Who walks with you', run: thenDo(() => deps.openTagAlong()) });
+            // Pass Time by day, Sleep at night (asks first, as the Phase HUD does).
+            const time = deps.getTimeAction?.();
+            if (time) rows.push({ kind: 'action', label: time.label, note: time.note || '', disabled: !!time.disabled, run: thenDo(() => time.run()) });
             if (room) rows.push({ kind: 'action', label: 'Leave area', key: 'R', run: thenDo(() => leaveRoom()) });
             return rows;
         };
@@ -3213,6 +3227,7 @@ export function createRoom3d(deps) {
         isHallway: () => !!current?.hallway,
         activePinId: () => current?.pin?.id || null,
         setActors,
+        setFrozen,
         sinkActors,
         reappear,
         findTrialDoor,
