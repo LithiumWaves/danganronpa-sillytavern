@@ -325,6 +325,8 @@ export const defaultSettings = {
     investigationMode: "manual",
     investigationMinutes: 20,
     investigationModeChosen: false,
+    // How many clues ("key evidence") Monokuma's murder plan hides, 3 to 30.
+    caseClueCount: 8,
     // The running investigation's countdown ({ mode, totalMs, remainingMs }).
     investigationClock: null,
     // The hidden plan for this chapter's murder (core/case/caseFile.js), made

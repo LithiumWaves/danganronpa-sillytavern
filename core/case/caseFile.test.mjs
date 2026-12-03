@@ -28,6 +28,8 @@ import {
     parseCaseFileResponse,
     shouldAutoAnnounceMotive,
     CASE_SHAPES,
+    caseClueRange,
+    clampCaseClueCount,
     caseBlackened,
     caseSecretHolders,
     getMonokumaFileTitle,
@@ -129,6 +131,20 @@ function run() {
         assert(file({ timeOfDeath: "around midnight" }).includes("is around midnight."), "hedged times keep their word");
         assert(file({ timeOfDeath: "Unknown", cause: "Unknown" }).includes("The time of death is unknown. The cause of death is unknown."), "unknown fields");
         assert(file({ cause: "CO poisoning" }).includes("is CO poisoning."), "acronyms kept");
+    }
+
+    // Key evidence per case.
+    {
+        assert(clampCaseClueCount("x") === 8 && clampCaseClueCount(1) === 3 && clampCaseClueCount(99) === 30, "clue count clamps");
+        const big = caseClueRange(24);
+        assert(big.hi === 24 && big.lo === 18, "a big case asks for 18 to 24");
+        assert(caseClueRange(3).lo === 3 && caseClueRange(3).hi === 3, "the smallest is exact");
+        const bigPrompt = buildCaseGenerationPrompt({ cast, rooms, clueCount: 24 });
+        assert(bigPrompt.includes("18 to 24 clues") && bigPrompt.includes("a big case"), "the planner is told the count");
+        assert(buildCaseGenerationPrompt({ cast, rooms }).includes("6 to 8 clues"), "default count");
+        const many = plan({ clues: Array.from({ length: 26 }, (_, i) => ({ text: `Clue ${i}`, room: "hpa_gym", witness: "" })) });
+        assert(parseCaseFileResponse(JSON.stringify(many), { ...opts, clueCount: 24 }).caseFile.clues.length === 24, "keeps up to the count");
+        assert(parseCaseFileResponse(JSON.stringify(many), opts).caseFile.clues.length === 8, "default caps at 8");
     }
 
     // Case shapes.

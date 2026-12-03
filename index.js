@@ -48,7 +48,7 @@ import { SAVE_MODES, createSaveStore } from "./core/saves/saveStore.js";
 import { pinInScope } from "./map/mapStorage.js";
 import { isClosedAtNight } from "./map/defaultPins.js";
 import { buildFloorOpenAnnouncement, describeExploreHint, floorsUnlockedBetween, markRoomVisited, normalizeFloorExplore, startExploring } from "./core/explore/floorExplore.js";
-import { CASE_STATUS, DEFAULT_MOTIVE_DEADLINE_DAYS, SHAPE_IDS, BODY_WITNESSES_NEEDED, addEmergentClue, buildBodyAnnouncementBullet, caseBlackened, countedWitnesses, countsAsWitness, editMotive, getBodySeenBy, getCaseBody, getSecondVictim, isBodyAnnounced, isBodyFound, noteBodySeen, pickCaseShape, beatWordOverlap, markWitnessTold, extractJsonObject, buildCaseGenerationPrompt, createBlankCaseFile, describeCaseFile, isGatheringNow, monokumaFileChanged, recordBeatAttempt, reviseMonokumaFile, validateCaseFile, buildMonokumaFileBullet, commitMurder, getMonokumaFileTitle, getMotiveAnnouncementText, getTimeSlot, isCaseOpen, isMurderSlotOver, markDiscovered, normalizeCaseFile, parseCaseFileResponse, removeEmergentClue, shouldAutoAnnounceMotive, avertCase, foilAttempt, getMotiveItem, MOTIVE_KIND_IDS, countFoundClues, isCaseOver, isDeadlinePassed, pickMotiveKind, shouldFoil } from "./core/case/caseFile.js";
+import { CASE_STATUS, DEFAULT_CASE_CLUES, clampCaseClueCount, DEFAULT_MOTIVE_DEADLINE_DAYS, SHAPE_IDS, BODY_WITNESSES_NEEDED, addEmergentClue, buildBodyAnnouncementBullet, caseBlackened, countedWitnesses, countsAsWitness, editMotive, getBodySeenBy, getCaseBody, getSecondVictim, isBodyAnnounced, isBodyFound, noteBodySeen, pickCaseShape, beatWordOverlap, markWitnessTold, extractJsonObject, buildCaseGenerationPrompt, createBlankCaseFile, describeCaseFile, isGatheringNow, monokumaFileChanged, recordBeatAttempt, reviseMonokumaFile, validateCaseFile, buildMonokumaFileBullet, commitMurder, getMonokumaFileTitle, getMotiveAnnouncementText, getTimeSlot, isCaseOpen, isMurderSlotOver, markDiscovered, normalizeCaseFile, parseCaseFileResponse, removeEmergentClue, shouldAutoAnnounceMotive, avertCase, foilAttempt, getMotiveItem, MOTIVE_KIND_IDS, countFoundClues, isCaseOver, isDeadlinePassed, pickMotiveKind, shouldFoil } from "./core/case/caseFile.js";
 import { CASE_PROMPT_KEY, buildCasePrompt } from "./core/case/casePrompts.js";
 import { openMonokumaFile } from "./truth/monokumaFile.js";
 import { openCaseFileEditor } from "./truth/caseFileEditor.js";
@@ -6240,6 +6240,7 @@ async function generateCaseFile({ deadlineDays, shape = pickNextCaseShape(), mot
     const day = ensureTimeTrackerState().day;
     const chapterIndex = Number(getMonopadSetting("chapterIndex") ?? 0);
     const player = getCasePlayerName();
+    const clueCount = clampCaseClueCount(getMonopadSetting("caseClueCount") ?? DEFAULT_CASE_CLUES);
     const prompt = buildCaseGenerationPrompt({
         cast,
         player,
@@ -6254,8 +6255,9 @@ async function generateCaseFile({ deadlineDays, shape = pickNextCaseShape(), mot
         motiveKind,
         closedAtNight: listNightClosedRoomLabels(),
         events: describeEventsForCase(getGroupEvents(), day, getCurrentSlot().time),
+        clueCount,
     });
-    const parseOpts = { cast, player, rooms, day, chapterIndex, deadlineDays, shape, motiveKind, events: upcomingEvents(getGroupEvents(), day, getCurrentSlot().time) };
+    const parseOpts = { cast, player, rooms, day, chapterIndex, deadlineDays, shape, motiveKind, clueCount, events: upcomingEvents(getGroupEvents(), day, getCurrentSlot().time) };
     const source = getConfiguredGenerationSource("generationProvider") || "main";
 
     let lastError = "";
@@ -6272,7 +6274,8 @@ async function generateCaseFile({ deadlineDays, shape = pickNextCaseShape(), mot
             // cut the plan off; keep their thinking short.
             raw = await generateIsolated(`${prompt}${retry}`, {
                 allowDialogue: true,
-                maxTokens: 6000,
+                // A big case's extra clues need room too.
+                maxTokens: 6000 + Math.max(0, clueCount - DEFAULT_CASE_CLUES) * 120,
                 reasoning: { effort: "low", exclude: true },
                 onMeta: (m) => { meta = m; },
             });
@@ -14963,6 +14966,8 @@ function applySettingsTabUI() {
     const investigationMinutesInput = document.getElementById("dangan_investigation_minutes");
     if (investigationMinutesInput) investigationMinutesInput.value = String(clampInvestigationMinutes(tab.investigationMinutes ?? 20));
     syncInvestigationMinutesRow();
+    const caseClueCountInput = document.getElementById("dangan_case_clue_count");
+    if (caseClueCountInput) caseClueCountInput.value = String(clampCaseClueCount(tab.caseClueCount ?? DEFAULT_CASE_CLUES));
     const minigameStyleSelect = document.getElementById("dangan_trial_minigame_style");
     if (minigameStyleSelect) minigameStyleSelect.value = normalizeMinigameStyle(tab.trialMinigameStyle);
     const motiveKindsSelect = document.getElementById("dangan_motive_kinds");
@@ -17950,6 +17955,12 @@ $(".monopad-icon").on("mouseenter", function () {
             const minutes = clampInvestigationMinutes(this.value);
             this.value = String(minutes);
             setMonopadSetting("investigationMinutes", minutes);
+        });
+
+        $("#dangan_case_clue_count").on("change", function () {
+            const count = clampCaseClueCount(this.value);
+            this.value = String(count);
+            setMonopadSetting("caseClueCount", count);
         });
 
         $("#dangan_trial_minigame_style").on("change", function () {

@@ -52,6 +52,25 @@ export const MAX_MOTIVE_DEADLINE_DAYS = 4;
 
 const LIMITS = { clues: 8, foreshadowing: 4, witnesses: 6, timeline: 10, text: 600 };
 
+// How many clues ("key evidence") a plan hides: Settings → Gameplay → Key
+// evidence per case. Some cases in the games have 20 or more.
+export const DEFAULT_CASE_CLUES = 8;
+export const MIN_CASE_CLUES = 3;
+export const MAX_CASE_CLUES = 30;
+
+export function clampCaseClueCount(value) {
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return DEFAULT_CASE_CLUES;
+    return Math.max(MIN_CASE_CLUES, Math.min(MAX_CASE_CLUES, n));
+}
+
+// The range the prompt asks for: up to `count`, and not far short of it.
+export function caseClueRange(count) {
+    const hi = clampCaseClueCount(count);
+    const lo = Math.max(MIN_CASE_CLUES, Math.min(hi, Math.round(hi * 0.75)));
+    return { lo, hi };
+}
+
 // The Monokuma File fields a killer's trick can hide.
 export const FILE_FIELDS = Object.freeze(["timeOfDeath", "cause", "injuries"]);
 
@@ -173,8 +192,10 @@ export function buildCaseGenerationPrompt({
     motiveKind = "announcement",
     closedAtNight = [],
     events = [],
+    clueCount = DEFAULT_CASE_CLUES,
 } = {}) {
     const caseShape = CASE_SHAPES[shape] || CASE_SHAPES.standard;
+    const clueRange = caseClueRange(clueCount);
     const kind = MOTIVE_KINDS[motiveKind] || MOTIVE_KINDS.announcement;
     const castLines = cast
         .map((c) => `- ${c.name}${c.ultimate ? ` (Ultimate ${c.ultimate})` : ""}`)
@@ -222,7 +243,7 @@ Reply with one compact JSON object and nothing else: start your reply with { and
 }
 
 Rules:
-- 5 to ${LIMITS.clues} clues. Each clue sits in a room from the list, or comes from a witness. Together they must make the killer deducible, with at least one red herring.
+- ${clueRange.lo === clueRange.hi ? `Exactly ${clueRange.hi}` : `${clueRange.lo} to ${clueRange.hi}`} clues${clueRange.hi > 12 ? " (a big case: spread them over many rooms and witnesses, small concrete details each, several red herrings)" : ""}. Each clue sits in a room from the list, or comes from a witness. Together they must make the killer deducible, with at least one red herring.
 - 2 to ${LIMITS.foreshadowing} foreshadowing moments that look harmless now.
 - Keep the killer in character: the motive has to plausibly break them.
 - The monokumaFile is the official autopsy handed to everyone: neutral facts only, nothing that names or points straight at the killer. If the killer's trick hides or fakes something, the file reports only what can be established: "Unknown", a broad range, or what it appears to be (e.g. a body kept cold to hide the time of death gets "Unknown"; a staged suicide reports the apparent cause). Put the hidden truth in "concealed". Usually nothing is concealed.
@@ -308,6 +329,7 @@ export function parseCaseFileResponse(raw, {
     shape: wantedShape = "",
     motiveKind = "announcement",
     events = [],
+    clueCount = DEFAULT_CASE_CLUES,
 } = {}) {
     const parsed = typeof raw === "object" && raw !== null ? { value: raw } : parseLooseJson(raw);
     const data = parsed.value;
@@ -348,8 +370,8 @@ export function parseCaseFileResponse(raw, {
             roomLabel: room?.label || "",
             witness,
         };
-    }).filter((c) => c.text && (c.roomId || c.witness)).slice(0, LIMITS.clues);
-    if (clues.length < 3) {
+    }).filter((c) => c.text && (c.roomId || c.witness)).slice(0, clampCaseClueCount(clueCount));
+    if (clues.length < MIN_CASE_CLUES) {
         return {
             error: parsed.cutOff
                 ? "The reply was cut off before enough clues were written."
