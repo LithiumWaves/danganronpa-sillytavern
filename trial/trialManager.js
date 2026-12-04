@@ -3,6 +3,33 @@
 import { DEFAULT_TRIAL_PROMPT_TEMPLATES } from "../core/constants.js";
 import { attachCursorSway } from "../vfx/cursorSway.js";
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
+import { beginMinigame } from "../core/skip/skipRegistry.js";
+import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
+import { playRefuteSequence, preloadRefuteAssets, playVStamp, playShatterWord } from "../vfx/nsdRefute.js";
+import { playMpdTitle } from "../vfx/mpdTitle.js";
+import { createVPointMarker } from "../vfx/vPointMarker.js";
+import { SILENCER_BONUS_MS, WHITE_NOISE_SHOT_PENALTY_MS, adjustedDuration, popTimeDelta } from "./debateTime.js";
+import { mergeSegment } from "./trialResults.js";
+import { pickVPointTarget } from "./vPointTarget.js";
+import { parseScenarioText, normalizeScenario } from "../vfx/rebuttalShowdownCore.js";
+import { buildSolvePrompt, parseSolution, isCorrectShot, matchBullet, buildPlanPrompt, parsePlan } from "./debateSolution.js";
+import { WRONG_REPLY_LINES, WRONG_SELF_LINES, LOOP_ASIDE_LINES, SILENCE_REPLY_LINES, SILENCE_SELF_LINES, createPicker, parseReactionLines, parseLoopAsides } from "./debateLines.js";
+import { createNsdText3d } from "./nsdText3d.js";
+import { pickThoughtLine, buildThoughtLinePrompt, cleanThoughtLine } from "./aiMinigames.js";
+import { mountTrialSkin } from "./trialSkin.js";
+import { createCourtroom3d, normalizeCourtroom3dSettings, COURTROOM_3D_DEFAULTS } from "./courtroom3d.js";
+import { pickIntro, INTRO_NAMES, INTRO_LABELS } from "./cameraShots.js";
+import { pickMove, builtinMove, resolveMoveKeys, keyToTransform2d } from "./cameraMoves.js";
+import { pickSpawn, compileSpawn } from "./lineSpawns.js";
+import { PANEL_LINES, PANEL_LAYOUT, panelAt, panelClipPath, panelTextFrame, pickPanelSpeaker, createStatementCursor } from "../vfx/mpdPanels.js";
+
+// Where the user dragged the trial's side panels (localStorage keys).
+const CONTROLS_PANEL_POS_KEY = 'dangan-controls-panel-pos';
+const TRIAL_PANEL_POS_KEY = 'dangan-trial-panel-pos';
+const CONTROLS_PANEL_SIZE_KEY = 'dangan-controls-panel-size';
+const COURT3D_WINDOW_POS_KEY = 'dangan-3d-window-pos';
+const COURT3D_WINDOW_SIZE_KEY = 'dangan-3d-window-size';
+const COURT3D_DETACHED_KEY = 'dangan-3d-detached';
 
 export const TrialPhases = {
     IDLE: 'idle',
@@ -10,7 +37,33 @@ export const TrialPhases = {
     NON_STOP_DEBATE: 'non_stop_debate',
     MASS_PANIC_DEBATE: 'mass_panic_debate',
     TRUTH_BULLET_EXPLANATION: 'truth_bullet_explanation',
+    // After a correct vote: everyone stands off the podiums and talks until
+    // Punishment Time (Phase N).
+    POST_VERDICT: 'post_verdict',
 };
+
+// Keep the Trial Panel's body above the dialogue box and the typing bar:
+// measure where they start (when they sit under the panel) and cap the body
+// there, so it scrolls instead of running under them. The panel can be
+// dragged, so this follows its real position.
+export function fitTrialPanel() {
+    const panel = document.getElementById('dangan-trial-pre-debate-notif');
+    const body = panel?.querySelector('.dangan-trial-notif-body');
+    if (!panel || !body) return;
+    const pr = panel.getBoundingClientRect();
+    const top = body.getBoundingClientRect().top;
+    let limit = window.innerHeight;
+    for (const el of [document.querySelector('#dangan-vn-overlay .dangan-vn-frame'), document.getElementById('send_form')]) {
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height || r.right <= pr.left || r.left >= pr.right || r.top <= top) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+        limit = Math.min(limit, r.top);
+    }
+    const max = `${Math.max(120, Math.floor(limit - top - 8))}px`;
+    if (panel.style.getPropertyValue('--dgn-trial-panel-max') !== max) panel.style.setProperty('--dgn-trial-panel-max', max);
+}
 
 export function createTrialManager(deps) {
     const {
@@ -53,6 +106,10 @@ export function createTrialManager(deps) {
         onStartPunishmentTime,
         onStartScrumDebate,
         onStartMindMine,
+        onStartLogicDive,
+        onStartPsycheTaxi,
+        onStartClosingArgument,
+        onForceReply, // optional — (name|null) => void; makes that member reply (no name: whoever's next)
         getEquippedSkillsSnapshot,
         resolveSkillParam = (_key, base) => base,
         rollBiasedEmotion = (emotion) => emotion,
@@ -60,12 +117,23 @@ export function createTrialManager(deps) {
         applyCustomUiPosition,
         awardXp,
         xpRewards,
+        awardMonocoins,
+        monocoinRewards,
         getLecternUrl,
         getCustomGameMasterName,
         getCharacterDisplayName,
         deductMonocoins,
         showMinigameLoadingState,
         getOverworldRoomOccupants,
+        getHostEntranceElapsed, // optional — (name) => ms into a called-in host's slide-up, or null
+        isHostCharacter, // optional — (name) => boolean; hosts with no height stand mascot-sized
+        getHostNames, // optional — () => string[]; every host card (Monokuma, the Monokubs…)
+        getTrialRoster, // optional — () => string[]; participants picked for the current trial
+        onSuspendRequest, // optional — trial panel "Suspend Trial" button
+        onLeaveRequest, // optional — trial panel "Leave Trial" button
+        getPickedSprite, // optional — (name) => { path } picked in the expression picker, or null
+        applyPickedSprite, // optional — (img, path) => void; shows a picked sprite (half-sprite aware)
+        onPortraitsBuilt, // optional — () => void; the portrait stage finished filling its slots
     } = deps;
 
     function getAssetUrl(name) {
@@ -73,23 +141,6 @@ export function createTrialManager(deps) {
         return `${base}/assets/classtrial/${name}`;
     }
 
-    // #region debug-point E:overlay-report
-    function reportFullscreenOverlayDebug(hypothesisId, location, msg, data = {}) {
-        fetch("http://127.0.0.1:7777/event", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                sessionId: "fullscreen-overlays-broken",
-                runId: "pre-fix",
-                hypothesisId,
-                location,
-                msg: `[DEBUG] ${msg}`,
-                data,
-                ts: Date.now(),
-            }),
-        }).catch(() => {});
-    }
-    // #endregion
 
     let currentState = TrialPhases.IDLE;
     let trialActive  = false;  // true only while a trial is in progress; false after /end-trial
@@ -123,12 +174,38 @@ export function createTrialManager(deps) {
     let characterEmotions  = new Map();
     let characterSpriteUrls = new Map(); // name → last successfully-resolved portrait URL
     let lastHitBullet = null;
+    // Danganronpa-like rules: the debate's one answer, and whether the last
+    // hit matched it (the explanation is then reacted to, not judged).
+    let currentDebateSolution = null;   // { key, bulletId, bulletTitle, reason }
+    let lastHitConfirmed = false;
+    let lastHitReason = '';
+    let nsdShowingKey = null;           // key of the NSD statement on screen
     let lastHitWeakPoint = null;
     let rebuttalPromptActive = false;
+    // What the explanation step is for: 'debate' (a Non-Stop / Mass Panic
+    // Debate) or 'rebuttal' (a Rebuttal Showdown's Truth Blade).
+    let explanationSource = 'debate';
+    // AI-started minigames: the protagonist has just asserted something, so
+    // the next reply may have someone object (a Rebuttal Showdown). Opened
+    // by the debate's explanation or the message after a minigame's answer.
+    let assertionWindow = null;     // { text, source } | null
+    let pendingMinigameAssertion = null; // a minigame's answer, waiting for the player's next message
     let persistentDebateHistory = [];
+    // Escape backs out of a Non-Stop / Mass Panic Debate. The debate history
+    // and phase from before it started are put back (index.js restores
+    // Monocoins); holding Escape still fast-forwards.
+    let debateHistoryBeforeDebate = null;
+    let endDebateSession = null;
     let trialContext = { topic: '', goal: '', suspects: [] };
     // suspects: [{ name: string, chance: number }]  (chance is 0–100)
     let speedModifier = 1.0;
+    // True while the refute sequence plays: statements, white noise, the
+    // camera drift and the debate timer all hold still (V3's hit-stop).
+    let refuteFreeze = false;
+    function debateDelta(dt) { return (refuteFreeze || nsdAsidePlaying) ? 0 : dt * speedModifier; }
+    // The 3D camera's clock: frozen for the refute, but alive during asides
+    // and the wrong-shot / silence scenes (only the debate itself is paused).
+    function cameraDelta(dt) { return refuteFreeze ? 0 : nsdAsidePlaying ? dt : dt * speedModifier; }
     let revolverAngle  = 0;
     let revolverTarget = 0;
     let revolverSpinRaf = null;
@@ -154,7 +231,20 @@ export function createTrialManager(deps) {
         debateTimerDurationMs = resolveSkillParam(timerKey, base);
     }
 
+    // White Noise (DR1): silencing a piece buys time, a bullet fired into one
+    // costs time on top of the heart. Both debates share this timer. A timer
+    // that runs out breaks the debate through the usual timeout path.
+    function changeDebateTime(deltaMs) {
+        if (!isDebateActive() || nsdBreakTriggered || !deltaMs) return;
+        debateTimerDurationMs = adjustedDuration(debateTimerDurationMs, deltaMs);
+        popTimeDelta(document.getElementById('dangan-nsd-timer-wrap'), deltaMs);
+    }
+
+    let lastTimerNow = 0;
     function updateDebateTimer(nowMs) {
+        // While frozen, push the start forward so no time is lost.
+        if (refuteFreeze && lastTimerNow) debateTimerStartTs += Math.max(0, nowMs - lastTimerNow);
+        lastTimerNow = nowMs;
         const remaining = Math.max(0, debateTimerDurationMs - (nowMs - debateTimerStartTs));
         const el = document.getElementById('dangan-nsd-timer');
         if (el) {
@@ -220,8 +310,16 @@ export function createTrialManager(deps) {
         }, 1000);
     }
 
+    function debateTimeLeftMs() {
+        return Math.max(0, Math.round(debateTimerDurationMs - (performance.now() - debateTimerStartTs)));
+    }
+
     function triggerNsdBreak() {
         try { deductMonocoins?.(NSD_BREAK_PENALTY, 'Debate break (health depleted)'); } catch {}
+        recordSegment({
+            kind: currentState === TrialPhases.MASS_PANIC_DEBATE ? 'massPanic' : 'nonStop',
+            won: false, misses: NSD_HEALTH_MAX - nsdHealth,
+        });
         window.setTimeout(() => {
             if (isDebateActive()) {
                 setState(TrialPhases.PRE_DEBATE);
@@ -256,6 +354,22 @@ export function createTrialManager(deps) {
     let lieGenerationPromise = null; // kicked off at scan start, awaited at completion
     let nsdLieLoading = false;       // true while awaiting the generated lie
     let nsdIntroPlaying = false;     // true during pre-intro + bullet intro — blocks fires
+    let nsdAsidePlaying = false;     // loop-end protagonist aside: debate clock stopped
+    let nsdText3d = null;            // 3D debate text layer (trial/nsdText3d.js)
+    let trialSkin = null;            // per-game trial chrome (trial/trialSkin.js)
+    let gcp3dPortraitObserver = null; // mirrors the debate portrait onto the 3D speaker
+    let vPointRaf = 0;               // V-Points: reveal loop, dot, lines, last shown spot, hits
+    let vPointMarker = null;         // vfx/vPointMarker.js
+    let vPointShown = null;          // { el, x, y } while visible
+    let vPointHits = 0;
+    // Phase N: V-Points struck since the last recorded segment, and when the
+    // current segment began. The tally itself is saved per chat (trialEntry().segments).
+    let pendingVPoints = 0;
+    let segmentStartedAt = 0;
+    // The debug debate commands (/nonstopdebate*, /startNonStopDebateTest*)
+    // ignore the Danganronpa-like rules: no answer is planned or judged. It
+    // lasts for that debate only (cleared when the debate ends).
+    let canonOffForTest = false;
 
     function showLieLoadingState() {
         const activeCartridge = document.querySelector('.dangan-bullet-cartridge--active');
@@ -287,6 +401,10 @@ export function createTrialManager(deps) {
     let gcpBgLoopEl     = null;      // repeating background overlay for seamless circular pan
     let gcpBgImgWidth   = 0;         // rendered px width of background image at current viewport height
     let gcpBgCurrentPx  = 0;        // current background-position-x in pixels (for wrap detection)
+    let gcp3d           = null;      // 3D courtroom controller (trial/courtroom3d.js) when the option is on and loaded
+    let gcp3dToken      = 0;         // bumps on teardown so a slow model load can't attach to a dead stage
+    let gcp3dObservers  = [];        // MutationObservers mirroring slot sprites onto 3D billboards
+    let gcp3dSwoopPending = false;   // NSD: the intro orbit is running; the first statement must land on its speaker
     let nsdShiftParadeStop = null;   // stop fn for in-progress speaker-shift parade (NSD only)
     let lastCamShot = null;
     const CAM_SHOTS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
@@ -307,6 +425,16 @@ export function createTrialManager(deps) {
 
     function isSilenced(name) {
         return silencedSeats.has(normalizeSeatName(String(name || '')));
+    }
+
+    // Hosts (Monokuma, Monomi, the Monokubs…) run the trial rather than take
+    // part in it. Since hosts joined the story chat as muted members, they'd
+    // otherwise be seated like classmates (muted + dead sprite = "silenced
+    // seat"; called in = unmuted). Monokuma keeps his own solo staging; every
+    // other host is simply left out of seats and speakers.
+    function isNonPlayer(name) {
+        if (isMonokuma(name)) return true;
+        try { return !!isHostCharacter?.(name); } catch { return false; }
     }
 
     function isMonokuma(name) {
@@ -330,6 +458,10 @@ export function createTrialManager(deps) {
     let mpdChainBreakCount  = 0;
     let mpdWeakPointEl      = null;
     let mpdLockTimer        = null;
+    let mpdLockAutoTimer    = null;   // breaks a lock nobody broke (panels have no scenario end any more)
+    let mpdPlaybackToken    = 0;      // bumps to stop the panel loops
+    let mpdUse3d            = false;  // panels are 3D camera views (else 2D sprites)
+    let mpdText3d           = [null, null, null]; // per-panel 3D statement text (nsdText3d)
     let mpdColEls           = [null, null, null];
     let mpdColAnims         = [null, null, null];
     let mpdColumnSpeakers   = [null, null, null];
@@ -474,7 +606,32 @@ export function createTrialManager(deps) {
         return generator(prompt, options);
     }
 
+    // The AI sometimes refuses or rate-limits mid-build (e.g. Gemini's 429s).
+    // Instead of silently dropping that line, wait a little and ask again.
+    const GEN_RETRY_WAITS_MS = [2500, 6000];
     async function generateDebateWithConfiguredSource(source, prompt, options, settingKey) {
+        if (source === 'default') return null;
+        let lastErr = null;
+        for (let attempt = 0; attempt <= GEN_RETRY_WAITS_MS.length; attempt++) {
+            try {
+                const out = await generateDebateOnce(source, prompt, options, settingKey);
+                if (String(out ?? '').trim()) return out;
+                lastErr = null;
+            } catch (err) {
+                lastErr = err;
+                if (err?.name === 'AbortError') throw err;
+            }
+            if (attempt === GEN_RETRY_WAITS_MS.length) break;
+            const wait = GEN_RETRY_WAITS_MS[attempt];
+            console.warn(`[Dangan][Trial] AI gave no line${lastErr ? ` (${lastErr?.message || lastErr})` : ''}; retrying in ${wait / 1000}s.`);
+            if (attempt === 0) window.toastr?.info?.("The AI didn't answer (busy or rate-limited). Retrying…", 'Danganronpa', { timeOut: 3500 });
+            await new Promise(r => setTimeout(r, wait));
+        }
+        if (lastErr) throw lastErr;
+        return '';
+    }
+
+    async function generateDebateOnce(source, prompt, options, settingKey) {
         if (source === 'default') return null;
 
         if (source === 'profile') {
@@ -509,7 +666,7 @@ export function createTrialManager(deps) {
                     weakSpotColumn = Math.floor(Math.random() * texts.length);
                     texts[weakSpotColumn] = { ...texts[weakSpotColumn], isWeakPoint: true };
                 }
-                return { texts, weakSpotColumn };
+                return s.planRole ? { texts, weakSpotColumn, planRole: s.planRole } : { texts, weakSpotColumn };
             });
     }
 
@@ -546,14 +703,36 @@ export function createTrialManager(deps) {
             saveSettingsDebounced();
         }
 
+        if (oldState === TrialPhases.POST_VERDICT && newState !== TrialPhases.POST_VERDICT) applyStanding(false);
+
         const wasDebate = oldState === TrialPhases.NON_STOP_DEBATE || oldState === TrialPhases.MASS_PANIC_DEBATE;
         const isDebate  = newState === TrialPhases.NON_STOP_DEBATE || newState === TrialPhases.MASS_PANIC_DEBATE;
         const isNsd     = newState === TrialPhases.NON_STOP_DEBATE;
         document.body.classList.toggle('dangan-nsd-running', isNsd);
+        gcp3d?.setTimeScale(isDebate ? cameraDelta : null);
+        if (isDebate) startVPointLoop(); else stopVPointLoop();
         if (wasDebate && !isDebate) {
+            canonOffForTest = false;
+            document.body.classList.remove('dangan-nsd-concentrating');
             cleanupNSDListeners();
+            resetChunkCamera();
+            endDebateSession?.();
+            endDebateSession = null;
+            debateHistoryBeforeDebate = null;
         } else if (isDebate && !wasDebate) {
             setupNSDListeners();
+            preloadRefuteAssets();
+            const historyBefore = debateHistoryBeforeDebate ?? [...persistentDebateHistory];
+            const stateBefore = oldState;
+            endDebateSession = beginMinigame({
+                holdEscape: true,
+                isActive: () => !document.getElementById('dangan-nsd-pre-intro'),
+                label: newState === TrialPhases.MASS_PANIC_DEBATE ? "Mass Panic Debate" : "Non-Stop Debate",
+                abort: () => {
+                    persistentDebateHistory = historyBefore;
+                    setState(stateBefore === TrialPhases.IDLE ? TrialPhases.IDLE : TrialPhases.PRE_DEBATE);
+                },
+            });
         }
 
         // Hide GCP only during actual debate overlays (NSD/MPD); keep visible during
@@ -572,6 +751,15 @@ export function createTrialManager(deps) {
         if (nsdKeyAC) nsdKeyAC.abort();
         nsdKeyAC = new AbortController();
         const signal = nsdKeyAC.signal;
+
+        // Holding Shift/Space/Enter makes the OS fire ~30 keydowns a second,
+        // and every one ran all of the page's keydown handlers (jQuery's
+        // document handlers, the skip registry...) at several ms each. The
+        // first press does everything; repeats change nothing, so they stop
+        // here, ahead of every other handler. Escape keeps its repeats.
+        window.addEventListener('keydown', (e) => {
+            if (e.repeat && e.key !== 'Escape' && isDebateActive()) e.stopImmediatePropagation();
+        }, { capture: true, signal });
 
         window.addEventListener('keydown', (e) => {
             keysPressed.add(e.key);
@@ -695,7 +883,7 @@ export function createTrialManager(deps) {
             // the reticle pointing, not at the hidden OS pointer.
             if (currentState === TrialPhases.MASS_PANIC_DEBATE) {
                 // Block shots at locked columns
-                const col = Math.max(0, Math.min(2, Math.floor((lastCursorX / window.innerWidth) * 3)));
+                const col = mpdPanelAt(lastCursorX, lastCursorY);
                 if (mpdLockActive && col !== mpdFreeColumn) {
                     mpdShowBlockedFeedback(col);
                     return;
@@ -744,9 +932,9 @@ export function createTrialManager(deps) {
         }
         let found = null;
         for (const el of activeWhiteNoiseEls) {
-            if (!document.body.contains(el) || el.classList.contains('breaking')) continue;
-            const r = el.getBoundingClientRect();
-            if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) { found = el; break; }
+            if (!el.isConnected || el.classList.contains('breaking')) continue;
+            const r = el._hit;      // kept by runWnPool each frame (no layout read)
+            if (r && cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) { found = el; break; }
         }
         if (found !== hoveredWhiteNoise) {
             hoveredWhiteNoise?.classList.remove('hovered');
@@ -834,13 +1022,13 @@ export function createTrialManager(deps) {
         if (currentState === TrialPhases.MASS_PANIC_DEBATE && mpdLockActive) {
             const rect    = wpEl.getBoundingClientRect();
             const centerX = rect.left + rect.width / 2;
-            const col     = Math.max(0, Math.min(2, Math.floor((centerX / window.innerWidth) * 3)));
+            const col     = mpdPanelAt(centerX, rect.top + rect.height / 2);
             if (col !== mpdFreeColumn) return;
         }
 
         // Strip [[…]] markup to get the plain weak-point text
         const rawText  = (wpEl.textContent || '').replace(/^\[+|\]+$/g, '').trim() || 'ABSORBED TRUTH';
-        tempBullet     = { title: rawText, text: rawText, isTemporary: true };
+        tempBullet     = { title: rawText, text: rawText, isTemporary: true, sourceKey: wpEl.closest?.('[data-wp-key]')?.dataset?.wpKey ?? null };
 
         // Inject at the end of the active bullet list
         const current       = getDebateBullets();
@@ -903,7 +1091,7 @@ export function createTrialManager(deps) {
         if (currentState === TrialPhases.MASS_PANIC_DEBATE && mpdLockActive) {
             const rect    = wpEl.getBoundingClientRect();
             const centerX = rect.left + rect.width / 2;
-            const col     = Math.max(0, Math.min(2, Math.floor((centerX / window.innerWidth) * 3)));
+            const col     = mpdPanelAt(centerX, rect.top + rect.height / 2);
             if (col !== mpdFreeColumn) return;
         }
 
@@ -1050,9 +1238,15 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         else if (keysPressed.has('Escape')) {
             mod = 16.0;
         }
+        // Every keydown (including OS auto-repeat) lands here, so bail out
+        // when the speed hasn't changed — otherwise each repeat re-queued the
+        // slow-mo overlay and one could fire after the key was released.
+        if (mod === speedModifier) return;
         const wasFastForward = speedModifier > 1.0;
         speedModifier = mod;
         const isFastForward  = mod > 1.0;
+        // Concentration grades the scene (room, cast, statements) green, as in V3.
+        document.body.classList.toggle('dangan-nsd-concentrating', mod < 1.0);
 
         if (isFastForward && !wasFastForward) {
             if (!ffAudio) {
@@ -1064,46 +1258,67 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             if (ffAudio) { ffAudio.pause(); ffAudio.currentTime = 0; ffAudio = null; }
         }
 
-        const overlay     = document.getElementById('dangan-nonstop-debate-overlay');
-        const cylinderImg = document.getElementById('dangan-cylinder-img');
-        const slOverlay   = document.getElementById('dangan-nsd-speedlines');
+        const overlay   = document.getElementById('dangan-nonstop-debate-overlay');
+        const slOverlay = document.getElementById('dangan-nsd-speedlines');
+        if (!overlay) return;
 
-        if (overlay) {
-            let btVfx   = document.getElementById('dangan-bt-vfx');
-            let btAlert = document.getElementById('dangan-bt-alert-overlay');
+        applyCartridgeTheme(mod);
+        if (slOverlay) slOverlay.classList.toggle('nsd-sl-active', mod > 1.0);
+        setBulletTimeVfx(overlay, mod < 1.0);
+    }
 
-            applyCartridgeTheme(mod);
-            if (mod > 1.0) {
-                if (slOverlay) slOverlay.classList.add('nsd-sl-active');
-                if (btVfx)   btVfx.classList.remove('hg-active');
-                if (btAlert) btAlert.classList.remove('hg-active');
-            } else if (mod < 1.0) {
-                if (slOverlay) slOverlay.classList.remove('nsd-sl-active');
-                if (!btVfx) {
-                    btVfx = document.createElement('div');
-                    btVfx.id = 'dangan-bt-vfx';
-                    overlay.appendChild(btVfx);
-                }
-                if (!btAlert) {
-                    btAlert = document.createElement('div');
-                    btAlert.id = 'dangan-bt-alert-overlay';
-                    const alertBox = `<div class="hg-alert-box"><div class="hg-alert-word">ALERT</div><div class="hg-alert-concentrating">CONCENTRATING</div></div>`;
-                    const alertRowContent = alertBox.repeat(36);
-                    btAlert.innerHTML = Array.from({ length: 14 }, (_, i) =>
-                        `<div class="hg-alert-row hg-alert-row-${i % 2 === 0 ? 'l' : 'r'}">${alertRowContent}</div>`
-                    ).join('');
-                    overlay.appendChild(btAlert);
-                }
-                requestAnimationFrame(() => {
-                    btVfx.classList.add('hg-active');
-                    btAlert.classList.add('hg-active');
-                });
-            } else {
-                if (slOverlay) slOverlay.classList.remove('nsd-sl-active');
-                if (btVfx)   btVfx.classList.remove('hg-active');
-                if (btAlert) btAlert.classList.remove('hg-active');
+    // The slow-mo green wash + scrolling ALERT rows. Built on activation and
+    // torn down once faded out: the rows are thousands of nodes with infinite
+    // CSS animations, and leaving them in the DOM (even at opacity 0) kept
+    // them ticking for the rest of the debate.
+    let btVfxRemoveTimer = null;
+    function setBulletTimeVfx(overlay, active) {
+        clearTimeout(btVfxRemoveTimer);
+        btVfxRemoveTimer = null;
+        let btVfx   = document.getElementById('dangan-bt-vfx');
+        let btAlert = document.getElementById('dangan-bt-alert-overlay');
+
+        if (!active) {
+            btVfx?.classList.remove('hg-active');
+            btAlert?.classList.remove('hg-active');
+            if (btVfx || btAlert) {
+                // Matches the 180ms fade on #dangan-bt-vfx.
+                btVfxRemoveTimer = setTimeout(() => {
+                    btVfxRemoveTimer = null;
+                    if (speedModifier < 1.0) return;
+                    document.getElementById('dangan-bt-vfx')?.remove();
+                    document.getElementById('dangan-bt-alert-overlay')?.remove();
+                }, 220);
             }
+            return;
         }
+
+        if (!btVfx) {
+            btVfx = document.createElement('div');
+            btVfx.id = 'dangan-bt-vfx';
+            overlay.appendChild(btVfx);
+        }
+        if (!btAlert) {
+            btAlert = document.createElement('div');
+            btAlert.id = 'dangan-bt-alert-overlay';
+            // Each row scrolls by -50% of its width, so it needs two screen
+            // widths of boxes (~180px each). Keep the count even so both
+            // halves match and the loop is seamless.
+            let perRow = Math.ceil((2 * (window.innerWidth || 1920)) / 180) + 2;
+            if (perRow % 2) perRow++;
+            const alertBox = `<div class="hg-alert-box"><div class="hg-alert-word">ALERT</div><div class="hg-alert-concentrating">CONCENTRATING</div></div>`;
+            const alertRowContent = alertBox.repeat(perRow);
+            btAlert.innerHTML = Array.from({ length: 14 }, (_, i) =>
+                `<div class="hg-alert-row hg-alert-row-${i % 2 === 0 ? 'l' : 'r'}">${alertRowContent}</div>`
+            ).join('');
+            overlay.appendChild(btAlert);
+        }
+        requestAnimationFrame(() => {
+            // Re-check: the key may have been released before this frame.
+            if (speedModifier >= 1.0) return;
+            btVfx.classList.add('hg-active');
+            btAlert.classList.add('hg-active');
+        });
     }
 
     function startConcentrateLoop() {
@@ -1152,10 +1367,46 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             // Time limit — runs in both NSD and MPD
             if (isDebateActive()) {
                 updateDebateTimer(ts);
+                releaseTextFocus();
+                trackDebateFrame(ts);
             }
             btConcentrateRaf = requestAnimationFrame(tick);
         }
         btConcentrateRaf = requestAnimationFrame(tick);
+    }
+
+    // Nothing is typed during a debate, but SillyTavern hands focus back to
+    // the chat box on its own (e.g. when a background AI call finishes).
+    // While it has focus, every debate key (Shift, Space, arrows...) also
+    // runs the chat box's handlers. Clicking anywhere (a shot) dropped focus,
+    // which is why firing cleared the slowdown.
+    function releaseTextFocus() {
+        const el = document.activeElement;
+        if (!el || el === document.body) return;
+        if (el.isContentEditable || el.tagName === 'TEXTAREA'
+            || (el.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/i.test(el.type || ''))) {
+            el.blur();
+        }
+    }
+
+    // Slow-frame report: every 5s of debate, if frames averaged over ~40ms,
+    // log what was alive (F12 → Console, look for [Dangan][Perf]).
+    let perfWindowStart = 0, perfFrames = 0, perfWorst = 0, perfLastTs = 0;
+    function trackDebateFrame(ts) {
+        if (perfLastTs && ts - perfLastTs < 1000) {
+            perfFrames++;
+            perfWorst = Math.max(perfWorst, ts - perfLastTs);
+        } else {
+            perfWindowStart = ts; perfFrames = 0; perfWorst = 0;
+        }
+        perfLastTs = ts;
+        const span = ts - perfWindowStart;
+        if (span < 5000) return;
+        const avg = perfFrames ? span / perfFrames : span;
+        if (avg > 40) {
+            console.warn(`[Dangan][Perf] slow debate: avg ${avg.toFixed(0)}ms/frame, worst ${perfWorst.toFixed(0)}ms — run /dgdebatestats`, getDebateStats());
+        }
+        perfWindowStart = ts; perfFrames = 0; perfWorst = 0;
     }
 
     let trialSpeakerObserver = null;
@@ -1195,6 +1446,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         const name = String(rawName || '').trim();
 
         if (isPlaceholderSpeakerName(name)) {
+            trialSkin?.setSpeaker({ visible: false });
             sticker.classList.remove('visible');
             sticker.querySelector('.dgn-speaker-img').style.backgroundImage = '';
             trialSpeakerLastName = '';
@@ -1234,6 +1486,9 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 ? mugshotUrl
                 : await getCharSpriteUrl(name, 'neutral').catch(() => null);
             if (myToken !== trialSpeakerToken) return;
+            // The game-styled trial UIs show the same face in their cut-in
+            // (THH puts Monokuma's on the right).
+            trialSkin?.setSpeaker({ name, displayName, url: url || '', right: isMonokuma(name) });
             const imgEl = sticker.querySelector('.dgn-speaker-img');
             imgEl.style.backgroundImage = url ? `url("${url.replace(/"/g, '\\"')}")` : '';
         } catch {}
@@ -1249,6 +1504,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
     function refreshTrialBadge() {
         const numEl = document.querySelector('#dangan-trial-badge .dgn-badge-num');
         if (numEl) numEl.textContent = getChapterBadgeText();
+        trialSkin?.refreshChapter();
     }
 
     function mountTrialAesthetic() {
@@ -1300,6 +1556,11 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             document.body.appendChild(sticker);
         }
 
+        // Per-game trial chrome (THH / SDR2 / V3 text box styles).
+        if (!trialSkin) {
+            trialSkin = mountTrialSkin({ getChapterIndex: () => Number(extensionSettings?.[extensionName]?.chapterIndex ?? 0) });
+        }
+
         // Subscribe to VN nameplate updates so the sticker follows the active speaker.
         const speakerNameEl = document.getElementById('dangan-vn-name');
         if (speakerNameEl && !trialSpeakerObserver) {
@@ -1319,13 +1580,17 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             let lastValue = -1;
             const updateInputHeight = () => {
                 const rect = sendForm.getBoundingClientRect();
+                // Hidden input (a debate hides #sheld): its rect is all zeros,
+                // which used to read as "the whole window" and pushed the talk
+                // box off the top of the screen. Keep the last good value.
+                if (!rect.height || !rect.bottom) return;
                 const distFromBottom = Math.max(0, Math.round(window.innerHeight - rect.top));
                 if (distFromBottom > 0 && distFromBottom !== lastValue) {
                     lastValue = distFromBottom;
                     document.documentElement.style.setProperty('--dgn-input-height', `${distFromBottom}px`);
                 }
             };
-            inputResizeObserver = new ResizeObserver(updateInputHeight);
+            inputResizeObserver = new ResizeObserver(() => { updateInputHeight(); fitTrialPanel(); });
             inputResizeObserver.observe(sendForm);
             inputWindowResizeHandler = updateInputHeight;
             window.addEventListener('resize', inputWindowResizeHandler);
@@ -1333,7 +1598,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             // ST's flex layout can move #send_form vertically without resizing it
             // (e.g. on chat scroll, sidebar toggles, attachment drawer). Poll so
             // the dialogue's bottom stays glued to the input's actual top edge.
-            inputPollIntervalId = setInterval(updateInputHeight, 250);
+            inputPollIntervalId = setInterval(() => { updateInputHeight(); fitTrialPanel(); }, 250);
             // Defer the first measurement until after the browser has applied
             // the body class change and re-laid out — otherwise rect.top can
             // reflect the pre-trial #sheld height (overworld 100px cap) and the
@@ -1357,11 +1622,13 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
     }
 
     function unmountTrialAesthetic() {
-        document.body.classList.remove('dangan-trial-active');
+        document.body.classList.remove('dangan-trial-active', 'dangan-trial-hide-buttons', 'dangan-trial-hide-input');
         for (const t of TRIAL_THEMES) document.body.classList.remove(`dangan-trial-theme-${t}`);
         document.getElementById('dangan-trial-frame')?.remove();
         document.getElementById('dangan-trial-badge')?.remove();
         document.getElementById('dangan-trial-speaker-sticker')?.remove();
+        trialSkin?.destroy();
+        trialSkin = null;
         uninstallBgmAccordion();
         if (trialSpeakerObserver) {
             trialSpeakerObserver.disconnect();
@@ -1433,10 +1700,10 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         header.setAttribute('aria-expanded', 'false');
         header.setAttribute('aria-controls', 'dangan-bgm-display');
         header.innerHTML = `<span>CONTROLS PANEL</span><span class="dgn-side-panel-chev" aria-hidden="true">▾</span>`;
-        header.addEventListener('click', () => {
+        const toggleControlsPanel = () => {
             const collapsed = wrapper.classList.toggle('collapsed');
             header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-        });
+        };
 
         // Theme selector — sits below the music controls.
         const fxSection = document.createElement('div');
@@ -1472,12 +1739,82 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
                 <div id="dgn-fx-seating-list" class="dgn-fx-seating-circle"></div>
                 <div class="dgn-fx-seating-hint" id="dgn-fx-seating-hint" style="display:none">Click two seats to swap, then Save.</div>
             </div>
+            <div class="dgn-fx-focus-row" title="After each full loop of a Nonstop Debate, your character thinks out loud before the loop restarts (V3).">
+                <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-nsd-aside" class="dgn-fx-check"><span class="dgn-fx-seating-label">Debate Loop Aside</span></label>
+            </div>
+            <div class="dgn-fx-focus-row" title="The blue tint over a Nonstop Debate once its intro ends (V3 has it; the earlier games don't).">
+                <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-nsd-tint" class="dgn-fx-check"><span class="dgn-fx-seating-label">Debate Blue Tint</span></label>
+            </div>
+            <div class="dgn-fx-focus-row" id="dgn-fx-counter-voice" title="Your own &quot;No, that's wrong!&quot; line, played when the Counter banner appears. Without one, the default plays.">
+                <span class="dgn-fx-seating-label">Counter Voice</span>
+                <div class="dgn-fx-seating-actions">
+                    <button type="button" class="dgn-fx-seating-btn" data-cv="pick" title="Upload an audio file">Upload</button>
+                    <button type="button" class="dgn-fx-seating-btn" data-cv="play" title="Listen">▶</button>
+                    <button type="button" class="dgn-fx-seating-btn dgn-fx-seating-btn-danger" data-cv="clear" title="Remove (back to the default)">✕</button>
+                </div>
+                <input type="file" accept="audio/*" id="dgn-fx-counter-voice-file" hidden>
+            </div>
+            <div class="dgn-fx-counter-voice-name" id="dgn-fx-counter-voice-name"></div>
+            <div class="dgn-fx-focus-row" id="dgn-fx-camera-focus" title="Point the camera at someone without moving the chat. Also Shift+←/→, or click a seat above.">
+                <span class="dgn-fx-seating-label">Camera Focus</span>
+                <div class="dgn-fx-seating-actions">
+                    <button type="button" class="dgn-fx-seating-btn" data-focus="-1" title="Previous character (Shift+←)">◀</button>
+                    <button type="button" class="dgn-fx-seating-btn" data-focus="0" title="Back to the speaker">⟲</button>
+                    <button type="button" class="dgn-fx-seating-btn" data-focus="1" title="Next character (Shift+→)">▶</button>
+                </div>
+            </div>
             <div class="dgn-fx-divider" aria-hidden="true"></div>
             <div class="dgn-fx-podium-row">
                 <label for="dgn-fx-podium-slider" class="dgn-fx-podium-label">Podium Height</label>
                 <div class="dgn-fx-podium-slider-wrap">
                     <input type="range" id="dgn-fx-podium-slider" class="dgn-fx-podium-slider" min="-300" max="300" value="0">
                     <span id="dgn-fx-podium-value" class="dgn-fx-podium-value">0px</span>
+                </div>
+            </div>
+            <div class="dgn-fx-divider" aria-hidden="true"></div>
+            <div class="dgn-fx-3d-docked-note" id="dgn-fx-3d-dock-slot" hidden>
+                <span class="dgn-fx-podium-label">3D Courtroom</span>
+                <span class="dgn-fx-3d-docked-hint">in its own window</span>
+                <button type="button" id="dgn-fx-3d-dock-here" class="dgn-fx-seating-btn" title="Put the 3D settings back in the Controls Panel">Dock</button>
+            </div>
+            <div class="dgn-fx-3d-row" id="dgn-fx-3d-row">
+                <div class="dgn-fx-3d-head">
+                    <label class="dgn-fx-3d-toggle" title="Use the 3D courtroom">
+                        <input type="checkbox" id="dgn-fx-3d-enabled" class="dgn-fx-check">
+                        <span class="dgn-fx-podium-label">3D Courtroom</span>
+                    </label>
+                    <div class="dgn-fx-3d-head-btns">
+                        <button type="button" id="dgn-fx-3d-detach" class="dgn-fx-3d-collapse" title="Pop out into its own window">
+                            <span class="dgn-fx-3d-detach-icon" aria-hidden="true">⧉</span>
+                        </button>
+                        <button type="button" id="dgn-fx-3d-collapse" class="dgn-fx-3d-collapse" aria-expanded="true" aria-controls="dgn-fx-3d-body" title="Show / hide the 3D settings">
+                            <span class="dgn-fx-3d-chev" aria-hidden="true">▾</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="dgn-fx-3d-body" id="dgn-fx-3d-body">
+                    <div class="dgn-fx-3d-model">
+                        <input type="text" id="dgn-fx-3d-url" class="dgn-fx-3d-url" spellcheck="false" placeholder="${COURTROOM_3D_DEFAULTS.modelUrl}" title="A .glb or .gltf file: a URL, or a path inside the extension folder">
+                        <button type="button" id="dgn-fx-3d-load" class="dgn-fx-seating-btn">Load</button>
+                    </div>
+                    <div class="dgn-fx-3d-sliders" id="dgn-fx-3d-sliders"></div>
+                    <div class="dgn-fx-3d-actions">
+                        <label class="dgn-fx-3d-toggle"><input type="checkbox" id="dgn-fx-3d-reverse" class="dgn-fx-check"><span class="dgn-fx-podium-label">Reverse seat order</span></label>
+                        <button type="button" id="dgn-fx-3d-reset" class="dgn-fx-seating-btn dgn-fx-seating-btn-danger">Reset</button>
+                    </div>
+                    <div class="dgn-fx-3d-actions" title="The camera move that opens every Nonstop Debate (Random picks a different one each time). Preview plays it now, without starting a debate; the camera returns to the speaker afterwards.">
+                        <span class="dgn-fx-podium-label">Debate Intro</span>
+                    </div>
+                    <div class="dgn-fx-3d-actions" title="The camera move that opens every Nonstop Debate (Random picks a different one each time). Preview plays it now, without starting a debate; the camera returns to the speaker afterwards.">
+                        <select id="dgn-fx-3d-intro" class="dgn-fx-theme-select dgn-fx-3d-select">
+                            ${introOptionsHtml()}
+                        </select>
+                        <button type="button" id="dgn-fx-3d-intro-play" class="dgn-fx-seating-btn">Preview</button>
+                    </div>
+                    <div class="dgn-fx-3d-actions" title="Make your own camera moves (intros, debate shots, talk-phase framings) with keyframes, previewed on the courtroom.">
+                        <button type="button" id="dgn-fx-3d-camedit" class="dgn-fx-seating-btn">Camera moves…</button>
+                        <button type="button" id="dgn-fx-spawnedit" class="dgn-fx-seating-btn" title="Make your own ways for debate lines to appear, move and leave.">Line spawns…</button>
+                    </div>
                 </div>
             </div>
             <div class="dgn-fx-divider" aria-hidden="true"></div>
@@ -1492,6 +1829,8 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         wrapper.appendChild(header);
         wrapper.appendChild(bgm);
         wrapper.appendChild(fxSection);
+        makeSidePanelDraggable(wrapper, CONTROLS_PANEL_POS_KEY, toggleControlsPanel);
+        makePanelResizable(wrapper, fxSection, CONTROLS_PANEL_SIZE_KEY);
 
         const select = fxSection.querySelector('select');
         select.value = currentTheme;
@@ -1506,12 +1845,90 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             const initial = (typeof getTrialPodiumOffset === 'function') ? getTrialPodiumOffset() : 0;
             podiumSlider.value = String(initial);
             if (podiumValue) podiumValue.textContent = `${initial}px`;
+            paintRangeFill(podiumSlider);
             podiumSlider.addEventListener('input', (e) => {
                 const v = Number(e.target.value) || 0;
                 if (podiumValue) podiumValue.textContent = `${v}px`;
+                paintRangeFill(podiumSlider);
                 setTrialPodiumOffset?.(v);
             });
         }
+
+        // ── 3D Courtroom section ─────────────────────────────────────────
+        wireCourtroom3dControls(fxSection);
+        wireCourtroom3dDetach(fxSection);
+
+        // ── Nonstop Debate loop aside toggle ─────────────────────────────
+        const asideEl = fxSection.querySelector('#dgn-fx-nsd-aside');
+        if (asideEl) {
+            asideEl.checked = isNsdLoopAsideOn();
+            asideEl.addEventListener('change', () => {
+                const root = extensionSettings?.[extensionName];
+                if (!root) return;
+                root.nsdLoopAside = asideEl.checked;
+                saveSettingsDebounced?.();
+            });
+        }
+
+        // ── Nonstop Debate blue tint toggle ──────────────────────────────
+        const tintEl = fxSection.querySelector('#dgn-fx-nsd-tint');
+        if (tintEl) {
+            tintEl.checked = isNsdTintOn();
+            tintEl.addEventListener('change', () => {
+                const root = extensionSettings?.[extensionName];
+                if (!root) return;
+                root.nsdBlueTint = tintEl.checked;
+                saveSettingsDebounced?.();
+                applyNsdTint();
+            });
+        }
+
+        // ── Counter voice upload ─────────────────────────────────────────
+        const cvRow   = fxSection.querySelector('#dgn-fx-counter-voice');
+        const cvFile  = fxSection.querySelector('#dgn-fx-counter-voice-file');
+        const cvName  = fxSection.querySelector('#dgn-fx-counter-voice-name');
+        const cvSync = () => {
+            const v = getCounterVoice();
+            if (cvName) cvName.textContent = v ? `♪ ${v.name || 'Custom voice'}` : 'Default voice';
+            cvRow?.querySelector('[data-cv="clear"]')?.toggleAttribute('disabled', !v);
+        };
+        cvSync();
+        cvRow?.addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-cv]');
+            if (!btn) return;
+            if (btn.dataset.cv === 'pick') cvFile?.click();
+            else if (btn.dataset.cv === 'play') playCounterVoice();
+            else if (btn.dataset.cv === 'clear') { setCounterVoice(null); cvSync(); }
+        });
+        cvFile?.addEventListener('change', () => {
+            const file = cvFile.files?.[0];
+            cvFile.value = '';
+            if (!file) return;
+            // Some systems give audio files no type; go by the extension too.
+            if (!/^audio\//.test(file.type) && !/\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|webm)$/i.test(file.name)) {
+                window.toastr?.warning?.('That file isn\'t audio.', 'Counter Voice');
+                return;
+            }
+            if (file.size > COUNTER_VOICE_MAX_BYTES) {
+                window.toastr?.warning?.('Keep the clip under 4 MB (a short line is plenty).', 'Counter Voice');
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                setCounterVoice({ name: file.name, data: String(reader.result || '') });
+                cvSync();
+                playCounterVoice();
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // ── Camera focus (independent of the dialogue) ───────────────────
+        fxSection.querySelector('#dgn-fx-camera-focus')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-focus]');
+            if (!btn || !focusControlsAllowed()) return;
+            const d = Number(btn.dataset.focus);
+            if (d === 0) focusCurrentSpeaker(); else stepFocus(d);
+        });
 
         // ── Seating Plan section (circular diagram + edit/save) ─────────
         const seatingListEl  = fxSection.querySelector('#dgn-fx-seating-list');
@@ -1528,7 +1945,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
         let editSelectedIdx = -1;   // first-click anchor for swap
 
         function gatherCurrentNames() {
-            const names = gcpSlots.map(s => s.name).filter(n => n && !isMonokuma(n));
+            const names = gcpSlots.map(s => s.name).filter(n => n && !isNonPlayer(n));
             const playerName = getPlayerName?.();
             if (playerName && !names.some(n => normalizeSeatName(n) === normalizeSeatName(playerName))) {
                 names.push(playerName);
@@ -1614,6 +2031,9 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
 
                 if (editing) {
                     chip.addEventListener('click', () => handleEditClick(i));
+                } else {
+                    // Outside edit mode a seat click points the camera at them.
+                    chip.addEventListener('click', () => { if (focusControlsAllowed()) focusCharacter(name); });
                 }
                 seatingListEl.appendChild(chip);
             }
@@ -1742,10 +2162,14 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             heading: 'Class Trial',
             items: [
                 { cmd: '/startclasstrial', desc: 'Begin a Class Trial in the current group chat. Converts the chat into a Class Trial chat.' },
-                { cmd: '/endtrial', desc: 'Immediately ends the current Class Trial and clears all persistent trial state.' },
+                { cmd: '/endtrial', desc: 'Immediately ends the current Class Trial, clears all persistent trial state, and returns to the chat the trial was started from.' },
+                { cmd: '/suspendtrial', desc: 'Steps out of the current Class Trial without clearing its progress.' },
+                { cmd: '/resumetrial', desc: 'Resumes a suspended Class Trial in the phase it was left in.' },
                 { cmd: '/setclasstrialgoal', desc: 'Sets the overall objective text shown in the Trial Context panel.', opts: ['(unnamed, required) — The goal text, e.g. /setclasstrialgoal Who killed the victim?'] },
                 { cmd: '/givetruthbullet', desc: 'Manually adds a Truth Bullet to the Monopad. Add an image via the Truth Bullet Monopad tab afterwards.', opts: ['name (required) — Truth Bullet title; quote if it contains spaces', '(unnamed, required) — The Truth Bullet description'] },
                 { cmd: '/suspectchoosing', desc: 'Opens the character selection screen to single out a suspect. Arrow keys to navigate, Enter to confirm.' },
+                { cmd: '/trialresults', desc: 'Shows the Class Trial results screen for this trial\'s tally (no Monocoins paid).', opts: ['rank — Force every row to S, A, B, C or D', 'sample — 1 to use a sample 16-segment trial'] },
+                { cmd: '/postverdict', desc: 'Runs what follows a correct vote: results, Monokuma names the blackened, then everyone stands off the podiums until Punishment Time.', opts: ['blackened — Override the case killer', 'skipresults — 1 to skip the results screen'] },
                 { cmd: '/votingtime', desc: 'Spins the class trial vote roulette. A correct guess awards XP; an incorrect one triggers failure.', opts: ['guess (required) — The character that was voted for (partial name match)', 'result — The actual blackened character (omit to pick randomly)'] },
             ],
         },
@@ -1753,6 +2177,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
             heading: 'Minigames',
             items: [
                 { cmd: '/nonstopdebate', desc: 'Force-starts a Non-Stop Debate with manually provided lines. Each line supports [[weak spot]] and ((agreement)) markup.', opts: ['s1-q … s8-q (at least one required) — Dialogue lines for sections 1–8', '(unnamed) — Shorthand for a single-line debate'] },
+                { cmd: '/nonstopdebatetest', desc: 'Debug: starts a Non-Stop Debate where every line uses a different expression from the speaker\'s own sprites, to check sprite changes. A toast lists the expressions in order.', opts: ['speakers — How many characters speak (1–8, default 4)', 'lines — Lines in a row per speaker, each a different expression (1–4, default 2)'] },
                 { cmd: '/masspanicdebate', desc: 'Starts a Mass Panic Debate with up to 8 scenarios. Each scenario requires all three columns; mark the weak spot in one column with [[brackets]].', opts: ['sc1-c1-q … sc8-c3-q (at least one full scenario) — Dialogue text', 'sc1-c1-speaker … sc8-c3-speaker — Speaker name per column'] },
                 { cmd: '/interjection', desc: 'Plays the rebuttal interjection cinematic, switches BGM to the configured INTERJECTION track(s), then the interjector replies.', opts: ['character — Character name for the interjection sprite (defaults to last speaker)'] },
                 { cmd: '/rebuttalshowdown', desc: 'Starts a Rebuttal Showdown — cut through scrolling statements, then land the correct Truth Blade on the weak point.', opts: ['opponent — Opponent character name (defaults to last speaker)', 'player — Player character name (defaults to Prome player profile)', 's1-q … sN-q — Statement phrases (auto-split into chunks)'] },
@@ -1966,6 +2391,7 @@ OUTPUT: The door was secretly unlocked from the inside.`.trim();
     }
 
     function uninstallBgmAccordion() {
+        document.getElementById('dangan-3d-window')?.remove();
         const wrapper = document.getElementById('dangan-bgm-panel');
         const bgm = document.getElementById('dangan-bgm-display');
         if (wrapper && bgm) {
@@ -2051,6 +2477,11 @@ ${historyText}
                 break;
             case TrialPhases.MASS_PANIC_DEBATE:
                 setupNonStopDebate();
+                break;
+            case TrialPhases.POST_VERDICT:
+                cleanupDebateUI();
+                applyStanding(true);
+                if (isGroupChat()) showPreDebateNotification();
                 break;
             case TrialPhases.TRUTH_BULLET_EXPLANATION:
                 cleanupDebateUI();
@@ -2225,6 +2656,167 @@ ${historyText}
         return hadContext;
     }
 
+    // ── Draggable side panels (CONTROLS PANEL, TRIAL PANEL) ─────────────
+    // Drag by the header; the spot is remembered, and a double-click on the
+    // header puts the panel back in its corner. A plain click toggles it.
+    //
+    // The drag helper captures the pointer, so the click that follows lands
+    // on the panel, not the header: toggling is handled at the panel, for
+    // clicks whose press started on the header and that didn't end a drag.
+    // Keyboard clicks (detail 0) still arrive on the header itself.
+    function makeSidePanelDraggable(panel, storageKey, onToggle) {
+        if (!panel) return;
+        const header = panel.querySelector('.dgn-side-panel-header');
+        if (!header) return;
+        let pressedHeader = false;
+        panel.addEventListener('pointerdown', (e) => {
+            pressedHeader = !!e.target.closest?.('.dgn-side-panel-header');
+        }, true);
+        const toggle = () => {
+            onToggle?.();
+            if (panel.dataset.customPosition === 'true') requestAnimationFrame(() => applyCustomUiPosition?.(panel, storageKey));
+        };
+        panel.addEventListener('click', (e) => {
+            if (e.detail === 0 || !pressedHeader) return;
+            if (Number(panel.dataset.dragClickBlockUntil || 0) > Date.now()) return;
+            toggle();
+        });
+        header.addEventListener('click', (e) => { if (e.detail === 0) toggle(); });
+
+        if (typeof attachDraggablePositioning !== 'function') return;
+        applyCustomUiPosition?.(panel, storageKey);
+        attachDraggablePositioning(panel, {
+            storageKey,
+            handleSelector: '.dgn-side-panel-header',
+            suppressClickDataKey: 'dragClickBlockUntil',
+        });
+        header.classList.add('dgn-side-panel-draggable');
+        header.title = 'Drag to move. Double-click to put back.';
+        panel.addEventListener('dblclick', () => {
+            if (!pressedHeader) return;
+            try { localStorage.removeItem(storageKey); } catch { /* ignore */ }
+            for (const prop of ['left', 'top', 'right', 'bottom']) panel.style.removeProperty(prop);
+            delete panel.dataset.customPosition;
+        });
+    }
+
+    // Resize a side panel by hand: a grip in its bottom-right corner sets the
+    // panel's width and the height of its scrolling `body`. Remembered;
+    // double-click the grip to go back to the default size.
+    function makePanelResizable(panel, body, storageKey, { minW = 230, minH = 120 } = {}) {
+        if (!panel || !body || panel.querySelector(':scope > .dgn-resize-grip')) return;
+        const grip = document.createElement('div');
+        grip.className = 'dgn-resize-grip';
+        grip.title = 'Drag to resize. Double-click for the default size.';
+        panel.appendChild(grip);
+        const apply = (w, h) => {
+            if (w) panel.style.width = `${w}px`;
+            if (h) { body.style.height = `${h}px`; body.style.maxHeight = 'none'; }
+        };
+        try {
+            const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+            if (saved) apply(Number(saved.w) || 0, Number(saved.h) || 0);
+        } catch { /* ignore */ }
+        let drag = null;
+        grip.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation(); // not a panel drag
+            // Start from the current CSS width/height (content box) so the
+            // first move doesn't jump by the border and padding.
+            const cs = getComputedStyle(panel), bs = getComputedStyle(body);
+            drag = { id: e.pointerId, x: e.clientX, y: e.clientY, w: parseFloat(cs.width) || panel.offsetWidth, h: parseFloat(bs.height) || body.offsetHeight };
+            try { grip.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        });
+        grip.addEventListener('pointermove', (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            const pr = panel.getBoundingClientRect(), br = body.getBoundingClientRect();
+            const w = Math.max(minW, Math.min(window.innerWidth - pr.left - 6, drag.w + e.clientX - drag.x));
+            const h = Math.max(minH, Math.min(window.innerHeight - br.top - 10, drag.h + e.clientY - drag.y));
+            apply(Math.round(w), Math.round(h));
+        });
+        const end = (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            drag = null;
+            try {
+                // The values just applied (not the measured boxes, which add
+                // borders and padding and would grow on every reload).
+                localStorage.setItem(storageKey, JSON.stringify({
+                    w: Math.round(parseFloat(panel.style.width) || 0),
+                    h: Math.round(parseFloat(body.style.height) || 0),
+                }));
+            } catch { /* ignore */ }
+        };
+        grip.addEventListener('pointerup', end);
+        grip.addEventListener('pointercancel', end);
+        grip.addEventListener('click', (e) => e.stopPropagation());
+        grip.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            panel.style.width = '';
+            body.style.height = '';
+            body.style.maxHeight = '';
+            try { localStorage.removeItem(storageKey); } catch { /* ignore */ }
+        });
+    }
+
+    // The 3D Courtroom settings can leave the Controls Panel for a window of
+    // their own (draggable, resizable, foldable) and dock back. The section's
+    // elements move, so everything wired to them keeps working.
+    function wireCourtroom3dDetach(fxSection) {
+        const row = fxSection.querySelector('#dgn-fx-3d-row');
+        const slot = fxSection.querySelector('#dgn-fx-3d-dock-slot');
+        const detachBtn = row?.querySelector('#dgn-fx-3d-detach');
+        if (!row || !slot || !detachBtn) return;
+        const icon = detachBtn.querySelector('.dgn-fx-3d-detach-icon');
+
+        const isDetached = () => !!document.getElementById('dangan-3d-window')?.contains(row);
+        const remember = (on) => { try { localStorage.setItem(COURT3D_DETACHED_KEY, on ? '1' : '0'); } catch { /* ignore */ } };
+        const label = (on) => {
+            if (icon) icon.textContent = on ? '⇲' : '⧉';
+            detachBtn.title = on ? 'Put back in the Controls Panel' : 'Pop out into its own window';
+        };
+
+        function detach() {
+            if (isDetached()) return;
+            document.getElementById('dangan-3d-window')?.remove();
+            const win = document.createElement('div');
+            win.id = 'dangan-3d-window';
+            win.className = 'dgn-side-panel dgn-float-panel';
+            win.innerHTML = `
+                <button type="button" class="dgn-side-panel-header" aria-expanded="true">
+                    <span>3D COURTROOM</span><span class="dgn-side-panel-chev" aria-hidden="true">▾</span>
+                </button>
+                <div class="dgn-fx-section dgn-float-body"></div>`;
+            const body = win.querySelector('.dgn-float-body');
+            body.appendChild(row);
+            document.body.appendChild(win);
+            makeSidePanelDraggable(win, COURT3D_WINDOW_POS_KEY, () => {
+                const collapsed = win.classList.toggle('collapsed');
+                win.querySelector('.dgn-side-panel-header')?.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            });
+            makePanelResizable(win, body, COURT3D_WINDOW_SIZE_KEY, { minW: 240, minH: 140 });
+            slot.hidden = false;
+            label(true);
+            remember(true);
+        }
+
+        function dock() {
+            const win = document.getElementById('dangan-3d-window');
+            slot.parentNode.insertBefore(row, slot.nextSibling);
+            win?.remove();
+            slot.hidden = true;
+            label(false);
+            remember(false);
+        }
+
+        detachBtn.addEventListener('click', () => (isDetached() ? dock() : detach()));
+        slot.querySelector('#dgn-fx-3d-dock-here')?.addEventListener('click', dock);
+
+        let startDetached = false;
+        try { startDetached = localStorage.getItem(COURT3D_DETACHED_KEY) === '1'; } catch { /* ignore */ }
+        if (startDetached) detach();
+    }
+
     function showPreDebateNotification() {
         if (document.getElementById('dangan-trial-pre-debate-notif')) return;
 
@@ -2253,6 +2845,11 @@ ${historyText}
                         </div>
                         <div class="dgn-suspects-grid dangan-context-suspects"></div>
                     </div>
+                    ${isGroupChat() ? `
+                    <div class="dgn-trial-section dgn-trial-section--speak">
+                        <h3 class="dgn-trial-section-title dgn-speak-toggle" role="button" tabindex="0" aria-expanded="true" title="Show or hide the Speak row">Speak <span class="dgn-speak-chev" aria-hidden="true">▾</span></h3>
+                        <div id="dangan-speak-grid" class="dgn-speak-grid" role="group" aria-label="Make a character reply"></div>
+                    </div>` : ''}
                     <div class="dgn-trial-section dgn-trial-section--controls">
                         <h3 class="dgn-trial-section-title">Controls</h3>
                         <div class="dgn-controls-loading" aria-live="polite" aria-label="Loading controls">
@@ -2265,17 +2862,24 @@ ${historyText}
                             <button id="dangan-start-rebuttal-btn" class="dangan-trial-start-btn" style="display:none">Start Rebuttal Showdown</button>
                             <button id="dangan-start-scrum-btn"    class="dangan-trial-start-btn" style="display:none">Start Scrum Debate</button>
                             <button id="dangan-start-mindmine-btn" class="dangan-trial-start-btn" style="display:none">Start Mind Mine</button>
+                            <button id="dangan-start-logicdive-btn" class="dangan-trial-start-btn" style="display:none">Start Logic Dive</button>
+                            <button id="dangan-start-psychetaxi-btn" class="dangan-trial-start-btn" style="display:none">Start Psyche Taxi</button>
                             <button id="dangan-start-aa-btn"      class="dangan-trial-start-btn" style="display:none">Start Argument Armament</button>
                             <button id="dangan-start-qtime-btn"    class="dangan-trial-start-btn" style="display:none">Start Question Time</button>
                             <button id="dangan-start-qtruth-btn"   class="dangan-trial-start-btn" style="display:none">Start Question Truth</button>
                             <button id="dangan-start-interject-btn"  class="dangan-trial-start-btn" style="display:none">Trigger an Interjection</button>
                             <button id="dangan-start-choosing-btn"   class="dangan-trial-start-btn" style="display:none">Start Choosing Time</button>
+                            <button id="dangan-start-closing-btn"    class="dangan-trial-start-btn" style="display:none">Start Closing Argument</button>
                             <button id="dangan-start-voting-btn"     class="dangan-trial-start-btn" style="display:none">Start Voting Time</button>
                             <button id="dangan-start-punishment-btn" class="dangan-trial-start-btn" style="display:none">Start Punishment Time</button>
                             <button id="dangan-start-showcg-btn"     class="dangan-trial-start-btn" style="display:none">Show CG</button>
                         </div>
                         <div class="dgn-controls-footer">
                             <button id="dangan-load-truth-bullets-btn" class="dangan-trial-start-btn dgn-controls-footer-btn" style="display:none" type="button" aria-label="Load Truth Bullets">Load Truth Bullets</button>
+                            <div class="dgn-controls-exit">
+                                <button id="dangan-suspend-trial-btn" class="dgn-controls-footer-btn" type="button" title="Step out of the trial. Resume it later from Begin Class Trial.">Suspend Trial</button>
+                                <button id="dangan-leave-trial-btn" class="dgn-controls-footer-btn" type="button" title="End the trial and clear its progress.">Leave Trial</button>
+                            </div>
                         </div>
                     </div>
                     ${isGroupChat() ? `
@@ -2296,20 +2900,9 @@ ${historyText}
         `;
         document.body.appendChild(notification);
 
-        // Trial panel is non-draggable — it locks to the top-right corner via CSS.
-        // Clear any stale inline position that a previous draggable session may
-        // have written so the CSS top:0/right:0 takes effect cleanly.
-        notification.style.left = '';
-        notification.style.top = '';
-        notification.style.right = '';
-        notification.style.bottom = '';
-
-        // Collapse / expand toggle — click anywhere on the header, but
-        // suppress when the user is mid-drag (drag.js fires no click).
-        const headerEl = notification.querySelector('.dgn-side-panel-header');
-        headerEl.addEventListener('click', () => {
-            notification.classList.toggle('collapsed');
-        });
+        // Sits in the top-right corner (CSS) until the user drags its header;
+        // a click on the header collapses / expands it.
+        makeSidePanelDraggable(notification, TRIAL_PANEL_POS_KEY, () => notification.classList.toggle('collapsed'));
 
         function renderSeatingList(plan) {
             const listEl = notification.querySelector('#dangan-seating-plan-list');
@@ -2323,7 +2916,7 @@ ${historyText}
             let displayPlan = (gcpSlots.length
                 ? gcpSlots.map(s => s.name)
                 : (plan ? [...plan] : []))
-                .filter(n => !isMonokuma(n));
+                .filter(n => !isNonPlayer(n));
             const playerName = getPlayerName();
             if (playerName && !displayPlan.some(n => normalizeSeatName(n) === normalizeSeatName(playerName))) {
                 displayPlan.push(playerName);
@@ -2347,7 +2940,7 @@ ${historyText}
         if (isGroupChat()) {
             async function buildFreshPlan() {
                 silencedSeats.clear();
-                const allMembers = getChatCardMembers().map(m => m.name).filter(Boolean);
+                const allMembers = getChatCardMembers().map(m => m.name).filter(Boolean).filter(n => !isNonPlayer(n));
                 const seated = [];
                 for (const name of allMembers) {
                     if (isCharacterMuted(name)) {
@@ -2391,20 +2984,121 @@ ${historyText}
             };
         }
 
+        // SPEAK: one click makes that character reply, instead of opening the
+        // SillyTavern group panel and pressing their talk button. Living,
+        // unmuted classmates, then the hosts (Monokuma first); the first chip
+        // lets the chat pick. The header folds the row away.
+        let speakRenderer = null;
+        let onReplyBusy = null;
+        const speakGrid = notification.querySelector('#dangan-speak-grid');
+        if (speakGrid) {
+            const speakSection = speakGrid.closest('.dgn-trial-section--speak');
+            const speakToggle = speakSection.querySelector('.dgn-speak-toggle');
+            const SPEAK_FOLD_KEY = 'dangan-speak-collapsed';
+            const setSpeakFolded = (folded, save = true) => {
+                speakSection.classList.toggle('is-collapsed', folded);
+                speakToggle.setAttribute('aria-expanded', String(!folded));
+                if (save) { try { localStorage.setItem(SPEAK_FOLD_KEY, folded ? '1' : '0'); } catch { /* private mode */ } }
+                fitTrialPanel();
+            };
+            let folded = false;
+            try { folded = localStorage.getItem(SPEAK_FOLD_KEY) === '1'; } catch { /* private mode */ }
+            setSpeakFolded(folded, false);
+            speakToggle.addEventListener('click', () => setSpeakFolded(!speakSection.classList.contains('is-collapsed')));
+            speakToggle.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                setSpeakFolded(!speakSection.classList.contains('is-collapsed'));
+            });
+
+            const playerKey = normalizeSeatName(getPlayerName() || '');
+            // Hosts that are members of this group (they sit muted until called;
+            // a trigger by name drafts them). When the group can't be read,
+            // every host is offered.
+            const groupHostNames = () => {
+                let hosts = [];
+                try { hosts = getHostNames?.() || []; } catch { return []; }
+                if (!hosts.length) return [];
+                let members = null;
+                try { members = getGroupChatMemberNames(); } catch { members = null; }
+                const ctx = window.SillyTavern?.getContext?.();
+                const group = (ctx?.groups || []).find((g) => String(g?.id) === String(ctx?.groupId));
+                if (group && Array.isArray(group.members)) {
+                    const chars = Array.isArray(ctx.characters) ? ctx.characters : [];
+                    members = [...(members || []), ...group.members.map((a) => chars.find((c) => c?.avatar === a)?.name).filter(Boolean)];
+                }
+                const have = members ? new Set(members.map(normalizeSeatName)) : null;
+                const seen = new Set();
+                const out = hosts.filter((n) => {
+                    const key = normalizeSeatName(n);
+                    if (!key || seen.has(key) || (have && !have.has(key))) return false;
+                    seen.add(key);
+                    return true;
+                });
+                return out.sort((a, b) => Number(isMonokuma(b)) - Number(isMonokuma(a)));
+            };
+            const renderSpeak = () => {
+                const names = [];
+                for (const m of getChatCardMembers()) {
+                    const n = m?.name;
+                    if (!n || isNonPlayer(n) || isCharacterDead(n) || isCharacterMuted(n)) continue;
+                    if (playerKey && normalizeSeatName(n) === playerKey) continue;
+                    if (!names.some((x) => normalizeSeatName(x) === normalizeSeatName(n))) names.push(n);
+                }
+                const hosts = groupHostNames();
+                const speaker = gcpSlots.length ? gcpSlots[Math.round(gcpCurrentFloat)]?.name : '';
+                speakGrid.replaceChildren();
+                const add = (label, name, title, extra = '') => {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = `dgn-speak-chip${extra}`;
+                    b.textContent = label;
+                    b.title = title;
+                    if (name && speaker && normalizeSeatName(name) === normalizeSeatName(speaker)) b.classList.add('is-speaker');
+                    b.addEventListener('click', () => { if (!speakGrid.classList.contains('busy')) onForceReply?.(name); });
+                    speakGrid.appendChild(b);
+                };
+                add('Anyone', null, 'Let the chat pick who replies next', ' is-any');
+                for (const n of names) add(((n.split(' ')[0] || n)).substring(0, 12), n, `Make ${n} reply`);
+                for (const n of hosts) add(((n.split(' ')[0] || n)).substring(0, 12), n, `Make ${n} speak`, ' is-host');
+                speakGrid.classList.toggle('is-empty', !names.length && !hosts.length);
+            };
+            speakRenderer = renderSpeak;
+            gcpSeatingListRenderers.add(renderSpeak);
+            renderSpeak();
+            // Locked while a reply is being written (index.js says when).
+            onReplyBusy = (e) => speakGrid.classList.toggle('busy', !!e.detail?.busy);
+            document.addEventListener('dangan-reply-busy', onReplyBusy);
+            speakGrid.classList.toggle('busy', !!window.__danganReplyBusy);
+        }
+
         // Clear the live seating renderer when the panel is removed
         const notifObserver = new MutationObserver(() => {
             if (!document.body.contains(notification)) {
                 if (seatingRenderer) gcpSeatingListRenderers.delete(seatingRenderer);
+                if (speakRenderer) gcpSeatingListRenderers.delete(speakRenderer);
+                if (onReplyBusy) document.removeEventListener('dangan-reply-busy', onReplyBusy);
                 notifObserver.disconnect();
             }
         });
         notifObserver.observe(document.body, { childList: true, subtree: true });
 
-        // Show debate buttons after 5 seconds
-        setTimeout(() => {
-            notification.querySelectorAll('.dangan-trial-start-btn').forEach(btn => btn.style.display = 'block');
+        // After the verdict (Phase N) the panel offers Punishment Time only.
+        if (currentState === TrialPhases.POST_VERDICT) {
+            notification.classList.add('dgn-trial-panel--verdict');
+            const label = notification.querySelector('.dangan-trial-topic-label');
+            if (label) label.textContent = 'AFTER THE VERDICT';
+            const pb = notification.querySelector('#dangan-start-punishment-btn');
+            if (pb) { pb.style.display = 'block'; pb.textContent = 'PUNISHMENT TIME'; }
             notification.querySelector('.dgn-trial-section--controls')?.classList.add('loaded');
-        }, 5000);
+        } else {
+            // Show debate buttons after 5 seconds
+            setTimeout(() => {
+                if (currentState === TrialPhases.POST_VERDICT) return;
+                notification.querySelectorAll('.dangan-trial-start-btn').forEach(btn => btn.style.display = 'block');
+                notification.querySelector('.dgn-trial-section--controls')?.classList.add('loaded');
+            }, 5000);
+        }
 
         notification.querySelector('#dangan-start-nonstop-btn').onclick = () => {
             notification.remove();
@@ -2413,16 +3107,17 @@ ${historyText}
         notification.querySelector('#dangan-load-truth-bullets-btn').onclick = () => {
             showTruthBulletLoadoutModal();
         };
+        notification.querySelector('#dangan-suspend-trial-btn').onclick = () => {
+            void onSuspendRequest?.();
+        };
+        notification.querySelector('#dangan-leave-trial-btn').onclick = () => {
+            void onLeaveRequest?.();
+        };
         notification.querySelector('#dangan-start-mpdebate-btn').onclick = () => {
             notification.remove();
             void startMassPanicDebateGenerated();
         };
         notification.querySelector('#dangan-start-hangman-btn').onclick = () => {
-            // #region debug-point E:hangman-button
-            reportFullscreenOverlayDebug("E", "trialManager.js:#dangan-start-hangman-btn", "Clicked Hangman's Gambit trial-panel button", {
-                hasCallback: typeof onStartHangmansGambit === "function",
-            });
-            // #endregion
             notification.remove();
             onStartHangmansGambit?.();
         };
@@ -2446,30 +3141,25 @@ ${historyText}
             const opponentName = _last ? String(_last.name || '').trim() || null : null;
             onStartRebuttalShowdown?.({ opponentName, playerName: getPlayerName() });
         };
+        notification.querySelector('#dangan-start-closing-btn').onclick = () => {
+            notification.remove();
+            onStartClosingArgument?.();
+        };
         notification.querySelector('#dangan-start-voting-btn').onclick = () => {
             notification.remove();
             onStartVotingTime?.();
         };
         notification.querySelector('#dangan-start-punishment-btn').onclick = () => {
             notification.remove();
-            const speakerName = gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? null;
-            onStartPunishmentTime?.({ characterName: speakerName });
+            const verdict = currentState === TrialPhases.POST_VERDICT ? getPostVerdict() : null;
+            const speakerName = verdict?.blackened || (gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? null);
+            onStartPunishmentTime?.({ characterName: speakerName, afterVerdict: !!verdict });
         };
         notification.querySelector('#dangan-start-qtime-btn').onclick = () => {
-            // #region debug-point E:qtime-button
-            reportFullscreenOverlayDebug("E", "trialManager.js:#dangan-start-qtime-btn", "Clicked Question Time trial-panel button", {
-                hasCallback: typeof onStartQuestionTime === "function",
-            });
-            // #endregion
             notification.remove();
             onStartQuestionTime?.();
         };
         notification.querySelector('#dangan-start-qtruth-btn').onclick = () => {
-            // #region debug-point E:qtruth-button
-            reportFullscreenOverlayDebug("E", "trialManager.js:#dangan-start-qtruth-btn", "Clicked Question Truth trial-panel button", {
-                hasCallback: typeof onStartQuestionTruth === "function",
-            });
-            // #endregion
             notification.remove();
             onStartQuestionTruth?.();
         };
@@ -2480,6 +3170,14 @@ ${historyText}
         notification.querySelector('#dangan-start-mindmine-btn').onclick = () => {
             notification.remove();
             onStartMindMine?.();
+        };
+        notification.querySelector('#dangan-start-logicdive-btn').onclick = () => {
+            notification.remove();
+            onStartLogicDive?.();
+        };
+        notification.querySelector('#dangan-start-psychetaxi-btn').onclick = () => {
+            notification.remove();
+            onStartPsycheTaxi?.();
         };
         notification.querySelector('#dangan-start-choosing-btn').onclick = async () => {
             notification.remove();
@@ -2780,7 +3478,7 @@ ${historyText}
                 onProgress: (frac) => loadingEl?.setProgress?.(frac),
             });
             if (Array.isArray(sections) && sections.length > 0) {
-                const lines = sections.map(s => ({ text: s.statement, speaker: s.speakerName, whiteNoise: s.whiteNoise }));
+                const lines = sections.map(s => ({ text: s.statement, speaker: s.speakerName, whiteNoise: s.whiteNoise, planRole: s.planRole }));
                 // Hide the loader *before* the tutorial prompt — it uses the
                 // max z-index and would cover Yes/No until finally ran.
                 loadingEl?.hide?.();
@@ -2808,6 +3506,7 @@ ${historyText}
                 loadingEl?.hide?.();
                 await promptMinigameTutorial("massPanicDebate");
                 mpdScenarios = parseMpdScenarios(scenarios);
+                await prepareDebateSolution('mpd');
                 setState(TrialPhases.MASS_PANIC_DEBATE);
             } else {
                 console.warn('[Dangan][Trial] MPD generation returned empty scenarios.');
@@ -2819,30 +3518,42 @@ ${historyText}
         }
     }
 
-    async function debugStartNonStopDebateWithLines(lines) {
+    // Living characters who can speak in a debate (no hosts, dead, missing or silenced).
+    function getDebateSpeakerPool() {
+        return getChatCardMembers().map(s => s.name).filter(Boolean)
+            .filter(n => !isCharacterDead(n) && !isCharacterMissing(n) && !isSilenced(n) && !isNonPlayer(n));
+    }
+
+    // `ignoreRules`: the test commands. This debate runs without the
+    // Danganronpa-like rules (no answer is decided, any bullet works).
+    async function debugStartNonStopDebateWithLines(lines, { ignoreRules = false } = {}) {
         const list = Array.isArray(lines) ? lines.map(l => {
             if (l && typeof l === 'object') {
                 return {
                     text: String(l.text || '').trim(),
                     speaker: String(l.speaker || '').trim(),
                     whiteNoise: normalizeWhiteNoise(l.whiteNoise),
+                    // Optional explicit expression; otherwise guessed from the text.
+                    emotion: String(l.emotion || '').trim().toLowerCase(),
+                    planRole: l.planRole || null,
                 };
             }
-            return { text: String(l || '').trim(), speaker: '', whiteNoise: null };
+            return { text: String(l || '').trim(), speaker: '', whiteNoise: null, emotion: '', planRole: null };
         }).filter(e => e.text) : [];
         if (!list.length) return false;
 
         await promptMinigameTutorial("nonStopDebate");
 
-        const speakers = getChatCardMembers().map(s => s.name).filter(Boolean).filter(n => !isCharacterDead(n) && !isCharacterMissing(n) && !isSilenced(n) && !isMonokuma(n));
+        const speakers = getDebateSpeakerPool();
         const speakerPool = speakers.length ? speakers : ['???'];
 
+        debateHistoryBeforeDebate = [...persistentDebateHistory];
         persistentDebateHistory = [];
         debateSeatingPlan = null;
         currentDebateSections = Math.min(24, Math.max(1, list.length));
-        preparedDebateSections = list.slice(0, currentDebateSections).map(({ text, speaker, whiteNoise }) => {
+        preparedDebateSections = list.slice(0, currentDebateSections).map(({ text, speaker, whiteNoise, emotion, planRole }) => {
             // If an explicit speaker is dead or is Monokuma, pick a living one instead
-            const speakerName = (speaker && !isCharacterDead(speaker) && !isCharacterMissing(speaker) && !isMonokuma(speaker))
+            const speakerName = (speaker && !isCharacterDead(speaker) && !isCharacterMissing(speaker) && !isNonPlayer(speaker))
                 ? speaker
                 : speakerPool[Math.floor(Math.random() * speakerPool.length)];
             const isAgree  = /\(\([^)]+\)\)/.test(text);
@@ -2855,11 +3566,16 @@ ${historyText}
 
             const parts = splitStatementIntoParts(normalized).map(p => ({
                 ...p,
-                emotion: inferEmotionFromText(p.text),
+                emotion: emotion || inferEmotionFromText(p.text),
             }));
-            return { speakerName, statement: normalized, parts, whiteNoise: whiteNoise || null };
+            return { speakerName, statement: normalized, parts, whiteNoise: whiteNoise || null, planRole: planRole || null };
         });
 
+        // Set right where it's consulted (and every time), so a cancelled
+        // start can't leave it on for the next real debate.
+        canonOffForTest = !!ignoreRules;
+        await prepareDebateSolution('nsd');
+        void prepareLoopAsides();
         setState(TrialPhases.NON_STOP_DEBATE);
         return true;
     }
@@ -3070,7 +3786,9 @@ ${historyText}
     }
 
     function portraitSlotHeightPx(name) {
-        const cm = getCharacterHeightCm(name);
+        // Outside trials a host with no height on their card is mascot-sized.
+        const cm = getCharacterHeightCm(name)
+            || (!trialActive && isHostCharacter?.(name) ? 90 : null);
         if (!cm) return BASE_PORTRAIT_PX;
         const scale = Math.min(1.45, Math.max(0.55, cm / AVG_HEIGHT_CM));
         return Math.round(BASE_PORTRAIT_PX * scale);
@@ -3095,12 +3813,13 @@ ${historyText}
         if (!debateOverlay || !debateSeatingPlan?.length) return null;
         if (typeof getSpriteUrl !== 'function') return null;
 
-        const SPEED       = 880;                                // px/s
+        // A little variety per debate: parade speed and cylinder warp.
+        const SPEED       = Math.round(700 + Math.random() * 500); // px/s
         const CHAR_SLOT_W = Math.round(window.innerWidth / 3); // matches main-view portrait spacing
         const SPAWN_SECS  = (CHAR_SLOT_W + 180) / SPEED;       // seconds between spawns (+180px gap)
         // Left edge of the screen's center slot — where the target must rest
         const TARGET_X    = CHAR_SLOT_W;                       // == innerWidth/3
-        const MAX_ROT_DEG = 45;                                // cylinder warp max angle at screen edges
+        const MAX_ROT_DEG = 32 + Math.random() * 22;           // cylinder warp max angle at screen edges
         const W2          = window.innerWidth / 2;
 
         // Returns the full CSS transform string for a slot at position x
@@ -3114,7 +3833,7 @@ ${historyText}
         // Resolve the first speaker so the parade can decelerate onto them
         let targetName;
         if (currentState === TrialPhases.MASS_PANIC_DEBATE) {
-            // Try centre-column speaker; fall back to seating plan index 1 (mirrors updateMpdPortraits)
+            // Try centre-column speaker; fall back to seating plan index 1 (first panel speaker)
             targetName = String(mpdScenarios?.[0]?.texts?.[1]?.speaker || '').trim() || null;
             if (!targetName && debateSeatingPlan?.length) {
                 const living = debateSeatingPlan.filter(n => !isCharacterDead(n) && !isSilenced(n));
@@ -3507,24 +4226,31 @@ ${historyText}
         return ctx?.name1 || ctx?.user_name || ctx?.userName || ctx?.personaName || null;
     }
 
-    function showMonokumaOverlay(emo) {
-        let overlay = document.getElementById('dangan-monokuma-overlay');
-        if (!overlay) {
-            overlay = document.createElement('div');
-            overlay.id = 'dangan-monokuma-overlay';
-            const img = document.createElement('img');
-            img.alt = 'Monokuma';
-            overlay.appendChild(img);
-            document.body.appendChild(overlay);
-            void overlay.offsetWidth; // flush so opacity:0 is committed before transition fires
-        }
+    // `smooth`: the camera turns to the throne (the focus controls) instead
+    // of cutting there.
+    function showMonokumaOverlay(emo, { smooth = false } = {}) {
+        const overlay = ensureMonokumaOverlay();
         const img = overlay.querySelector('img');
         if (img) {
             getCharSpriteUrl('Monokuma', emo || 'neutral')
                 .then(url => { if (url && img) img.src = url; })
                 .catch(() => {});
         }
-        if (trialActive) applyCamShot(overlay, gcpBgLoopEl);
+        // 3D: he's on the throne at the back of the room (his sprite reaches
+        // the billboard through the overlay img); 2D: the centred overlay.
+        // Only frame him when he starts talking: every VN render (streaming
+        // included) comes through here, and re-shooting each time restarted
+        // the move (a visible twitch, and wasted work).
+        const alreadyOn = document.body.classList.contains('dangan-mono-speaker');
+        if (alreadyOn) { /* keep the current shot */ }
+        else if (gcp3d && trialActive) {
+            if (smooth && gcp3d.turnTo?.('throne')) { /* turning there */ }
+            else if (!talkMovesOn() || !talkShot(THRONE_ACTOR, 'monokuma')) gcp3d.throne();
+        }
+        else if (trialActive) {
+            if (talkMovesOn()) talkShot2d([overlay, gcpBgLoopEl], 'monokuma', THRONE_ACTOR);
+            else applyCamShot(overlay, gcpBgLoopEl);
+        }
         document.body.classList.add('dangan-mono-speaker');
     }
 
@@ -3718,8 +4444,14 @@ ${historyText}
         // object isn't readable yet.
         const full = getFullGroupMemberNames().filter(n => n && !isAssistantLikeName(n));
         const source = full.length ? full : getChatCardMembers().map(m => m.name);
+        // A trial held in the main chat shares the group with everyone, so seat
+        // only the chosen participants.
+        const roster = trialActive ? (getTrialRoster?.() || []) : [];
+        const rosterKeys = new Set(roster.map(n => normalizeLooseName(n)));
         const members = source
             .filter(Boolean)
+            .filter(n => !rosterKeys.size || rosterKeys.has(normalizeLooseName(n)))
+            .filter(n => !isNonPlayer(n))
             .filter(n => !isCharacterMuted(n) || isCharacterDead(n));
         const playerName = getPlayerName();
         if (playerName && !members.some(n => normalizeLooseName(n) === normalizeLooseName(playerName))) {
@@ -3771,16 +4503,16 @@ ${historyText}
         if (!debateSeatingPlan?.length && isGroupChat()) {
             const isMpd = currentState === TrialPhases.MASS_PANIC_DEBATE;
             const groupMembers = getChatCardMembers().map(m => m.name).filter(Boolean)
-                .filter(n => (!isCharacterMuted(n) || isCharacterDead(n)) && !isMonokuma(n));
+                .filter(n => (!isCharacterMuted(n) || isCharacterDead(n)) && !isNonPlayer(n));
             let speakerNames;
             if (groupMembers.length) {
                 speakerNames = groupMembers;
             } else if (isMpd) {
                 speakerNames = [...new Set(
                     (mpdScenarios || []).flatMap(s => (s.texts || []).map(t => t.speaker)).filter(Boolean)
-                )].filter(n => !isMonokuma(n));
+                )].filter(n => !isNonPlayer(n));
             } else {
-                speakerNames = (preparedDebateSections || []).map(s => s.speakerName).filter(Boolean).filter(n => !isMonokuma(n));
+                speakerNames = (preparedDebateSections || []).map(s => s.speakerName).filter(Boolean).filter(n => !isNonPlayer(n));
             }
             const playerName = getPlayerName();
             if (playerName) speakerNames.push(playerName);
@@ -3899,6 +4631,7 @@ ${historyText}
             : (preparedDebateSections?.timeLimitMs ?? null);
         setDebateTimeLimit(requestedLimit ?? DEBATE_TIMER_MIN_MS);
         debateTimerStartTs = performance.now();
+        beginSegment();
 
         // NSD time-limit timer (bottom-left). Uses Hangman's Gambit font/colors.
         const timerWrap = document.createElement('div');
@@ -3929,6 +4662,7 @@ ${historyText}
         document.body.appendChild(debateOverlay);
         fadeOutChatUI();
         portraitImgEl  = debateOverlay.querySelector('#dangan-trial-portrait-img');
+        gcp3dWatchDebatePortrait();
         portraitLeftEl = debateOverlay.querySelector('#dangan-portrait-left-img');
         portraitRightEl = debateOverlay.querySelector('#dangan-portrait-right-img');
 
@@ -3961,7 +4695,7 @@ ${historyText}
                 col1Name = living[1] || null;
                 col2Name = living[2] || null;
             }
-            // Lock speakers in for the entire debate
+            // Opening speakers (the panels change them as the debate runs)
             mpdColumnSpeakers = [col0Name, col1Name, col2Name];
             applyPortraitHeights(col1Name, col0Name, col2Name);
             const tok = ++portraitToken;
@@ -4048,7 +4782,7 @@ ${historyText}
         };
 
         // Select relevant bullets for this NSD based on section count
-        nsdActiveBullets = getConfiguredDebateBullets();
+        nsdActiveBullets = ensureSolutionBullet(getConfiguredDebateBullets());
         selectedTruthBulletIndex = 0;
 
         // Snapshot equipped skills for this entire debate run (covers both NSD and MPD)
@@ -4092,12 +4826,568 @@ ${historyText}
         });
     }
 
+    // ── Loop-end aside ───────────────────────────────────────────────────
+    // After every full loop of statements the player thinks out loud in a
+    // dialogue box (V3), then the loop restarts with "START!". Toggleable.
+    // The blue tint over a Nonstop Debate (V3). Off: the earlier games' look.
+    function isNsdTintOn() {
+        return extensionSettings?.[extensionName]?.nsdBlueTint !== false;
+    }
+    function applyNsdTint() {
+        document.body.classList.toggle('dangan-nsd-no-tint', !isNsdTintOn());
+    }
+    applyNsdTint();
+
+    function isNsdLoopAsideOn() {
+        return extensionSettings?.[extensionName]?.nsdLoopAside !== false;
+    }
+
+    // ── Scripted lines in the talk-phase box ─────────────────────────────
+    // Lines said during a debate (the loop-end aside, the wrong-shot scene)
+    // go in the same text box as the talk phase (the VN box), on AUTO. With
+    // the VN box off, a stand-in box in the same spot is used.
+    const pickLoopAside = createPicker(LOOP_ASIDE_LINES);
+    const pickWrongReply = createPicker(WRONG_REPLY_LINES);
+    const pickWrongSelf = createPicker(WRONG_SELF_LINES);
+    const pickSilenceReply = createPicker(SILENCE_REPLY_LINES);
+    const pickSilenceSelf = createPicker(SILENCE_SELF_LINES);
+    let aiLoopAsides = [];          // pre-written by the AI for this debate
+
+    function lineSource(key) {
+        return extensionSettings?.[extensionName]?.[key] === 'ai' ? 'ai' : 'generic';
+    }
+
+    // The player's silent thoughts read as *thoughts* in the box, like the
+    // games' inner monologue.
+    function asThought(text) {
+        const line = String(text || '').trim().replace(/^[*"“]+|[*"”]+$/g, '').trim();
+        return line ? `*${line}*` : '';
+    }
+
+    async function sayLine(name, text, { whole = false } = {}) {
+        const line = String(text || '').trim();
+        if (!line) return;
+        // The box appears with the first scripted line (not before it, when it
+        // would still show the last chat reply).
+        document.body.classList.add('dangan-trial-talk');
+        const vnShown = vnModeController?.showAside?.({ name, text: line, auto: true, whole });
+        if (vnShown) { await vnShown; return; }
+        await fallbackAside(name, line);
+    }
+
+    // The stand-in box (VN mode off).
+    function fallbackAside(who, line) {
+        return new Promise((resolve) => {
+            const box = document.createElement('div');
+            box.id = 'dangan-nsd-aside';
+            box.innerHTML = `<div class="nsd-aside-name"></div><div class="nsd-aside-text"></div>`;
+            box.querySelector('.nsd-aside-name').textContent = who || '';
+            const textEl = box.querySelector('.nsd-aside-text');
+            document.body.appendChild(box);
+            let shown = 0, typeTimer = 0, holdTimer = 0, done = false;
+            const finish = () => {
+                if (done) return;
+                done = true;
+                clearInterval(typeTimer); clearTimeout(holdTimer);
+                document.removeEventListener('keydown', onKey, true);
+                box.classList.add('nsd-aside-out');
+                setTimeout(() => box.remove(), 220);
+                resolve();
+            };
+            const armHold = () => { clearTimeout(holdTimer); holdTimer = setTimeout(finish, 2600); };
+            const advance = () => {
+                if (shown < line.length) { shown = line.length; textEl.textContent = line; armHold(); return; }
+                finish();
+            };
+            const onKey = (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault(); e.stopImmediatePropagation();
+                advance();
+            };
+            box.addEventListener('click', advance);
+            document.addEventListener('keydown', onKey, true);
+            typeTimer = setInterval(() => {
+                shown = Math.min(line.length, shown + 2);
+                textEl.textContent = line.slice(0, shown);
+                if (shown >= line.length) { clearInterval(typeTimer); armHold(); }
+            }, 30);
+        });
+    }
+
+    // Show the talk box over the debate (and keep the Status bar up).
+    let cutsceneDepth = 0;
+    function beginCutscene() {
+        if (cutsceneDepth++ === 0) document.body.classList.add('dangan-trial-cutscene');
+    }
+    function endCutscene() {
+        if (cutsceneDepth > 0 && --cutsceneDepth === 0) {
+            document.body.classList.remove('dangan-trial-cutscene', 'dangan-trial-talk');
+            // Put the chat's own line back in the box (asides left theirs up).
+            try { vnModeController?.refresh?.(); } catch { /* ignore */ }
+        }
+    }
+
+    function playerDisplayName() {
+        const ctx = window.SillyTavern?.getContext?.();
+        return getPlayerName() || ctx?.name1 || 'You';
+    }
+
+    // Scene shots: a quick swoop along the ring onto the speaker's standard
+    // dialogue framing (centred, right size), then the built-in idle drift.
+    // `hard` cuts straight there instead (the cut back to you).
+    function sceneCut(actor, { hard = false } = {}) {
+        if (!gcp3d || gcp3d.panelsActive?.() || !actor) return false;
+        if (hard) return gcp3d.cut(actor) !== false;
+        return gcp3d.swoop(actor, { duration: 480 }) !== false;
+    }
+
+    function playerActorName() {
+        return gcpSlots.find(s => s.isPlayer)?.name ?? (gcp3d ? gcp3dActorName(getPlayerName() || '') : null) ?? null;
+    }
+
+    function cutToPlayer() {
+        if (!gcp3d || gcp3d.panelsActive?.()) return;
+        const actor = playerActorName();
+        if (!actor || !sceneCut(actor, { hard: true })) gcp3d.wide(0);
+    }
+
+    // ── Pull-in to the player ────────────────────────────────────────────
+    // V3, after the Closing Argument (and here also after a debate or a
+    // showdown is won): out of black, a dark blurred wide from very high
+    // across the ring that pushes in and settles on the player. The 3D
+    // courtroom plays the "pullIn" move (a user move tagged so wins); the
+    // 2D stage pans to the player and scales in. Resolves when it's done.
+    let pullInPending = false;
+    let pullInToken = 0;
+    // While it plays, a new chat line mustn't re-frame the camera (talkShot).
+    let pullInUntil = 0;
+    function pullInShotOn() {
+        return extensionSettings?.[extensionName]?.pullInShot !== false;
+    }
+    function playPullInToPlayer({ force = false, fromBlack = true } = {}) {
+        if (!force && !pullInShotOn()) return Promise.resolve(false);
+        if (!gcpStage || !gcpSlots.length) return Promise.resolve(false);
+        const token = ++pullInToken;
+        const reduced = !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        const actor = playerActorName();
+        const idx = gcpSlots.findIndex(s => s.isPlayer);
+        let duration = 1600;
+        if (gcp3d && !gcp3d.panelsActive?.()) {
+            const spec = pickCameraMove('pullIn') || builtinMove('pullInPlayer');
+            const handle = !reduced && actor ? gcp3d.playMove(spec, { target: actor }) : null;
+            if (handle) duration = Math.max(1200, handle.duration);
+            else cutToPlayer();
+        } else if (idx >= 0) {
+            gcpCurrentFloat = idx;
+            gcpPositionSlots(idx);
+            gcpPanBackground(idx, false);
+            if (!reduced) {
+                duration = 3600;
+                const ease = 'cubic-bezier(.45,.05,.25,1)';
+                try {
+                    gcpStage.animate([
+                        { transform: 'scale(0.78) translateY(-6%)' },
+                        { transform: 'scale(1) translateY(0)' },
+                    ], { duration, easing: ease });
+                    // The background follows at half strength.
+                    gcpBgLoopEl?.animate([{ transform: 'scale(0.89)' }, { transform: 'scale(1)' }], { duration, easing: ease });
+                } catch { /* ignore */ }
+            }
+        }
+        pullInUntil = performance.now() + (reduced ? 300 : duration) + 200;
+        if (!reduced) {
+            // The stage (2D sprites) and the background (the 3D courtroom's
+            // canvas lives there) come out of the dark and the blur together.
+            for (const el of [gcpStage, gcpBgLoopEl]) {
+                try {
+                    el?.animate([
+                        { filter: 'blur(9px) brightness(0.35)' },
+                        { filter: 'blur(4px) brightness(0.6)', offset: 0.35 },
+                        { filter: 'none' },
+                    ], { duration: Math.min(2600, duration), easing: 'ease-out' });
+                } catch { /* ignore */ }
+            }
+        }
+        if (fromBlack) {
+            const black = document.createElement('div');
+            black.className = 'dangan-pullin-black';
+            document.body.appendChild(black);
+            const fade = reduced ? 300 : 1300;
+            try {
+                black.animate([{ opacity: 1 }, { opacity: 0 }], { duration: fade, easing: 'ease-in', fill: 'forwards' })
+                    .finished.then(() => black.remove(), () => black.remove());
+            } catch { black.remove(); }
+            setTimeout(() => black.remove(), fade + 200);
+        }
+        return new Promise((resolve) => {
+            setTimeout(() => resolve(token === pullInToken), reduced ? 300 : duration);
+        });
+    }
+
+    // ── Expressions in scenes ────────────────────────────────────────────
+    // Swap someone's sprite (3D actor texture, or the 2D debate portrait) for
+    // a scene; the first label that resolves wins. restoreCastExpressions()
+    // puts the 3D cast back afterwards.
+    async function resolveSprite(name, labels) {
+        for (const l of labels) {
+            if (!l) continue;
+            const url = await getCharSpriteUrl(name, l).catch(() => null);
+            if (url) return { url, label: l };
+        }
+        return null;
+    }
+    // Actors whose texture a scene swapped → the url they had before, so the
+    // restore puts back exactly those (not every actor's talk-phase sprite,
+    // which mid-debate undid the debate portraits and re-decoded the cast).
+    const sceneTextureBackup = new Map();
+    let castExpressionToken = 0;
+    async function setCastExpression(name, labels) {
+        if (!name) return false;
+        const token = castExpressionToken;
+        const hit = await resolveSprite(name, labels);
+        if (!hit || token !== castExpressionToken) return false;   // the scene already ended
+        try { hit.url = new URL(hit.url, location.href).href; } catch { /* keep */ }
+        if (gcp3d) {
+            const actor = gcp3dActorName(name) || (normalizeSeatName(name) === normalizeSeatName(getPlayerName() || '') ? playerActorName() : null);
+            if (actor) {
+                if (!sceneTextureBackup.has(actor)) sceneTextureBackup.set(actor, gcp3d.getActorTexture?.(actor) ?? null);
+                gcp3d.setActorTexture(actor, hit.url);
+            }
+            return true;
+        }
+        if (currentState === TrialPhases.NON_STOP_DEBATE) { void updateDebatePortraits(name, hit.label); return true; }
+        // 2D courtroom: swap the seat's sprite (put back by restoreCastExpressions).
+        const key = normalizeSeatName(name);
+        const slot = gcpSlots.find(sl => normalizeSeatName(sl.name) === key)
+            || (key === normalizeSeatName(getPlayerName() || '') ? gcpSlots.find(sl => sl.isPlayer) : null);
+        if (slot?.img && !slot.isDead) {
+            if (!slotImgBackup.has(slot)) slotImgBackup.set(slot, slot.img.getAttribute('src'));
+            slot.img.src = hit.url;
+        }
+        return true;
+    }
+    const slotImgBackup = new Map();   // 2D seat → its src before a scene's expression
+    function restoreCastExpressions() {
+        castExpressionToken++;
+        for (const [slot, src] of slotImgBackup) {
+            try { if (src) slot.img.src = src; else slot.img.removeAttribute('src'); } catch { /* slot gone */ }
+        }
+        slotImgBackup.clear();
+        if (!gcp3d) { sceneTextureBackup.clear(); return; }
+        for (const [actor, url] of sceneTextureBackup) {
+            if (url == null) continue;
+            try { gcp3d.setActorTexture(actor, url); } catch { /* ignore */ }
+        }
+        sceneTextureBackup.clear();
+    }
+
+    // Wipe the debate's text off the screen before a scene cuts away (3D
+    // phrases are in the WebGL canvas, so the cutscene CSS can't hide them).
+    function clearDebateStage({ animate = true } = {}) {
+        clearAllWhiteNoise();
+        hideVPoint();
+        try { statementAnimation?.cancel?.(); } catch { /* ignore */ }
+        statementAnimation = null;
+        statementEl?.remove();
+        statementEl = null;
+        currentWeakPointInfo = null;
+        try { nsdText3d?.clearAll?.({ animate }); } catch { /* ignore */ }
+        if (currentState === TrialPhases.MASS_PANIC_DEBATE) {
+            for (let col = 0; col < 3; col++) {
+                try { mpdColAnims[col]?.cancel?.(); } catch { /* ignore */ }
+                mpdColAnims[col] = null;
+                mpdColEls[col]?.remove?.();
+                mpdColEls[col] = null;
+                try { mpdText3d?.[col]?.clearAll?.({ animate }); } catch { /* ignore */ }
+            }
+            mpdWeakPointEl = null;
+        }
+    }
+    function thinkingLabels() {
+        const want = String(extensionSettings?.[extensionName]?.playerThinkingSprite || '').trim().toLowerCase();
+        return [want, 'thinking', 'curiosity', 'neutral'];
+    }
+    const CONFUSED_LABELS = ['confusion', 'confused', 'surprise', 'neutral'];
+
+    // AI-written loop asides, prepared in the background as a debate starts.
+    async function prepareLoopAsides() {
+        aiLoopAsides = [];
+        if (lineSource('loopAsideLines') !== 'ai') return;
+        const statements = (preparedDebateSections || [])
+            .map(sec => `${sec.speakerName}: ${stripSurroundingQuotes(String(sec.statement || '')).replace(/\[\[|\]\]|\(\(|\)\)/g, '')}`)
+            .join('\n');
+        const evidence = evidenceForPrompt().map(b => b.title).join(', ');
+        const who = playerDisplayName();
+        const prompt = `You are ${who}, the protagonist of a Danganronpa class trial, thinking to yourself during a Non-Stop Debate that just finished one full loop without you finding the contradiction.
+Write 3 different short inner lines (one sentence each, under 20 words), in character, like "There's definitely a contradiction in one of those statements...". Refer to the debate's topic or your evidence where natural, but never reveal the answer.
+
+THE DEBATE:
+${statements || 'NONE'}
+
+YOUR EVIDENCE: ${evidence || 'NONE'}
+
+Reply with ONLY JSON: {"lines": ["...", "...", "..."]}`;
+        try {
+            const out = await generateDebateWithConfiguredSource(getNsdLineSource(), prompt, { maxTokens: 200, temperature: 0.85 }, 'nsdLineSource');
+            aiLoopAsides = parseLoopAsides(out);
+        } catch (err) {
+            console.warn('[Dangan][Trial] loop asides failed:', err);
+        }
+    }
+
+    function playNsdLoopAside() {
+        return (async () => {
+            nsdAsidePlaying = true;
+            nsdIntroPlaying = true; // no shots while the box is up
+            clearDebateStage();
+            document.body.classList.add('dangan-nsd-aside');
+            beginCutscene();
+            cutToPlayer();
+            void setCastExpression(getPlayerName(), thinkingLabels());
+            const line = (lineSource('loopAsideLines') === 'ai' && aiLoopAsides.length) ? aiLoopAsides.shift() : pickLoopAside();
+            try {
+                await sayLine(playerDisplayName(), asThought(line));
+            } finally {
+                restoreCastExpressions();
+                endCutscene();
+                document.body.classList.remove('dangan-nsd-aside');
+                nsdAsidePlaying = false;
+                gcp3dSwoopPending = true;   // the next statement swoops back onto its speaker
+            }
+        })();
+    }
+
+    // ── Wrong shot (Danganronpa-like rules) ──────────────────────────────
+    // As in the games: the shot shatters, the character you tried to
+    // contradict answers back, your character owns the mistake while a
+    // heart is lost, and the debate starts over from the top.
+    async function writeWrongShotLines({ speaker, statement, weakText, bulletTitle }) {
+        const wantReply = lineSource('wrongShotReplyLines') === 'ai';
+        const wantSelf = lineSource('wrongShotSelfLines') === 'ai';
+        let ai = null;
+        if (wantReply || wantSelf) {
+            const who = playerDisplayName();
+            const sourceText = typeof getCharacterSourceText === 'function' ? String(getCharacterSourceText(speaker) || '').slice(0, 1200) : '';
+            const prompt = `A Danganronpa class trial. ${who} just tried to refute ${speaker}'s statement with the wrong evidence.
+${speaker} said: "${statement}"
+${who} attacked: "${weakText}", using: "${bulletTitle}" — and it doesn't hold up.
+
+Write:
+- "reply": ${speaker}'s 1-2 short spoken lines dismissing the evidence, fully in character (e.g. "Such hollow evidence will do nothing to change that fact.");
+- "self": ${who}'s one short line admitting the mistake (e.g. "I made a mistake... I need to think it over again!").
+No narration, no names, no quotes around the lines.
+${sourceText ? `\n${speaker.toUpperCase()}'S CHARACTER:\n${sourceText}\n` : ''}
+Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
+            try {
+                const out = await Promise.race([
+                    generateDebateWithConfiguredSource(getNsdLineSource(), prompt, { maxTokens: 200, temperature: 0.85 }, 'nsdLineSource'),
+                    new Promise(r => setTimeout(() => r(null), 7000)),
+                ]);
+                ai = parseReactionLines(out);
+            } catch (err) {
+                console.warn('[Dangan][Trial] wrong-shot lines failed:', err);
+            }
+        }
+        return {
+            reply: wantReply && ai?.reply?.length ? ai.reply : [pickWrongReply()],
+            self: wantSelf && ai?.self ? ai.self : pickWrongSelf(),
+        };
+    }
+
+    // The scene itself. `onHurt` takes the heart (and may end the game);
+    // returns false if the game ended.
+    async function playWrongShotScene({ speaker, statement, weakText, bulletTitle, onHurt, focus }) {
+        const linesPromise = writeWrongShotLines({ speaker, statement, weakText, bulletTitle });
+        await new Promise(r => setTimeout(r, 700));      // the shatter
+        beginCutscene();
+        try {
+            // Cut to the one you tried to contradict.
+            const actor = speaker ? gcp3dActorName(speaker) : null;
+            if (typeof focus === 'function') await focus('opponent', actor);
+            else if (!sceneCut(actor) && speaker && !gcp3d && currentState === TrialPhases.NON_STOP_DEBATE) void updateDebatePortraits(speaker, 'anger');
+            const lines = await linesPromise;
+            for (const l of lines.reply) await sayLine(speaker || '???', l);
+            // Back to you: the heart goes as you own the mistake.
+            if (typeof focus === 'function') await focus('player', playerActorName());
+            else { cutToPlayer(); void setCastExpression(getPlayerName(), thinkingLabels()); }
+            const alive = onHurt ? onHurt() !== false : true;
+            await sayLine(playerDisplayName(), asThought(lines.self));
+            return alive;
+        } finally {
+            if (typeof focus !== 'function') restoreCastExpressions();
+            endCutscene();
+        }
+    }
+
+    // Rebuttal Showdown: the weak point reached you and you said nothing.
+    // The opponent needles you, your character thinks it over (a heart goes).
+    async function writeSilenceLines({ speaker, statement, weakText }) {
+        const wantReply = lineSource('silenceReplyLines') === 'ai';
+        const wantSelf = lineSource('silenceSelfLines') === 'ai';
+        let ai = null;
+        if (wantReply || wantSelf) {
+            const who = playerDisplayName();
+            const sourceText = typeof getCharacterSourceText === 'function' ? String(getCharacterSourceText(speaker) || '').slice(0, 1200) : '';
+            const prompt = `A Danganronpa Rebuttal Showdown. ${speaker} just made this claim and ${who} failed to cut it down, saying nothing:
+"${statement}" (the flaw ${who} missed: "${weakText}")
+
+Write:
+- "reply": ${speaker}'s 1-2 short spoken lines reacting to ${who}'s sudden silence, fully in character (e.g. "What's the matter? Nothing to say?");
+- "self": ${who}'s one short inner thought, realising they missed it (e.g. "I couldn't answer... I need to find the right evidence.").
+Never reveal the answer. No narration, no names, no quotes around the lines.
+${sourceText ? `\n${speaker.toUpperCase()}'S CHARACTER:\n${sourceText}\n` : ''}
+Reply with ONLY JSON: {"reply": ["...", "..."], "self": "..."}`;
+            try {
+                const out = await Promise.race([
+                    generateDebateWithConfiguredSource(getNsdLineSource(), prompt, { maxTokens: 200, temperature: 0.85 }, 'nsdLineSource'),
+                    new Promise(r => setTimeout(() => r(null), 7000)),
+                ]);
+                ai = parseReactionLines(out);
+            } catch (err) {
+                console.warn('[Dangan][Trial] silence lines failed:', err);
+            }
+        }
+        return {
+            reply: wantReply && ai?.reply?.length ? ai.reply : [pickSilenceReply()],
+            self: wantSelf && ai?.self ? ai.self : pickSilenceSelf(),
+        };
+    }
+
+    async function playSilenceScene({ speaker, statement, weakText, onHurt, focus }) {
+        const linesPromise = writeSilenceLines({ speaker, statement, weakText });
+        await new Promise(r => setTimeout(r, 450));
+        beginCutscene();
+        try {
+            const actor = speaker ? gcp3dActorName(speaker) : null;
+            if (typeof focus === 'function') await focus('opponent', actor);
+            else sceneCut(actor);
+            const lines = await linesPromise;
+            for (const l of lines.reply) await sayLine(speaker || '???', l);
+            if (typeof focus === 'function') await focus('player', playerActorName());
+            else { cutToPlayer(); void setCastExpression(getPlayerName(), thinkingLabels()); }
+            const alive = onHurt ? onHurt() !== false : true;
+            await sayLine(playerDisplayName(), asThought(lines.self));
+            return alive;
+        } finally {
+            if (typeof focus !== 'function') restoreCastExpressions();
+            endCutscene();
+        }
+    }
+
+    // NSD/MPD: freeze, play the scene, then start the debate over.
+    let nsdPlaybackGen = 0;
+    async function penalizeWrongShot(el) {
+        const isMpd = currentState === TrialPhases.MASS_PANIC_DEBATE;
+        const holder = el?.closest?.('.dangan-floating-statement');
+        const speaker = holder?.dataset?.speakerName || '';
+        const weakText = String(el?.textContent || '').trim();
+        // The whole statement, from the debate data (3D holders only carry stand-ins).
+        const key = holder?.dataset?.wpKey || '';
+        const n = Number.parseInt(key.slice(1), 10);
+        const src = key.startsWith('s') ? preparedDebateSections?.[n]?.statement
+            : key.startsWith('m') ? (mpdScenarios?.[n]?.texts || []).find(t => t?.isWeakPoint)?.text : null;
+        const statement = stripSurroundingQuotes(String(src || holder?.textContent || weakText))
+            .replace(/\[\[|\]\]|\(\(|\)\)/g, '').replace(/\s+/g, ' ').trim() || weakText;
+        const bullet = getDebateBullets()[selectedTruthBulletIndex];
+        // Stop playback outright: otherwise the pending next-statement timer
+        // (or the current statement finishing when the stage clears) kept
+        // the debate — and its camera moves — running behind the scene.
+        if (isMpd) {
+            mpdPlaybackToken++;
+        } else {
+            nsdPlaybackGen++;
+            if (playbackTimerId) { window.clearTimeout(playbackTimerId); playbackTimerId = null; }
+        }
+        nsdAsidePlaying = true;         // freezes the debate clock and statements
+        nsdIntroPlaying = true;         // no shots during the scene
+        // The shatter plays first (playWrongShotScene waits for it), then the
+        // statements go before the camera cuts away.
+        setTimeout(() => { if (nsdAsidePlaying) clearDebateStage(); }, 650);
+        clearAllWhiteNoise();
+        // The one you tried to refute looks confused.
+        if (speaker) void setCastExpression(speaker, CONFUSED_LABELS);
+        let alive = true;
+        try {
+            alive = await playWrongShotScene({
+                speaker, statement, weakText,
+                bulletTitle: bullet?.title || 'that',
+                onHurt: () => { deductNsdHealth(); return nsdHealth > 0; },
+            });
+        } finally {
+            nsdAsidePlaying = false;
+            nsdIntroPlaying = false;
+            shotCooldown = false;
+            gcp3dSwoopPending = true;
+        }
+        if (!alive || currentState !== (isMpd ? TrialPhases.MASS_PANIC_DEBATE : TrialPhases.NON_STOP_DEBATE)) return;
+        if (isMpd) restartMpdPlayback();
+        else restartNsdPlayback();
+    }
+
+    function restartNsdPlayback() {
+        nsdPlaybackGen++;
+        if (playbackTimerId) { window.clearTimeout(playbackTimerId); playbackTimerId = null; }
+        try { statementAnimation?.cancel?.(); } catch { /* ignore */ }
+        statementAnimation = null;
+        statementEl?.remove();
+        statementEl = null;
+        currentWeakPointInfo = null;
+        try { nsdText3d?.clearAll?.({ animate: false }); } catch { /* ignore */ }
+        clearAllWhiteNoise();
+        debateSectionIndex = 0;
+        debatePartIndex = 0;
+        playNextChunk();
+    }
+
+    function restartMpdPlayback() {
+        mpdPlaybackToken++;
+        for (let col = 0; col < 3; col++) {
+            try { mpdColAnims[col]?.cancel?.(); } catch { /* ignore */ }
+            mpdColAnims[col] = null;
+            mpdColEls[col]?.remove?.();
+            mpdColEls[col] = null;
+        }
+        mpdWeakPointEl = null;
+        void startMassPanicDebatePlayback();
+    }
+
+    // Mass Panic Debate opening (DRV3): bird's-eye view of the ring while the
+    // brush title paints on, a cut to a low shot of the cast as it smears
+    // away, then red slashes split the screen into the three panels.
+    async function playMpdPreIntro() {
+        if (debateOverlay) debateOverlay.classList.add('nsd-pre-intro');
+        const firstActor = gcp3d ? gcp3dActorName(mpdColumnSpeakers.find(Boolean) || '') : null;
+        if (gcp3d) gcp3d.playIntro('mpdOverhead', { startTarget: firstActor ?? 0 });
+        else paradeController = startSeatingParade();
+        try {
+            await playMpdTitle({
+                onSmear: () => { if (gcp3d && currentState === TrialPhases.MASS_PANIC_DEBATE) gcp3d.playIntro('mpdFrontRow', { startTarget: firstActor ?? 0 }); },
+                onSplit: () => { if (currentState === TrialPhases.MASS_PANIC_DEBATE) mpdEnterPanels(); },
+            });
+        } finally {
+            if (debateOverlay) debateOverlay.classList.remove('nsd-pre-intro');
+        }
+    }
+
     function playNsdPreIntro() {
+        if (currentState === TrialPhases.MASS_PANIC_DEBATE) return playMpdPreIntro();
         return new Promise((resolve) => {
             const src = getAssetUrl('nonstop-pre-intro.webm');
 
             if (debateOverlay) debateOverlay.classList.add('nsd-pre-intro');
-            paradeController = startSeatingParade();
+            // 3D: a real orbit around the courtroom instead of the DOM parade.
+            if (gcp3d) {
+                if (currentState === TrialPhases.NON_STOP_DEBATE) {
+                    // A different opening move each debate, each ending in a
+                    // smooth turn across the cast (trial/cameraShots.js).
+                    const first = gcp3dActorName(String(preparedDebateSections?.[0]?.speakerName || debateSectionsActive?.[0]?.speakerName || ''));
+                    if (typeof gcp3d.playIntro === 'function') playDebateIntro(getChosenIntro() || pickAnyIntro(), first || 0);
+                    else gcp3d.orbit();
+                    gcp3dSwoopPending = true;
+                }
+                else gcp3d.wide(0); // Mass Panic Debate keeps its 2D columns over the room
+            }
+            else paradeController = startSeatingParade();
 
             const overlay = document.createElement('div');
             overlay.id = 'dangan-nsd-pre-intro';
@@ -4340,6 +5630,19 @@ ${historyText}
             if (debateOverlay) debateOverlay.appendChild(introEl);
             else document.body.appendChild(introEl);
 
+            // V3-style fan-out: the evidence tags spring out of the cylinder one
+            // after another. Uses `transform` so it composes with the items'
+            // `translate` offsets.
+            if (!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+                introEl.querySelectorAll('.dangan-bullet-intro-item').forEach((item, i) => {
+                    item.animate([
+                        { transform: 'translateX(-240px) rotate(-28deg) scale(0.4)', opacity: 0 },
+                        { transform: 'translateX(14px) rotate(2deg) scale(1.04)', opacity: 1, offset: 0.7 },
+                        { transform: 'none', opacity: 1 },
+                    ], { duration: 380, delay: 120 + i * 55, easing: 'cubic-bezier(.2,.9,.3,1)', fill: 'backwards' });
+                });
+            }
+
             // Prevent clicks on the intro from firing truth bullets on the overlay behind it
             introEl.addEventListener('click', e => e.stopPropagation());
 
@@ -4445,25 +5748,55 @@ ${historyText}
 
     // ── Mass Panic Debate playback ────────────────────────────────────────────
 
+    // Which split-screen panel (0 left, 1 top right, 2 bottom) a viewport
+    // point falls in. "Column" in the names below means panel.
+    function mpdPanelAt(x, y) {
+        return panelAt(x, y, window.innerWidth || 1, window.innerHeight || 1);
+    }
+
     function injectMpdOverlayElements() {
         if (!debateOverlay) return;
         debateOverlay.classList.add('mpd-active');
+        // 3D: each panel is a camera view composited by the courtroom; the
+        // DOM panels only carry text, chains and effects. 2D: each panel
+        // shows its speaker's sprite.
+        mpdUse3d = !!(gcp3d && typeof gcp3d.setPanels === 'function');
+        debateOverlay.classList.toggle('mpd-3d', mpdUse3d);
         for (let col = 0; col < 3; col++) {
+            const lay = PANEL_LAYOUT[col];
             const colEl = document.createElement('div');
             colEl.id        = `mpd-col-${col}`;
-            colEl.className = 'mpd-column';
-            colEl.style.left = `${(col * 100 / 3).toFixed(4)}%`;
+            colEl.className = 'mpd-column mpd-panel';
+            colEl.dataset.panel = String(col);
+            colEl.style.clipPath = panelClipPath(col);
+            colEl.style.setProperty('--fx', `${(lay.focus[0] * 100).toFixed(2)}%`);
+            colEl.style.setProperty('--fy', `${(lay.focus[1] * 100).toFixed(2)}%`);
+            colEl.style.setProperty('--panel-scale', String(lay.scale));
+            if (!mpdUse3d) {
+                const sprite = document.createElement('img');
+                sprite.className = 'mpd-panel-sprite';
+                sprite.alt = '';
+                sprite.draggable = false;
+                sprite.style.display = 'none';
+                colEl.appendChild(sprite);
+            }
             const chain = document.createElement('div');
             chain.id        = `mpd-chain-${col}`;
             chain.className = 'mpd-chain-overlay';
             colEl.appendChild(chain);
             debateOverlay.appendChild(colEl);
         }
-        for (let i = 1; i < 3; i++) {
-            const div = document.createElement('div');
-            div.className = 'mpd-col-divider';
-            div.style.left = `${(i * 100 / 3).toFixed(4)}%`;
-            debateOverlay.appendChild(div);
+        // The slashes between panels (3D draws its own).
+        if (!mpdUse3d) {
+            const [a0, a1, a2, a3] = PANEL_LINES.slash1;
+            const [b0, b1, b2, b3] = PANEL_LINES.slash2;
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('class', 'mpd-slashes');
+            svg.setAttribute('viewBox', '0 0 100 100');
+            svg.setAttribute('preserveAspectRatio', 'none');
+            svg.innerHTML = `<line x1="${a0 * 100}" y1="${a1 * 100}" x2="${a2 * 100}" y2="${a3 * 100}"/>`
+                + `<line x1="${b0 * 100}" y1="${b1 * 100}" x2="${b2 * 100}" y2="${b3 * 100}"/>`;
+            debateOverlay.appendChild(svg);
         }
         const crimson = document.createElement('div');
         crimson.id = 'mpd-crimson';
@@ -4478,6 +5811,53 @@ ${historyText}
 
         const speakerEl = debateOverlay.querySelector('#dangan-speaker-name');
         if (speakerEl) speakerEl.textContent = 'INAUDIBLE';
+    }
+
+    // Wait `ms` of debate time (slow-mo, hit-stop and asides stretch it).
+    // Resolves false if the playback was stopped meanwhile.
+    function mpdWait(ms, token) {
+        return new Promise((resolve) => {
+            let left = ms;
+            let last = performance.now();
+            const step = (now) => {
+                if (token !== mpdPlaybackToken || currentState !== TrialPhases.MASS_PANIC_DEBATE) { resolve(false); return; }
+                left -= debateDelta(Math.min(100, now - last));
+                last = now;
+                if (left <= 0) { resolve(true); return; }
+                requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+        });
+    }
+
+    function mpdIsPlayer(name) {
+        const pn = getPlayerName?.();
+        return !!(pn && name && (normalizeSeatName(name) === normalizeSeatName(pn) || firstToken(name) === firstToken(pn)));
+    }
+
+    // Every statement of every scenario, in order, as one pool the three
+    // panels draw from independently (DRV3: when a line ends, only that
+    // panel cuts to someone new).
+    function mpdBuildPool(scenarios) {
+        const pool = [];
+        (scenarios || []).forEach((sc, scIdx) => {
+            for (const t of sc?.texts || []) {
+                if (!t || !String(t.text || '').trim()) continue;
+                pool.push({ ...t, scIdx });
+            }
+        });
+        return pool;
+    }
+
+    // Who says `item` in panel `panel` — never someone already on another
+    // panel (vfx/mpdPanels.js pickPanelSpeaker).
+    function mpdSpeakerFor(item, panel) {
+        return pickPanelSpeaker(item, panel, {
+            onScreen: mpdColumnSpeakers,
+            usable: (n) => !!n && !mpdIsPlayer(n) && !isCharacterDead(n) && !isSilenced(n) && !isCharacterMissing(n),
+            same: (a, b) => normalizeSeatName(a) === normalizeSeatName(b),
+            standIns: debateSeatingPlan || [],
+        });
     }
 
     async function startMassPanicDebatePlayback() {
@@ -4497,49 +5877,205 @@ ${historyText}
 
         // Beta Block — pre-show the chain counter with the full break count
         if (mpdSkillBetaBlock) mpdUpdateChainCounter();
+
+        const pool = mpdBuildPool(mpdScenarios);
+        if (!pool.length) return;
+        mpdColumnSpeakers = [null, null, null];
         const total = mpdScenarios.length;
-        let i = 0;
-        while (currentState === TrialPhases.MASS_PANIC_DEBATE) {
-            updateSectionDots((i % total) + 1, total);
-            await mpdPlayScenario(mpdScenarios[i % total]);
-            if (currentState !== TrialPhases.MASS_PANIC_DEBATE) break;
-            await new Promise(r => setTimeout(r, 850));
-            i++;
-        }
+        const token = ++mpdPlaybackToken;
+
+        mpdEnterPanels();
+
+        // A panel takes the next statement it can show without putting
+        // someone on two panels at once; if none of this loop's remaining
+        // lines can go up yet, it waits.
+        const cursor = createStatementCursor(pool);
+        const takeNext = (panel) => {
+            const picked = cursor.take((item) => mpdSpeakerFor(item, panel));
+            // Claimed right away (before any await) so no other panel can
+            // take this speaker in the meantime.
+            if (picked) mpdColumnSpeakers[panel] = picked.speaker || null;
+            return picked;
+        };
+
+        const panelLoop = async (panel, startDelay) => {
+            if (!(await mpdWait(startDelay, token))) return;
+            while (token === mpdPlaybackToken && currentState === TrialPhases.MASS_PANIC_DEBATE) {
+                let picked = takeNext(panel);
+                while (!picked) {
+                    if (!(await mpdWait(250, token))) return;
+                    picked = takeNext(panel);
+                }
+                const { item, speaker } = picked;
+                updateSectionDots(item.scIdx + 1, total);
+                mpdShowPanelSpeaker(panel, speaker, mpdLockActive && panel === mpdFreeColumn ? 'disgust' : 'anger');
+                mpdMaybeScheduleLock();
+                await showMpdStatementInColumn(panel, { ...item, speaker });
+                if (!(await mpdWait(300 + Math.random() * 600, token))) return;
+            }
+        };
+        // Staggered starts so the panels never change at the same moment.
+        await Promise.all([panelLoop(0, 0), panelLoop(1, 650), panelLoop(2, 1300)]);
     }
 
-    async function mpdPlayScenario(scenario) {
-        // Cancel any running column animations
-        for (let c = 0; c < 3; c++) {
-            try { mpdColAnims[c]?.cancel(); } catch {}
-            mpdColAnims[c] = null;
-            mpdColEls[c]?.remove();
-            mpdColEls[c] = null;
+    // 3D: switch the courtroom to the split screen (once), with a text layer
+    // per panel. Falls back to the DOM panels if the courtroom can't.
+    function mpdEnterPanels() {
+        if (!mpdUse3d) return false;
+        if (!gcp3d?.panelsActive?.()) {
+            const ok = gcp3d?.setPanels({ lines: PANEL_LINES, panels: PANEL_LAYOUT.map(l => ({ focus: l.focus, scale: l.scale })) });
+            if (!ok) { mpdUse3d = false; debateOverlay?.classList.remove('mpd-3d'); return false; }
+            // Open on whoever the debate starts with.
+            mpdColumnSpeakers.forEach((name, i) => { const a = name && gcp3dActorName(name); if (a) gcp3d.panelCut(i, a); });
         }
-        mpdWeakPointEl = null;
-        debateOverlay?.querySelectorAll('.mpd-statement').forEach(el => el.remove());
-
-        if (mpdLockTimer) { clearTimeout(mpdLockTimer); mpdLockTimer = null; }
-        if (Math.random() < MPD_LOCK_CHANCE_PER_SCENARIO) {
-            const delay = Math.random() * 2200 + 600;
-            mpdLockTimer = setTimeout(() => mpdTriggerLock(), delay);
+        for (let i = 0; i < 3; i++) {
+            if (mpdText3d[i]?.court === gcp3d) continue;
+            mpdText3d[i]?.dispose();
+            const cam = gcp3d.panelCamera?.(i);
+            mpdText3d[i] = cam ? createNsdText3d(gcp3d, { camera: cam, layer: i + 1 }) : null;
         }
-
-        updateMpdPortraits(scenario);
-
-        const promises = (scenario.texts || []).slice(0, 3).map((textData, col) =>
-            showMpdStatementInColumn(col, textData)
-        );
-        await Promise.all(promises);
-
-        if (mpdLockTimer) { clearTimeout(mpdLockTimer); mpdLockTimer = null; }
-        if (mpdLockActive) mpdBreakLock();
+        return true;
     }
+
+    function mpdDisposeText3d() {
+        for (let i = 0; i < 3; i++) { mpdText3d[i]?.dispose(); mpdText3d[i] = null; }
+    }
+
+    // 3D version of a panel statement: the line is built from glyphs in the
+    // scene, seen only by that panel's camera, resting at the panel's text
+    // spot and angle. Invisible DOM proxies over the weak point keep
+    // shooting, absorbing and locks working exactly as with the DOM text.
+    function showMpdStatement3d(col, { text, isWeakPoint, whiteNoise, speaker, emotion, scIdx }) {
+        const t3 = mpdText3d[col];
+        if (mpdColAnims[col]) { try { mpdColAnims[col].cancel(); } catch {} mpdColAnims[col] = null; }
+        mpdColEls[col]?.remove();
+        mpdColEls[col] = null;
+        t3.clearAll({ animate: true });
+
+        const holder = document.createElement('div');
+        holder.className = 'dangan-floating-statement nsd3d-holder mpd-statement3d';
+        if (speaker) holder.dataset.speakerName = String(speaker);
+        if (Number.isInteger(scIdx)) holder.dataset.wpKey = `m${scIdx}`;
+        (debateOverlay.querySelector(`#mpd-col-${col}`) || debateOverlay).appendChild(holder);
+        mpdColEls[col] = holder;
+
+        const raw = stripSurroundingQuotes(String(text || ''));
+        const plainLen = raw.replace(/\[\[|\]\]|\(\(|\)\)/g, '').length;
+        const frame = panelTextFrame(col, window.innerWidth || 1200, window.innerHeight || 800);
+
+        return new Promise((resolve) => {
+            let cancelled = false;
+            let rafId = 0;
+            let done = false;
+            const finish = (animateOut = true) => {
+                if (done) return;
+                done = true;
+                if (rafId) cancelAnimationFrame(rafId);
+                if (mpdWeakPointEl && holder.contains(mpdWeakPointEl)) mpdWeakPointEl = null;
+                if (mpdColEls[col] === holder) { mpdColEls[col] = null; t3.clearAll({ animate: animateOut }); }
+                holder.remove();
+                if (mpdColAnims[col] === anim) mpdColAnims[col] = null;
+                resolve();
+            };
+            const anim = { cancel: () => { cancelled = true; finish(false); } };
+            mpdColAnims[col] = anim;
+
+            t3.showPhrase({
+                raw,
+                isWeakPoint,
+                font: getEmotionFont?.(emotion, speaker),
+                speaker: speaker ? gcp3dActorName(speaker) : null,
+                first: true,
+                proxyContainer: holder,
+                scream: isAllCapsLine(raw.replace(/\[\[|\]\]/g, '')),
+                screen: frame,
+                spawn: pickLineSpawn('mpd'),
+                spawnScale: 0.4,     // offsets are fractions of the panel
+            }).then((handle) => {
+                if (cancelled || !handle) { finish(false); return; }
+                if (isWeakPoint) {
+                    const wp = handle.markup.find(m => m.kind === 'weak');
+                    if (wp) { wp.el.classList.add('mpd-weak-point'); mpdWeakPointEl = wp.el; }
+                }
+                handle.landed.then(() => {
+                    if (cancelled || currentState !== TrialPhases.MASS_PANIC_DEBATE) return;
+                    if (!whiteNoise) return;
+                    const wpm = handle.markup.find(m => m.kind === 'weak');
+                    spawnWhiteNoiseSet(whiteNoise, wpm ? wnAnchorOf(wpm.el) : () => handle.screenCenter(), { max: wpm ? 3 : 2 });
+                });
+                // Reading time on the debate clock, about as long as the DOM lines.
+                const hold = Math.min(8600, 4800 + plainLen * 32 + (isWeakPoint ? 900 : 0));
+                let elapsed = 0;
+                let last = performance.now();
+                const tick = (now) => {
+                    if (cancelled || currentState !== TrialPhases.MASS_PANIC_DEBATE || mpdColEls[col] !== holder) { finish(false); return; }
+                    elapsed += debateDelta(Math.min(now - last, 100));
+                    last = now;
+                    if (elapsed >= hold) { finish(true); return; }
+                    rafId = requestAnimationFrame(tick);
+                };
+                rafId = requestAnimationFrame(tick);
+            }).catch((err) => {
+                console.warn('[Dangan][Trial] 3D MPD statement failed:', err);
+                finish(false);
+            });
+        });
+    }
+
+    // Each new statement has a small chance to chain two panels.
+    function mpdMaybeScheduleLock() {
+        if (mpdLockActive || mpdLockTimer) return;
+        if (Math.random() >= MPD_LOCK_CHANCE_PER_SCENARIO / 3) return;
+        const delay = Math.random() * 1400 + 600;
+        mpdLockTimer = setTimeout(() => { mpdLockTimer = null; mpdTriggerLock(); }, delay);
+    }
+
+    // Put `name` in panel `panel`: a 3D camera cut, or the 2D sprite.
+    function mpdShowPanelSpeaker(panel, name, emotion = 'anger') {
+        if (!name) return;
+        if (mpdUse3d && gcp3d) {
+            const actor = gcp3dActorName(name);
+            if (actor) gcp3d.panelCut(panel, actor);
+        }
+        void mpdSetPanelSprite(panel, name, emotion);
+    }
+
+    async function mpdSetPanelSprite(panel, name, emotion) {
+        if (typeof getSpriteUrl !== 'function' || !name) return;
+        const emo = isCharacterDead(name) || isSilenced(name) ? 'dead' : emotion;
+        const tok = (mpdSpriteTokens[panel] = (mpdSpriteTokens[panel] || 0) + 1);
+        let url = await getCharSpriteUrl(name, emo).catch(() => null);
+        if (!url && emo !== 'neutral') url = await getCharSpriteUrl(name, 'neutral').catch(() => null);
+        if (!url || tok !== mpdSpriteTokens[panel] || currentState !== TrialPhases.MASS_PANIC_DEBATE) return;
+        if (mpdUse3d && gcp3d) {
+            const actor = gcp3dActorName(name);
+            if (actor) gcp3d.setActorTexture(actor, url);
+            return;
+        }
+        const panelEl = debateOverlay?.querySelector(`#mpd-col-${panel}`);
+        if (!panelEl) return;
+        let img = panelEl.querySelector('.mpd-panel-sprite');
+        if (!img) {
+            img = document.createElement('img');
+            img.className = 'mpd-panel-sprite';
+            img.alt = '';
+            img.draggable = false;
+            panelEl.prepend(img);
+        }
+        img.src = url;
+        img.style.display = 'block';
+        // A fresh cut: restart the sprite's entrance.
+        img.classList.remove('mpd-sprite-in');
+        void img.offsetWidth;
+        img.classList.add('mpd-sprite-in');
+    }
+    const mpdSpriteTokens = [0, 0, 0];
 
     // Column-scoped copy of showStatementChunk — positions statement in column `col`,
     // uses per-column element/animation tracking, same NSD visual flair throughout.
-    function showMpdStatementInColumn(col, { text, isWeakPoint, whiteNoise, speaker, emotion }) {
+    function showMpdStatementInColumn(col, { text, isWeakPoint, whiteNoise, speaker, emotion, scIdx }) {
         if (!debateOverlay) return Promise.resolve();
+        if (mpdUse3d && mpdText3d[col]) return showMpdStatement3d(col, { text, isWeakPoint, whiteNoise, speaker, emotion, scIdx });
 
         // Cancel any existing animation in this column
         if (mpdColAnims[col]) {
@@ -4553,11 +6089,15 @@ ${historyText}
 
         const w  = window.innerWidth  || 1200;
         const h  = window.innerHeight || 800;
-        const cw = Math.floor(w / 3);
+        // Where this panel's lines settle and at what angle (vfx/mpdPanels.js).
+        const frame = panelTextFrame(col, w, h);
+        const cw = frame.width;
 
         const el = document.createElement('div');
         el.className = 'dangan-floating-statement mpd-statement';
-        el.style.width = `${Math.round(cw * 0.82)}px`;
+        if (Number.isInteger(scIdx)) el.dataset.wpKey = `m${scIdx}`;
+        if (frame.vertical) el.classList.add('mpd-statement-vertical');
+        el.style.width = `${cw}px`;
         if (speaker) el.dataset.speakerName = String(speaker);
         const emoFont = getEmotionFont?.(emotion, speaker);
         if (emoFont) el.style.fontFamily = emoFont;
@@ -4590,7 +6130,8 @@ ${historyText}
             el.textContent = cleanedText;
         }
 
-        debateOverlay.appendChild(el);
+        // Inside the panel, so it is clipped to it and darkens with its chains.
+        (debateOverlay.querySelector(`#mpd-col-${col}`) || debateOverlay).appendChild(el);
         mpdColEls[col] = el;
 
         if (isWeakPoint) {
@@ -4598,12 +6139,9 @@ ${historyText}
             mpdWeakPointEl = wp ?? el;
         }
 
-        // ── Column-centred positioning (mirrors showStatementChunk) ──────────
-        const colCenterX = col * cw + Math.round(cw / 2);
-        const centerY    = Math.round(h * 0.50);
-        const laneY      = h * (0.30 + Math.random() * 0.38);
-        const startX     = colCenterX + Math.round(Math.random() * 24 - 12);
-        const startY     = centerY + Math.round(Math.random() * 36 - 18) + Math.round((laneY - centerY) * 0.15);
+        // ── Panel positioning ────────────────────────────────────────────────
+        const startX     = frame.x;
+        const startY     = frame.y;
 
         // ── White noise (same patterns, scaled to column width) ───────────────
         const WN_PATTERNS = [
@@ -4631,9 +6169,10 @@ ${historyText}
 
         const motionMode = Math.random() < 0.18 ? 'pov' : 'drift';
         const dir        = Math.random() < 0.5 ? -1 : 1;
-        const driftX     = dir * Math.round(cw * 0.11);
-        const rotStart   = wnPattern?.noRotation ? 0 : (Math.random() * 24 - 12);
-        const rotSpeed   = wnPattern?.noRotation ? 0 : (Math.random() * 14 - 7);
+        // Lines keep their panel's angle and drift gently along it.
+        const driftX     = dir * Math.round(w * 0.03);
+        const rotStart   = frame.rot;
+        const rotSpeed   = wnPattern?.noRotation ? 0 : (Math.random() * 3 - 1.5);
         const endX       = startX + driftX;
         const endY       = startY + (motionMode === 'drift' ? Math.round(Math.random() * 16 - 8) : Math.round(Math.random() * 10 - 5));
         const duration   = motionMode === 'drift'
@@ -4645,13 +6184,14 @@ ${historyText}
         let lastNow   = performance.now();
         let elapsed   = 0;
         const isScreaming = isAllCapsLine(el.textContent);
+        // User line spawn: offsets are fractions of the panel (its width,
+        // and a third of the screen's height), around the panel's own spot
+        // and angle.
+        const spawn = pickLineSpawn('mpd');
+        const panelH = h * 0.34;
 
-        if (wnPattern) {
-            const count = wnPattern.count();
-            for (let i = 0; i < count; i++) {
-                const wnText = whiteNoise[i % whiteNoise.length];
-                spawnWhiteNoise(wnText, startX, startY, wnPattern.offsets ? wnPattern.offsets(i) : null);
-            }
+        if (Array.isArray(whiteNoise) && whiteNoise.length) {
+            { const wpEl = el.querySelector('.dangan-weak-point, .mpd-weak-point'); spawnWhiteNoiseSet(whiteNoise, wnAnchorOf(wpEl || el), { max: wpEl ? 3 : 2 }); }
         }
 
         return new Promise(resolve => {
@@ -4661,6 +6201,7 @@ ${historyText}
                 finished = true;
                 if (mpdColEls[col] === el)   mpdColEls[col]   = null;
                 if (mpdColAnims[col] === anim) mpdColAnims[col] = null;
+                if (mpdWeakPointEl && el.contains(mpdWeakPointEl)) mpdWeakPointEl = null;
                 resolve();
             };
 
@@ -4670,16 +6211,26 @@ ${historyText}
                 }
 
                 const dt    = Math.min(now - lastNow, 100);
-                const delta = dt * speedModifier;
+                const delta = debateDelta(dt);
                 lastNow  = now;
                 elapsed += delta;
 
                 const p     = Math.max(0, Math.min(1, elapsed / duration));
+                if (spawn) {
+                    const v = spawn.valuesAt(elapsed, duration);
+                    const sx = isScreaming ? (Math.sin(now / 28) * 2.2) : 0;
+                    const sy = isScreaming ? (Math.cos(now / 24) * 1.6) : 0;
+                    el.style.opacity = String(Math.max(0, Math.min(1, v.opacity)));
+                    el.style.filter = v.blur > 0.05 ? `blur(${v.blur.toFixed(2)}px)` : '';
+                    el.style.transform = spawnTransform2d(v, startX + v.x * cw + sx, startY + v.y * panelH + sy, rotStart);
+                    if (p >= 1) { el.remove(); finish(); return; }
+                    rafId = requestAnimationFrame(frame);
+                    return;
+                }
                 const x     = startX + (endX - startX) * p;
                 const y     = startY + (endY - startY) * p;
                 const peak  = 1 - Math.abs(p - 0.5) * 2;
                 const rot   = rotStart + (elapsed / 1000) * rotSpeed;
-                const skew  = dir * -10;
                 const scale = motionMode === 'pov' ? (0.92 + 0.28 * peak) : 1;
 
                 let opacity = 1;
@@ -4712,41 +6263,11 @@ ${historyText}
         });
     }
 
-    function updateMpdPortraits(_scenario) {
-        if (typeof getSpriteUrl !== 'function') return;
-        // Speakers are locked in at debate start — never re-read from scenario
-        const [col0Name, col1Name, col2Name] = mpdColumnSpeakers;
-        applyPortraitHeights(col1Name, col0Name, col2Name);
-        const tok = ++portraitToken;
-        const loadImg = async (el, name) => {
-            if (!el || !name) return;
-            if (isCharacterMissing(name)) { el.style.display = 'none'; return; }
-            try {
-                const emo = isCharacterDead(name) || isSilenced(name) ? 'dead' : 'anger';
-                let url = await getCharSpriteUrl(name, emo).catch(() => null);
-                if (!url && emo === 'anger') url = await getCharSpriteUrl(name, 'neutral').catch(() => null);
-                if (tok !== portraitToken || !url || !el) return;
-                el.src = url; el.style.display = 'block';
-                el.style.filter = '';
-            } catch {}
-        };
-        loadImg(portraitLeftEl,  col0Name);
-        loadImg(portraitImgEl,   col1Name);
-        loadImg(portraitRightEl, col2Name);
-    }
-
-    async function mpdSwapColumnEmotion(col, emotion) {
-        if (typeof getSpriteUrl !== 'function') return;
+    // Swap the expression of whoever stands in panel `col`.
+    function mpdSwapColumnEmotion(col, emotion) {
         const name = mpdColumnSpeakers[col];
         if (!name || isCharacterDead(name) || isSilenced(name)) return;
-        const els = [portraitLeftEl, portraitImgEl, portraitRightEl];
-        const el = els[col];
-        if (!el) return;
-        const tok = ++portraitToken;
-        const url = await getCharSpriteUrl(name, emotion).catch(() => null)
-            ?? await getCharSpriteUrl(name, 'neutral').catch(() => null);
-        if (tok !== portraitToken || !url || !el) return;
-        el.src = url;
+        void mpdSetPanelSprite(col, name, emotion);
     }
 
     function mpdTriggerLock() {
@@ -4758,13 +6279,14 @@ ${historyText}
         mpdUpdateChainCounter();
         new Audio(`${extensionFolderPath}/assets/sfx/trial/locking-column.wav`).play().catch(() => {});
         playSfx?.('chain_trigger');
-        void mpdSwapColumnEmotion(mpdFreeColumn, 'disgust');
+        mpdSwapColumnEmotion(mpdFreeColumn, 'disgust');
 
-        // Column lock VFX: zoom+shake portrait img of the free (shootable) column
-        const _focusEls = [portraitLeftEl, portraitImgEl, portraitRightEl];
-        if (_focusEls[mpdFreeColumn]) _focusEls[mpdFreeColumn].classList.add('mpd-col-focus');
+        // Lock VFX: shake the free (shootable) panel's speaker
+        debateOverlay?.querySelector(`#mpd-col-${mpdFreeColumn}`)?.classList.add('mpd-col-focus');
+        clearTimeout(mpdLockAutoTimer);
+        mpdLockAutoTimer = setTimeout(() => { mpdLockAutoTimer = null; if (mpdLockActive) mpdBreakLock(); }, 9000);
 
-        // Speed-lines radiating from centre of the free column
+        // Speed-lines radiating from the free panel's speaker
         const _colDiv = debateOverlay?.querySelector(`#mpd-col-${mpdFreeColumn}`);
         if (_colDiv) {
             const slWrap = document.createElement('div');
@@ -4783,6 +6305,8 @@ ${historyText}
     }
 
     function mpdBreakLock() {
+        clearTimeout(mpdLockAutoTimer);
+        mpdLockAutoTimer   = null;
         mpdLockActive      = false;
         mpdFreeColumn      = -1;
         mpdChainBreakCount = 0;
@@ -4798,7 +6322,7 @@ ${historyText}
             if (!colEl) continue;
             colEl.classList.add('mpd-chain-break-flash');
             setTimeout(() => colEl.classList.remove('mpd-chain-break-flash'), 450);
-            void mpdSwapColumnEmotion(c, 'anger');
+            mpdSwapColumnEmotion(c, 'anger');
         }
     }
 
@@ -4816,6 +6340,7 @@ ${historyText}
             portraitSlots[c]?.classList.toggle('mpd-locked', locked);
             const colEl = debateOverlay?.querySelector(`#mpd-col-${c}`);
             colEl?.classList.toggle('mpd-key-col', mpdLockActive && c === mpdFreeColumn);
+            if (mpdUse3d) gcp3d?.setPanelDim?.(c, locked ? 0.72 : 0);
         }
         if (reticleEl) reticleEl.dataset.locked = mpdLockActive ? '1' : '0';
     }
@@ -4825,10 +6350,10 @@ ${historyText}
         if (!counter) return;
         // Without Beta Block, or when no lock is active, never show the counter
         if (!mpdSkillBetaBlock || !mpdLockActive) { counter.style.display = 'none'; return; }
-        // Lock is active: show remaining breaks needed above the free column
-        const cw = window.innerWidth / 3;
-        const cx = mpdFreeColumn * cw + cw / 2;
-        counter.style.left    = `${cx}px`;
+        // Lock is active: show remaining breaks needed above the free panel's speaker
+        const [fx, fy] = PANEL_LAYOUT[mpdFreeColumn]?.focus || [0.5, 0.5];
+        counter.style.left    = `${fx * window.innerWidth}px`;
+        counter.style.top     = `${Math.max(90, fy * window.innerHeight - 170)}px`;
         counter.style.display = 'block';
         counter.textContent   = String(mpdBreaksNeeded() - mpdChainBreakCount);
     }
@@ -4836,7 +6361,7 @@ ${historyText}
     function mpdOnRPress() {
         if (nsdIntroPlaying) return;
         if (mpdLockActive) {
-            const col = Math.max(0, Math.min(2, Math.floor((lastCursorX / window.innerWidth) * 3)));
+            const col = mpdPanelAt(lastCursorX, lastCursorY);
             if (col !== mpdFreeColumn) {
                 // Cursor is in a locked column — block and give feedback
                 mpdShowBlockedFeedback(col);
@@ -4975,11 +6500,13 @@ ${historyText}
 
     function playNextChunk() {
         if (currentState !== TrialPhases.NON_STOP_DEBATE) return;
+        if (nsdAsidePlaying) return;     // a scene has the camera; it restarts playback itself
         if (!debateSectionsActive?.length) return;
 
         const section = debateSectionsActive[debateSectionIndex % debateSectionsActive.length];
         const speakerName = section?.speakerName || '???';
-        const parts = Array.isArray(section?.parts) ? section.parts : [];
+        // 3D courtroom: a statement arrives as 1–3 phrases that pile up (V3).
+        const parts = gcp3d ? getSectionPhrases3d(section) : (Array.isArray(section?.parts) ? section.parts : []);
         if (!parts.length) return;
 
         const part = parts[debatePartIndex % parts.length];
@@ -4993,27 +6520,59 @@ ${historyText}
         void updateDebatePortraits(speakerName, emotion);
         updateSeatingDebug(speakerName);
 
-        // Parade-scroll to the new speaker on section change (NSD only, not MPD)
-        if (prevSpeaker !== null && prevSpeaker !== speakerName) {
+        // Parade-scroll to the new speaker on section change (NSD only, not MPD).
+        // 3D: swoop along the ring instead (also from the intro orbit to the
+        // first speaker).
+        if (gcp3d) {
+            const actor = gcp3dActorName(speakerName);
+            // The setup preload already sets portraitSpeaker to the first
+            // speaker, so line 1 needs the pending flag to stop the orbit.
+            if (actor && (gcp3dSwoopPending || prevSpeaker === null || prevSpeaker !== speakerName)) {
+                gcp3d.swoop(actor);
+                debateSwoopAt = performance.now();
+            }
+            gcp3dSwoopPending = false;
+        } else if (prevSpeaker !== null && prevSpeaker !== speakerName) {
             startSpeakerShiftParade(prevSpeaker, speakerName, emotion);
         }
 
+        nsdShowingKey = `s${debateSectionIndex % currentDebateSections}`;
+        const gen = nsdPlaybackGen;
+        startChunkCamera();
         showStatementChunk({
             text: part.text,
             isWeakPoint: Boolean(part.isWeakPoint),
+            phraseIndex: debatePartIndex,
+            isLastPhrase: debatePartIndex >= parts.length - 1,
             laneY: getLaneY(debatePartIndex),
             weakMarkup: part.weakMarkup,
-            whiteNoise: part.isWeakPoint ? (section.whiteNoise || null) : null,
+            // On the weak phrase; a statement without one gets its noise on
+            // its last phrase.
+            whiteNoise: (part.isWeakPoint || (!parts.some(p => p.isWeakPoint) && debatePartIndex >= parts.length - 1)) ? (section.whiteNoise || null) : null,
             speakerName,
             emotion,
         }).then(() => {
             if (currentState !== TrialPhases.NON_STOP_DEBATE) return;
+            if (gen !== nsdPlaybackGen) return;   // restarted (wrong-shot penalty)
             debatePartIndex++;
+            let loopEnded = false;
             if (debatePartIndex >= parts.length) {
                 debatePartIndex = 0;
                 debateSectionIndex = (debateSectionIndex + 1) % currentDebateSections;
+                loopEnded = debateSectionIndex === 0;
             }
-            playbackTimerId = window.setTimeout(playNextChunk, 1200);
+            if (loopEnded && isNsdLoopAsideOn()) {
+                playNsdLoopAside()
+                    .then(() => {
+                        nsdIntroPlaying = false;
+                        if (currentState === TrialPhases.NON_STOP_DEBATE) playNextChunk();
+                    });
+                return;
+            }
+            // Phrases of one 3D statement follow each other directly; the
+            // pause is between statements.
+            const gap = (gcp3d && debatePartIndex !== 0) ? 0 : 1200;
+            playbackTimerId = window.setTimeout(playNextChunk, gap);
         });
     }
 
@@ -5043,6 +6602,138 @@ ${historyText}
         for (const el of valid) for (const s of CAM_SHOTS) el.classList.remove(`dangan-portrait-cam-${s}`);
         void valid[0].offsetWidth;
         for (const el of valid) el.classList.add(`dangan-portrait-cam-${shot}`);
+    }
+
+    // ── Talk-phase camera (trial/cameraMoves.js) ─────────────────────────
+    // Every line gets a new framing, never the same twice running, like the
+    // V3 talk phase. User moves tagged for the slot join the built-ins.
+    function talkMovesOn() {
+        return extensionSettings?.[extensionName]?.talkCameraMoves !== false;
+    }
+    // ── User line spawn variations (trial/lineSpawns.js) ─────────────────
+    // A compiled user preset for `mode` ("nsd" | "mpd" | "rs"), or null to
+    // use the game's own spawn. Never the same preset twice running.
+    const lastLineSpawn = {};
+    let nsdStatementSpawn = null;   // the current NSD statement's user spawn spec
+    function pickLineSpawn(mode) {
+        const st = extensionSettings?.[extensionName] || {};
+        const list = Array.isArray(st.lineSpawns) ? st.lineSpawns : [];
+        if (!list.length) return null;
+        const bw = st.lineSpawnBuiltinWeight?.[mode];
+        const p = pickSpawn(mode, { extra: list, builtinWeight: Number.isFinite(Number(bw)) ? Number(bw) : 1, avoid: lastLineSpawn[mode] });
+        if (!p) return null;
+        lastLineSpawn[mode] = p.id;
+        return compileSpawn(p);
+    }
+    // CSS transform for a 2D line at (x, y) px with spawn values `v`.
+    function spawnTransform2d(v, x, y, baseRot = 0) {
+        const z = Math.min(0.85, v.z || 0) * 900;
+        const depth = (z || v.rotY) ? ` perspective(900px) translateZ(${z.toFixed(1)}px) rotateY(${(v.rotY || 0).toFixed(2)}deg)` : '';
+        return `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)${depth} rotate(${(baseRot + v.rot).toFixed(2)}deg) scale(${Math.max(0, v.scale).toFixed(3)})`;
+    }
+
+    function userCameraMoves() {
+        const list = extensionSettings?.[extensionName]?.cameraMoves;
+        return Array.isArray(list) ? list : [];
+    }
+    function pickCameraMove(use, avoid) {
+        const settings = extensionSettings?.[extensionName] || {};
+        return pickMove(use, { extra: userCameraMoves(), avoid, builtins: settings.builtinCameraMoves !== false })
+            || (use === 'talkSpeaker' ? pickMove('talkLine', { extra: userCameraMoves(), avoid }) : null);
+    }
+    const lastTalkShot = { name: null, id: null, at: 0, lineKey: null, linesSince: 0 };
+    function talkShot(name, use) {
+        if (!gcp3d || !name) return false;
+        if (performance.now() < pullInUntil) return false;
+        const spec = pickCameraMove(use, lastTalkShot.id);
+        if (!spec) return false;
+        if (!gcp3d.playMove(spec, { target: name })) return false;
+        Object.assign(lastTalkShot, { name, id: spec.id, at: performance.now(), linesSince: 0 });
+        return true;
+    }
+    // When the talk phase re-frames while one person keeps talking:
+    // "speaker" never (only on speaker changes), "long" once in a long
+    // speech (3+ new lines and 15 s since the last shot), "line" every line.
+    const TALK_REFRESH_MS = 15000;
+    const TALK_REFRESH_LINES = 3;
+    function talkRefreshMode() {
+        const v = extensionSettings?.[extensionName]?.talkCameraRefresh;
+        return v === 'speaker' || v === 'line' ? v : 'long';
+    }
+    // 2D stage: the same shot data as a transform animation on the stage
+    // (and, softer, on the background).
+    const talk2dAnims = new WeakMap();
+    function talkShot2d(elements, use, name = null) {
+        const spec = pickCameraMove(use, lastTalkShot.id);
+        if (!spec) { applyCamShot(...elements); return; }
+        const { keys, anchor, duration } = resolveMoveKeys(spec);
+        const dur = Math.max(400, duration || 4000);
+        const frames = [];
+        keys.forEach((k, i) => {
+            if (k.cut && i > 0) frames.push({ offset: Math.max(0, (k.t - 1) / dur), transform: keyToTransform2d(keys[i - 1], anchor), easing: 'linear' });
+            frames.push({ offset: Math.min(1, k.t / dur), transform: keyToTransform2d(k, anchor), easing: 'linear' });
+        });
+        // Easing per segment, from the key it eases into.
+        for (let i = 0; i < frames.length - 1; i++) frames[i].easing = 'linear';
+        keys.forEach((k, i) => {
+            if (i === 0) return;
+            const idx = frames.findIndex(f => Math.abs(f.offset - Math.min(1, k.t / dur)) < 1e-9);
+            if (idx > 0) frames[idx - 1].easing = ({ sine: 'ease-in-out', inOut: 'cubic-bezier(.65,0,.35,1)', out: 'cubic-bezier(.33,1,.68,1)', in: 'cubic-bezier(.32,0,.67,0)', linear: 'linear' })[k.ease] || 'ease-in-out';
+        });
+        if (frames.length === 1) frames.push({ ...frames[0], offset: 1 });
+        if (frames[frames.length - 1].offset < 1) frames.push({ ...frames[frames.length - 1], offset: 1 });
+        const valid = elements.filter(Boolean);
+        valid.forEach((el, i) => {
+            for (const s of CAM_SHOTS) el.classList.remove(`dangan-portrait-cam-${s}`);
+            try { talk2dAnims.get(el)?.cancel(); } catch { /* ignore */ }
+            // The background moves at half strength (parallax).
+            const kf = i === 0 ? frames : frames.map(f => ({ ...f, transform: f.transform.replace(/-?\d+(\.\d+)?/g, (m, _g, off, str) => {
+                const unit = str.slice(off + m.length, off + m.length + 3);
+                if (unit.startsWith('px')) return (Number(m) * 0.5).toFixed(1);
+                if (unit.startsWith('deg')) return (Number(m) * 0.5).toFixed(2);
+                return (1 + (Number(m) - 1) * 0.5).toFixed(3);
+            }) }));
+            try {
+                talk2dAnims.set(el, el.animate(kf, { duration: dur, fill: 'forwards', iterations: spec.end === 'loop' ? Infinity : 1 }));
+            } catch { /* ignore */ }
+        });
+        Object.assign(lastTalkShot, { name, id: spec.id, at: performance.now(), linesSince: 0 });
+    }
+    // VN box showed a new line of a chat message (index.js renderCurrent).
+    // Held while another shot owns the camera (the Rebuttal Showdown split
+    // shown while an objection is read).
+    let talkShotsHeld = false;
+    function setTalkShotsHeld(held) {
+        talkShotsHeld = !!held;
+    }
+
+    function onTalkLine(name, lineKey) {
+        if (!trialActive || !talkMovesOn() || isDebateActive() || cutsceneDepth > 0 || talkShotsHeld) return;
+        if (performance.now() < pullInUntil) return;   // the pull-in is playing (3D or 2D)
+        if (!name || lineKey === lastTalkShot.lineKey) return;
+        lastTalkShot.lineKey = lineKey;
+        // The speaker change already gave this line its shot.
+        if (performance.now() - lastTalkShot.at < 1600) return;
+        // Same speaker: keep the current shot unless the refresh mode says
+        // it's time for a new angle.
+        const sameSpeaker = isMonokuma(name)
+            ? lastTalkShot.name === THRONE_ACTOR || lastTalkShot.name === null
+            : (gcp3d ? gcp3dActorName(name) : name) === lastTalkShot.name;
+        if (sameSpeaker) {
+            lastTalkShot.linesSince++;
+            const mode = talkRefreshMode();
+            if (mode === 'speaker') return;
+            if (mode === 'long' && (lastTalkShot.linesSince < TALK_REFRESH_LINES || performance.now() - lastTalkShot.at < TALK_REFRESH_MS)) return;
+        }
+        if (isMonokuma(name)) {
+            if (gcp3d) talkShot(THRONE_ACTOR, 'monokuma');
+            else talkShot2d([document.getElementById('dangan-monokuma-overlay'), gcpBgLoopEl], 'monokuma');
+            return;
+        }
+        if (gcp3d) {
+            const actor = gcp3dActorName(name);
+            if (actor) talkShot(actor, 'talkLine');
+        } else if (gcpStage) talkShot2d([gcpStage, gcpBgLoopEl], 'talkLine', name);
     }
 
     function applyCamShot(...elements) {
@@ -5139,8 +6830,131 @@ ${historyText}
         await Promise.all(updates);
     }
 
-    function showStatementChunk({ text, isWeakPoint, laneY, weakMarkup, whiteNoise, speakerName, emotion }) {
+    // ── 3D debate text (trial/nsdText3d.js) ──────────────────────────────
+    function getNsdText3d() {
+        if (!gcp3d) return null;
+        if (!nsdText3d || nsdText3d.court !== gcp3d) {
+            nsdText3d?.dispose();
+            nsdText3d = createNsdText3d(gcp3d);
+        }
+        return nsdText3d;
+    }
+    function clearNsdText3d(animate = false) {
+        nsdText3d?.clearAll({ animate });
+    }
+
+    // A section's statement as phrases (cached on the section). The weak or
+    // agree span lands in exactly one phrase; a weak part with no markup
+    // (the whole line is the target) stays one bracketed phrase.
+    function getSectionPhrases3d(section) {
+        if (section._phrases3d) return section._phrases3d;
+        const out = [];
+        for (const part of (Array.isArray(section?.parts) ? section.parts : [])) {
+            const raw = stripSurroundingQuotes(String(part.text || ''));
+            const hasWeakMarkup = /\[\[[^\]]+\]\]/.test(raw);
+            if (part.isWeakPoint && !hasWeakMarkup) {
+                out.push({ ...part, text: `[[${raw.replace(/\[\[|\]\]/g, '')}]]`, isWeakPoint: true });
+                continue;
+            }
+            for (const phrase of splitStatementIntoPhrases(raw)) {
+                out.push({ ...part, text: phrase, isWeakPoint: Boolean(part.isWeakPoint) && /\[\[[^\]]+\]\]/.test(phrase) });
+            }
+        }
+        section._phrases3d = out;
+        return out;
+    }
+
+    function showStatementPhrase3d({ text, isWeakPoint, phraseIndex, isLastPhrase = true, whiteNoise, speakerName, emotion }) {
+        const t3 = getNsdText3d();
+        if (!t3) return Promise.resolve();
+        if (playbackTimerId) window.clearTimeout(playbackTimerId);
+        playbackTimerId = null;
+        if (statementAnimation) {
+            try { statementAnimation.cancel(); } catch {}
+            statementAnimation = null;
+        }
+
+        // A new statement (first phrase) clears the previous speaker's text.
+        if (phraseIndex === 0 || !statementEl) {
+            t3.clearAll({ animate: true });
+            statementEl?.remove();
+            const holder = document.createElement('div');
+            holder.className = 'dangan-floating-statement nsd3d-holder';
+            if (speakerName) holder.dataset.speakerName = String(speakerName);
+            if (nsdShowingKey) holder.dataset.wpKey = nsdShowingKey;
+            debateOverlay.appendChild(holder);
+            statementEl = holder;
+            currentWeakPointInfo = null;
+            clearAllWhiteNoise();
+            // One user line spawn (or none) per statement; each phrase gets
+            // its own sampled copy.
+            nsdStatementSpawn = pickLineSpawn('nsd')?.spec || null;
+        }
+        const holder = statementEl;
+        const raw = String(text || '');
+        const plainLen = raw.replace(/\[\[|\]\]|\(\(|\)\)/g, '').length;
+        const spawn = nsdStatementSpawn ? compileSpawn(nsdStatementSpawn) : null;
+        // The preset's spawn point pins the first phrase on screen; later
+        // phrases find free spots around the speaker as usual.
+        const pin = spawn?.spawn && phraseIndex === 0 && (spawn.spawn.x != null || spawn.spawn.y != null)
+            ? { x: (spawn.spawn.x ?? 0.5) * (window.innerWidth || 1200), y: (spawn.spawn.y ?? 0.45) * (window.innerHeight || 800), rot: 0, width: (window.innerWidth || 1200) * 0.55 }
+            : null;
+
+        return new Promise((resolve) => {
+            let cancelled = false;
+            let rafId = 0;
+            const finish = () => { if (rafId) cancelAnimationFrame(rafId); rafId = 0; resolve(); };
+            statementAnimation = { cancel: () => { cancelled = true; finish(); } };
+
+            t3.showPhrase({
+                raw,
+                isWeakPoint,
+                font: getEmotionFont?.(emotion, speakerName),
+                speaker: gcp3dActorName(speakerName),
+                first: phraseIndex === 0,
+                proxyContainer: holder,
+                scream: isAllCapsLine(raw.replace(/\[\[|\]\]/g, '')),
+                spawn,
+                screen: pin,
+            }).then((handle) => {
+                if (cancelled || !handle) { finish(); return; }
+                if (isWeakPoint) {
+                    const wp = handle.markup.find(m => m.kind === 'weak');
+                    if (wp) currentWeakPointInfo = { text: wp.text, element: wp.el };
+                }
+                handle.landed.then(() => {
+                    if (cancelled || !isDebateActive()) return;
+                    if (!whiteNoise) return;
+                    const wpm = handle.markup.find(m => m.kind === 'weak');
+                    spawnWhiteNoiseSet(whiteNoise, wpm ? wnAnchorOf(wpm.el) : () => handle.screenCenter(), { max: wpm ? 3 : 2 });
+                });
+                // Reading time on the debate clock (slow-mo / hit-stop aware).
+                // A statement's phrases follow each other closely; only the
+                // last one holds for the full reading time.
+                const entranceMs = handle.entrance === 'flip' ? 720 : 600;
+                const hold = isLastPhrase
+                    ? entranceMs + (isWeakPoint ? 2400 : 1500) + plainLen * 30
+                    : entranceMs + 420 + plainLen * 14;
+                let elapsed = 0;
+                let last = performance.now();
+                const tick = (now) => {
+                    if (cancelled || !isDebateActive() || statementEl !== holder) { finish(); return; }
+                    elapsed += debateDelta(Math.min(now - last, 100));
+                    last = now;
+                    if (elapsed >= hold) { finish(); return; }
+                    rafId = requestAnimationFrame(tick);
+                };
+                rafId = requestAnimationFrame(tick);
+            }).catch((err) => {
+                console.warn('[Dangan][Trial] 3D statement failed:', err);
+                finish();
+            });
+        });
+    }
+
+    function showStatementChunk({ text, isWeakPoint, phraseIndex = 0, isLastPhrase = true, laneY, weakMarkup, whiteNoise, speakerName, emotion }) {
         if (!debateOverlay) return Promise.resolve();
+        if (gcp3d) return showStatementPhrase3d({ text, isWeakPoint, phraseIndex, isLastPhrase, whiteNoise, speakerName, emotion });
 
         if (playbackTimerId) window.clearTimeout(playbackTimerId);
         playbackTimerId = null;
@@ -5157,43 +6971,25 @@ ${historyText}
         clearAllWhiteNoise();
 
         const el = document.createElement('div');
-        el.className = 'dangan-floating-statement dangan-statement-single';
+        el.className = 'dangan-floating-statement dangan-statement-single nsd-v3';
+        if (nsdShowingKey) el.dataset.wpKey = nsdShowingKey;
         const w = window.innerWidth || 1200;
         el.style.width = `${Math.min(Math.round(w * 0.82), 980)}px`;
         if (speakerName) el.dataset.speakerName = String(speakerName);
         const emoFont = getEmotionFont?.(emotion, speakerName);
         if (emoFont) el.style.fontFamily = emoFont;
         const rawText = stripSurroundingQuotes(String(text || ''));
-        const hasAgreeText = /\(\([^)]+\)\)/.test(rawText);
-        const cleanedText = rawText.replace(/\[\[|\]\]/g, '').replace(/\(\(|\)\)/g, '');
-
-        if (isWeakPoint || hasAgreeText) {
-            // Walk the raw text, escape each plain segment once, wrap weak spans once.
-            // Never call escapeHtml twice on the same content (avoids &amp;amp; etc.).
-            let html = '';
-            let lastIndex = 0;
-            // Mutual exclusivity: if agree marker present, strip any weak point brackets first
-            let renderText = rawText;
-            if (hasAgreeText && /\[\[[^\]]+\]\]/.test(renderText)) {
-                renderText = renderText.replace(/\[\[\s*([^\]]+?)\s*\]\]/g, '$1');
-            }
-            const tokenRegex = /\[\[\s*([^\]]+?)\s*\]\]|\(\(\s*([^)]+?)\s*\)\)/gi;
-            let match;
-            while ((match = tokenRegex.exec(renderText)) !== null) {
-                html += escapeHtml(renderText.slice(lastIndex, match.index));
-                if (match[1] !== undefined) {
-                    html += `<span class="dangan-weak-point">${escapeHtml(match[1].trim())}</span>`;
-                } else {
-                    html += `<span class="dangan-agree-text">${escapeHtml(match[2].trim())}</span>`;
-                }
-                lastIndex = match.index + match[0].length;
-            }
-            html += escapeHtml(renderText.slice(lastIndex));
-            el.innerHTML = html;
-        } else {
-            el.textContent = cleanedText;
-        }
+        // V3 layout: mixed word sizes, stacked/tilted/vertical lines. Weak
+        // brackets only count when this part is the weak point (a column picked
+        // at random has no markup — the whole statement is the target then).
+        const layoutSource = isWeakPoint ? rawText : rawText.replace(/\[\[|\]\]/g, '');
+        // A user line spawn (if any) may limit the layouts and drives the motion.
+        const spawn = pickLineSpawn('nsd');
+        const stmtLayout = layoutStatement(layoutSource, spawn?.layouts?.length ? { allow: spawn.layouts } : {});
+        el.innerHTML = renderStatementHtml(stmtLayout, escapeHtml);
+        el.dataset.layout = stmtLayout.layout;
         debateOverlay.appendChild(el);
+        fitStatementToScreen(el);
 
         if (isWeakPoint) {
             const wp = el.querySelector('.dangan-weak-point');
@@ -5208,8 +7004,10 @@ ${historyText}
 
         const centerX = Math.round(w * 0.52);
         const centerY = Math.round(h * 0.50);
-        const startX = centerX + Math.round(Math.random() * 40 - 20);
-        const startY = centerY + Math.round(Math.random() * 36 - 18) + Math.round((baseY - centerY) * 0.15);
+        let startX = centerX + Math.round(Math.random() * 40 - 20);
+        let startY = centerY + Math.round(Math.random() * 36 - 18) + Math.round((baseY - centerY) * 0.15);
+        if (spawn?.spawn?.x != null) startX = spawn.spawn.x * w;
+        if (spawn?.spawn?.y != null) startY = spawn.spawn.y * h;
 
         // ── White noise pattern selection ───────────────────────────
         const WN_PATTERNS = [
@@ -5246,7 +7044,10 @@ ${historyText}
             ? WN_PATTERNS[Math.floor(Math.random() * WN_PATTERNS.length)]
             : null;
 
-        const motionMode = Math.random() < 0.18 ? 'pov' : 'drift';
+        // drift: slides sideways; pov: quick push toward camera; swoop: flies in
+        // from behind the camera in 3D, settles, then flies past at the end.
+        const motionRoll = Math.random();
+        const motionMode = motionRoll < 0.12 ? 'pov' : motionRoll < 0.52 ? 'swoop' : 'drift';
         const dir = Math.random() < 0.5 ? -1 : 1;
         const driftX = dir * Math.round(w * 0.11);
         // Suppress rotation for structured patterns so WN placement reads clearly
@@ -5255,21 +7056,18 @@ ${historyText}
         const endX = startX + driftX;
         const endY = startY + (motionMode === 'drift' ? Math.round(Math.random() * 16 - 8) : Math.round(Math.random() * 10 - 5));
 
-        const duration = motionMode === 'drift'
-            ? (6600 + Math.floor(Math.random() * 1500))
-            : (1800 + Math.floor(Math.random() * 450));
+        const duration = motionMode === 'pov'
+            ? (1800 + Math.floor(Math.random() * 450))
+            : (6600 + Math.floor(Math.random() * 1500));
+        const swoopTilt = (Math.random() * 2 - 1) * 22; // rotateY on entry
         let rafId = 0;
         let cancelled = false;
         let lastNow = performance.now();
         let elapsed = 0;
         const isScreaming = isAllCapsLine(el.textContent);
 
-        if (wnPattern) {
-            const count = wnPattern.count();
-            for (let i = 0; i < count; i++) {
-                const wnText = whiteNoise[i % whiteNoise.length];
-                spawnWhiteNoise(wnText, startX, startY, wnPattern.offsets ? wnPattern.offsets(i) : null);
-            }
+        if (Array.isArray(whiteNoise) && whiteNoise.length) {
+            { const wpEl = el.querySelector('.dangan-weak-point, .mpd-weak-point'); spawnWhiteNoiseSet(whiteNoise, wnAnchorOf(wpEl || el), { max: wpEl ? 3 : 2 }); }
         }
 
         return new Promise(resolve => {
@@ -5288,11 +7086,33 @@ ${historyText}
 
                 // Variable time step based on speedModifier (capped to prevent tab-switch jumps)
                 const dt = Math.min(now - lastNow, 100);
-                const delta = dt * speedModifier;
+                const delta = debateDelta(dt);
                 lastNow = now;
                 elapsed += delta;
 
                 const p = Math.max(0, Math.min(1, elapsed / duration));
+
+                if (spawn) {
+                    // User line spawn: its keyframes drive everything.
+                    const v = spawn.valuesAt(elapsed, duration);
+                    const shake = isScreaming ? (Math.sin(now / 28) * 2.2) : 0;
+                    const shakeY = isScreaming ? (Math.cos(now / 24) * 1.6) : 0;
+                    el.style.opacity = String(Math.max(0, Math.min(1, v.opacity)));
+                    el.style.filter = v.blur > 0.05 ? `blur(${v.blur.toFixed(2)}px)` : '';
+                    el.style.transform = spawnTransform2d(v, startX + v.x * w + shake, startY + v.y * h + shakeY);
+                    if (p >= 1) {
+                        el.remove();
+                        if (statementEl === el) {
+                            statementEl = null;
+                            statementAnimation = null;
+                            if (currentWeakPointInfo?.element === el) currentWeakPointInfo = null;
+                        }
+                        finish();
+                        return;
+                    }
+                    rafId = requestAnimationFrame(frame);
+                    return;
+                }
 
                 const x = startX + (endX - startX) * p;
                 const y = startY + (endY - startY) * p;
@@ -5309,10 +7129,27 @@ ${historyText}
                 if (p < 0.12) opacity = p / 0.12;
                 else if (p > 0.86) opacity = Math.max(0, (1 - p) / 0.14);
 
+                let depth = '';
+                if (motionMode === 'swoop') {
+                    // 0–18%: in from z=700 (huge, blurred); 88–100%: out past the camera.
+                    let z = 0, ry = 0, blur = 0;
+                    if (p < 0.18) {
+                        const q = 1 - Math.pow(1 - p / 0.18, 3);
+                        z = 700 * (1 - q); ry = swoopTilt * (1 - q); blur = 6 * (1 - q);
+                        opacity = Math.min(1, p / 0.06);
+                    } else if (p > 0.88) {
+                        const q = Math.pow((p - 0.88) / 0.12, 2);
+                        z = 520 * q; ry = -swoopTilt * 0.6 * q; blur = 5 * q;
+                        opacity = Math.max(0, 1 - q);
+                    }
+                    depth = ` perspective(900px) translateZ(${z.toFixed(1)}px) rotateY(${ry.toFixed(2)}deg)`;
+                    el.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : '';
+                }
+
                 el.style.opacity = String(opacity);
                 const shake = isScreaming ? (Math.sin(now / 28) * 2.2) : 0;
                 const shakeY = isScreaming ? (Math.cos(now / 24) * 1.6) : 0;
-                el.style.transform = `translate(${x + shake}px, ${y + shakeY}px) translate(-50%, -50%) rotate(${rot}deg) scale(${scale})`;
+                el.style.transform = `translate(${x + shake}px, ${y + shakeY}px) translate(-50%, -50%)${depth} rotate(${rot}deg) scale(${scale})`;
 
                 if (p >= 1) {
                     el.remove();
@@ -5339,6 +7176,129 @@ ${historyText}
 
             rafId = requestAnimationFrame(frame);
         });
+    }
+
+    // ── Per-line camera drift ────────────────────────────────────────────────
+    // V3 slowly pans/zooms on the speaker for every line. Uses the individual
+    // `scale` / `translate` / `rotate` properties so it composes with the
+    // speaker-change cam shots (which animate `transform`).
+    const CHUNK_CAM_PRESETS = [
+        { s: 1.06, x: 0,   y: 0,  r: 0 },     // push in
+        { s: 1.04, x: -28, y: 0,  r: 0 },     // pan left
+        { s: 1.04, x: 28,  y: 0,  r: 0 },     // pan right
+        { s: 1.08, x: 0,   y: 10, r: -1.6 },  // dutch tilt
+        { s: 1.08, x: 0,   y: 10, r: 1.6 },
+        { s: 1.0,  x: 0,   y: 0,  r: 0 },     // pull back
+    ];
+    const chunkCam = { s: 1, x: 0, y: 0, r: 0, raf: 0, lastPreset: -1 };
+    let debateSwoopAt = 0;
+    const debateMove = { id: null, timer: 0 };
+    function debateMovesOn() {
+        return extensionSettings?.[extensionName]?.debateCameraMoves !== false;
+    }
+    // 3D: a statement shot from the move library (arc with a Dutch tilt, low
+    // rising angle, wide down the podium arc...), later phrases pull back or
+    // push in. After a swoop onto a new speaker the shot eases in once the
+    // swoop lands; otherwise statements hard-cut, as in V3.
+    function playDebateMove(use, actor) {
+        clearTimeout(debateMove.timer);
+        const spec = pickCameraMove(use, debateMove.id);
+        if (!spec || !actor) return false;
+        debateMove.id = spec.id;
+        const sinceSwoop = performance.now() - debateSwoopAt;
+        const run = (blend) => { if (gcp3d && currentState === TrialPhases.NON_STOP_DEBATE && !nsdAsidePlaying) gcp3d.playMove(spec, { target: actor, blend }); };
+        if (use === 'debatePhrase') run(700);
+        else if (sinceSwoop < 560) debateMove.timer = setTimeout(() => run(420), 560 - sinceSwoop);
+        else run(0);
+        return true;
+    }
+
+    function applyChunkCamera(stage) {
+        stage.style.scale = chunkCam.s.toFixed(4);
+        stage.style.translate = `${chunkCam.x.toFixed(2)}px ${chunkCam.y.toFixed(2)}px`;
+        stage.style.rotate = `${chunkCam.r.toFixed(3)}deg`;
+    }
+
+    function resetChunkCamera() {
+        if (chunkCam.raf) cancelAnimationFrame(chunkCam.raf);
+        chunkCam.raf = 0;
+        Object.assign(chunkCam, { s: 1, x: 0, y: 0, r: 0 });
+        const stage = debateOverlay?.querySelector('.dangan-trial-portrait-stage');
+        if (stage) { stage.style.scale = ''; stage.style.translate = ''; stage.style.rotate = ''; }
+    }
+
+    function startChunkCamera() {
+        const stage = debateOverlay?.querySelector('.dangan-trial-portrait-stage');
+        if (!stage) return;
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
+        let idx;
+        do { idx = Math.floor(Math.random() * CHUNK_CAM_PRESETS.length); } while (idx === chunkCam.lastPreset);
+        chunkCam.lastPreset = idx;
+        let target = CHUNK_CAM_PRESETS[idx];
+        // Debates use the classic camera (swoop + drift presets below). Only
+        // camera moves the user made and tagged for debates replace it.
+        const use = debatePartIndex > 0 ? 'debatePhrase' : 'debateStatement';
+        const userDebateMove = debateMovesOn() && userCameraMoves().some(m => Array.isArray(m?.uses) && m.uses.includes(use));
+        if (gcp3d && userDebateMove) {
+            const sec = debateSectionsActive?.[debateSectionIndex % (debateSectionsActive?.length || 1)];
+            const actor = gcp3dActorName(sec?.speakerName || '');
+            if (playDebateMove(use, actor)) return;
+        }
+        if (!gcp3d && userDebateMove) {
+            // 2D: the end framing of the user's debate shot, as a slow stage drift.
+            const spec = pickCameraMove(use, debateMove.id);
+            if (spec && spec.anchor !== 'ring') {
+                debateMove.id = spec.id;
+                const { keys } = resolveMoveKeys(spec);
+                const k = keys[keys.length - 1];
+                target = {
+                    s: Math.max(0.94, Math.min(1.16, 1 / Math.max(0.5, k.dist) ** 0.5)),
+                    x: -(k.yaw * 1.8 + k.lookYaw * 2.5),
+                    y: k.height * 40 - k.lookHeight * 30,
+                    r: -k.roll * 0.3,
+                };
+            }
+        }
+        if (gcp3d) {
+            // Later phrases of a statement pull back to take in the neighbours,
+            // as the camera does in V3 when a statement grows.
+            if (debatePartIndex > 0) gcp3d.drift({ s: 0.86, x: (Math.random() < 0.5 ? -1 : 1) * 30, y: -6, r: 0 }, 2600);
+            else gcp3d.drift(target, 6500);
+            return;
+        }
+        const from = { s: chunkCam.s, x: chunkCam.x, y: chunkCam.y, r: chunkCam.r };
+        const DURATION = 6500;
+        let elapsed = 0;
+        let last = performance.now();
+        if (chunkCam.raf) cancelAnimationFrame(chunkCam.raf);
+        const tick = (now) => {
+            if (currentState !== TrialPhases.NON_STOP_DEBATE) { resetChunkCamera(); return; }
+            elapsed += debateDelta(Math.min(now - last, 100));
+            last = now;
+            const p = Math.min(1, elapsed / DURATION);
+            const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+            chunkCam.s = from.s + (target.s - from.s) * e;
+            chunkCam.x = from.x + (target.x - from.x) * e;
+            chunkCam.y = from.y + (target.y - from.y) * e;
+            chunkCam.r = from.r + (target.r - from.r) * e;
+            applyChunkCamera(stage);
+            chunkCam.raf = p < 1 ? requestAnimationFrame(tick) : 0;
+        };
+        chunkCam.raf = requestAnimationFrame(tick);
+    }
+
+    // Shrinks a laid-out statement so its longest line (or, for vertical
+    // layouts, its height once rotated) stays on screen. Weak spans can't
+    // wrap, so long ones need this.
+    function fitStatementToScreen(el) {
+        const inner = el.querySelector('.nsd-stmt-inner');
+        if (!inner) return;
+        const vertical = el.dataset.layout === 'vertical';
+        const extent = inner.offsetWidth;
+        const room = vertical ? window.innerHeight * 0.78 : Math.min(el.offsetWidth, window.innerWidth * 0.92);
+        if (!extent || extent <= room) return;
+        const base = parseFloat(getComputedStyle(el).fontSize) || 46;
+        el.style.fontSize = `${Math.max(18, Math.floor(base * room / extent))}px`;
     }
 
     function isAllCapsLine(text) {
@@ -5395,7 +7355,10 @@ ${historyText}
 
     function clearAllWhiteNoise() {
         for (const el of activeWhiteNoiseEls) el.remove();
+        for (const it of wnAnimPool) it.el.remove();   // still waiting for their turn
         activeWhiteNoiseEls = [];
+        wnAnimPool = [];
+        if (hoveredWhiteNoise) hoveredWhiteNoise = null;
     }
 
     function splitIntoThirds(str) {
@@ -5476,12 +7439,10 @@ ${historyText}
 
         if (hit >= 3) {
             el.classList.remove('hovered');
-            el.classList.add('breaking');
             if (hoveredWhiteNoise === el) hoveredWhiteNoise = null;
-            setTimeout(() => {
-                el.remove();
-                activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== el);
-            }, 340);
+            activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== el);
+            shatterWhiteNoise(el);
+            changeDebateTime(SILENCER_BONUS_MS);
         } else {
             // Replace text with remaining thirds
             el.textContent = thirds.slice(hit).join('');
@@ -5490,70 +7451,175 @@ ${historyText}
         }
     }
 
+    // Break: the letters fly apart from where the noise stands (it keeps its
+    // last position and tilt: it leaves the pool, so nothing moves it).
+    function shatterWhiteNoise(el) {
+        wnAnimPool = wnAnimPool.filter(it => it.el !== el);
+        el.classList.add('breaking');
+        const text = el.textContent || '';
+        el.textContent = '';
+        const spans = [];
+        for (const ch of text) {
+            const sp = document.createElement('span');
+            sp.className = 'dangan-wn-shard';
+            sp.textContent = ch;
+            el.appendChild(sp);
+            spans.push(sp);
+        }
+        const mid = (spans.length - 1) / 2;
+        spans.forEach((sp, i) => {
+            if (!sp.textContent.trim()) return;
+            const side = i - mid;
+            const dx = side * (14 + Math.random() * 22) + (Math.random() * 30 - 15);
+            const dy = -20 - Math.random() * 50 + Math.abs(side) * 6;
+            const rot = (Math.random() * 2 - 1) * 160;
+            try {
+                sp.animate([
+                    { transform: 'translate(0, 0) rotate(0deg) scale(1)', opacity: 1 },
+                    { transform: `translate(${(dx * 0.45).toFixed(1)}px, ${(dy * 0.6).toFixed(1)}px) rotate(${(rot * 0.4).toFixed(0)}deg) scale(1.1)`, opacity: 1, offset: 0.3 },
+                    { transform: `translate(${dx.toFixed(1)}px, ${(dy + 70).toFixed(1)}px) rotate(${rot.toFixed(0)}deg) scale(0.7)`, opacity: 0 },
+                ], { duration: 460 + Math.random() * 160, easing: 'cubic-bezier(.2,.7,.4,1)', fill: 'forwards' });
+            } catch { /* ignore */ }
+        });
+        setTimeout(() => el.remove(), 680);
+    }
+
     // Single shared RAF loop drives all white-noise elements — eliminates N concurrent loops.
+    // Each item follows its anchor (the weak span, or the phrase) live, so it
+    // stays on the statement while the camera and text move; it waits its
+    // turn (staggered pop-in), drifts slowly and fades out at the end.
     function runWnPool(now) {
-        let i = wnAnimPool.length;
-        while (i--) {
+        const W = window.innerWidth || 1200, H = window.innerHeight || 800;
+        const debateOn = isDebateActive();
+        // Pass 1 — reads only: anchors (3D anchors use the rect nsdText3d
+        // already computed, no layout), and each noise's size once on show.
+        const live = [];
+        for (let i = wnAnimPool.length - 1; i >= 0; i--) {
             const it = wnAnimPool[i];
-            if (!document.body.contains(it.el)) { wnAnimPool.splice(i, 1); continue; }
-            if (!isDebateActive()) {
+            if (!it.el.isConnected) { wnAnimPool.splice(i, 1); continue; }
+            if (!debateOn) {
                 it.el.remove();
                 activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== it.el);
                 if (hoveredWhiteNoise === it.el) hoveredWhiteNoise = null;
                 wnAnimPool.splice(i, 1); continue;
             }
             const dt = Math.min(now - it.lastNow, 100);
-            it.elapsed += dt * speedModifier;
+            it.elapsed += debateDelta(dt);
             it.lastNow = now;
-            const p   = Math.min(1, it.elapsed / it.duration);
-            const x   = it.startX + it.driftX * p;
-            const y   = it.startY + it.driftY * p;
-            const rot = it.rotStart + (it.elapsed / 1000) * it.rotSpeed;
-            let opacity = 1;
-            if (p < 0.08) opacity = p / 0.08;
-            else if (p > 0.88) opacity = Math.max(0, (1 - p) / 0.12);
-            it.el.style.opacity   = String(opacity);
-            it.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${rot}deg)`;
+            if (it.elapsed - it.delay < 0) continue;
+            const a = it.anchor?.() || null;
+            if (a && Number.isFinite(a.x) && Number.isFinite(a.y)) it.last = a;
+            live.push(it);
+        }
+        // Sizes of newly shown noise: measured together, after the reads.
+        const fresh = live.filter(it => !it.shown);
+        for (const it of fresh) { it.el.style.visibility = ''; }
+        for (const it of fresh) { it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; }
+        // Pass 2 — writes only.
+        for (const it of live) {
+            if (!it.shown) { it.shown = true; activeWhiteNoiseEls.push(it.el); }
+            const t = it.elapsed - it.delay;
+            const p = Math.min(1, t / it.duration);
+            const x = Math.max(70, Math.min(W - 70, it.last.x + it.ox + it.dx * p));
+            const y = Math.max(50, Math.min(H - 50, it.last.y + it.oy + it.dy * p));
+            // Pop in (overshoot), then hold; fade out at the end.
+            const pop = t < 170 ? 1.45 - 0.45 * (1 - Math.pow(1 - t / 170, 3)) : 1;
+            const opacity = p > 0.9 ? Math.max(0, (1 - p) / 0.1) : 1;
+            it.el.style.opacity = String(opacity);
+            it.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) rotate(${it.rot.toFixed(1)}deg) scale(${pop.toFixed(3)})`;
+            // Hit box for the hover test (rotated box's bounds), no DOM read.
+            const c = Math.abs(Math.cos(it.rot * Math.PI / 180)), sn = Math.abs(Math.sin(it.rot * Math.PI / 180));
+            const hw = ((it.w || 120) * c + (it.h || 34) * sn) / 2, hh = ((it.w || 120) * sn + (it.h || 34) * c) / 2;
+            it.el._hit = { left: x - hw, right: x + hw, top: y - hh, bottom: y + hh };
             if (p >= 1) {
                 it.el.remove();
                 activeWhiteNoiseEls = activeWhiteNoiseEls.filter(n => n !== it.el);
                 if (hoveredWhiteNoise === it.el) hoveredWhiteNoise = null;
-                wnAnimPool.splice(i, 1);
+                wnAnimPool = wnAnimPool.filter(n => n !== it);
             }
         }
         wnPoolRafId = wnAnimPool.length ? requestAnimationFrame(runWnPool) : null;
     }
 
-    function spawnWhiteNoise(text, nearX, nearY, fixedOffset = null) {
-        if (!text || !isDebateActive()) return;
+    // Live centre of an element (the weak span, or the whole statement).
+    function wnAnchorOf(el) {
+        return () => {
+            if (!el?.isConnected) return null;
+            // 3D proxies carry the rect nsdText3d projected this frame.
+            if (el.classList?.contains('nsd3d-proxy')) {
+                const q = el._rect;
+                return q ? { x: q.left + q.width / 2, y: q.top + q.height / 2, w: q.width, h: q.height } : null;
+            }
+            const r = el.getBoundingClientRect();
+            if (!r.width && !r.height) return null;
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+        };
+    }
+
+    const WHITE_NOISE_MAX = 6;   // on screen at once
+    // One noise. opts: { anchor: () => {x,y,w,h}|null, ox, oy, rot, delay }
+    function spawnWhiteNoise(text, opts = {}) {
+        if (!text || !isDebateActive()) return false;
+        if (activeWhiteNoiseEls.length + wnAnimPool.filter(it => !it.shown).length >= WHITE_NOISE_MAX) return false;
+        const a0 = opts.anchor?.() || { x: (window.innerWidth || 1200) / 2, y: (window.innerHeight || 800) / 2 };
         const el = document.createElement('div');
         el.className = 'dangan-white-noise';
         el._wnThirds = splitIntoThirds(String(text));
         el._wnHits   = 0;
         el.textContent = String(text);
-
-        const w = window.innerWidth  || 1200;
-        const h = window.innerHeight || 800;
-        const offsetX = fixedOffset != null ? fixedOffset.x : Math.round(Math.random() * 280 - 140);
-        const offsetY = fixedOffset != null ? fixedOffset.y : Math.round(Math.random() * 80  - 40);
-        const startX  = Math.max(120, Math.min(w - 120, nearX + offsetX));
-        const startY  = Math.max(80,  Math.min(h - 80,  nearY + offsetY));
-        const dir     = Math.random() < 0.5 ? -1 : 1;
-        const driftX  = dir * Math.round(w * 0.09);
-        const driftY  = Math.round(Math.random() * 20 - 10);
-        const duration = 7500 + Math.floor(Math.random() * 2000);
-        const rotStart = Math.random() * 16 - 8;
-        const rotSpeed = Math.random() * 8 - 4;
-
-        // Use transform-only positioning — no left/top changes (GPU composited).
-        el.style.opacity   = '0';
-        el.style.transform = `translate(${startX}px, ${startY}px) translate(-50%, -50%) rotate(${rotStart}deg)`;
-
+        el.style.setProperty('--wn-scale', (0.85 + Math.random() * 0.3).toFixed(2));
+        el.style.visibility = 'hidden';
+        el.style.opacity = '0';
         document.body.appendChild(el);
-        activeWhiteNoiseEls.push(el);
-
-        wnAnimPool.push({ el, startX, startY, driftX, driftY, duration, rotStart, rotSpeed, lastNow: performance.now(), elapsed: 0 });
+        // Slow drift, 25-60 px over its life, any direction.
+        const da = Math.random() * Math.PI * 2, dl = 25 + Math.random() * 35;
+        wnAnimPool.push({
+            el, anchor: opts.anchor || null, last: a0,
+            ox: opts.ox ?? 0, oy: opts.oy ?? 0,
+            dx: Math.cos(da) * dl, dy: Math.sin(da) * dl,
+            rot: opts.rot ?? 0,
+            delay: opts.delay ?? 0,
+            duration: 5600 + Math.random() * 1800,
+            lastNow: performance.now(), elapsed: 0, shown: false,
+        });
         if (!wnPoolRafId) wnPoolRafId = requestAnimationFrame(runWnPool);
+        return true;
+    }
+
+    // A statement's noise: 2-4 short reactions over and around the weak span,
+    // appearing one after another while the line is spoken (V3). Each sits in
+    // its own direction around the anchor, tilted (sometimes vertical).
+    function spawnWhiteNoiseSet(texts, anchor, { max = 3 } = {}) {
+        const list = (Array.isArray(texts) ? texts : [texts]).map(t => String(t || '').trim()).filter(Boolean);
+        if (!list.length || !isDebateActive()) return;
+        const n = Math.min(max, 2 + Math.floor(Math.random() * 2));
+        const a0 = anchor?.() || { w: 200, h: 50 };
+        const rx = Math.max(110, Math.min(260, (a0.w || 200) * 0.55 + 40));
+        const ry = Math.max(55, Math.min(130, (a0.h || 50) * 0.8 + 30));
+        const base = Math.random() * Math.PI * 2;
+        let delay = 380 + Math.random() * 120;
+        for (let i = 0; i < n; i++) {
+            const ang = base + (i / n) * Math.PI * 2 + (Math.random() * 0.5 - 0.25);
+            // Some sit right over the statement, most just around it.
+            const reach = Math.random() < 0.3 ? 0.25 + Math.random() * 0.3 : 0.8 + Math.random() * 0.35;
+            const vertical = Math.random() < 0.22;
+            const rot = vertical ? (Math.random() < 0.5 ? -90 : 90) : (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 12);
+            spawnWhiteNoise(list[i % list.length], {
+                anchor, rot, delay,
+                ox: Math.cos(ang) * rx * reach,
+                oy: Math.sin(ang) * ry * reach,
+            });
+            delay += 500 + Math.random() * 400;
+        }
+    }
+
+    // Is this MPD weak point in a locked column (nothing can be shot there)?
+    function isMpdWeakPointLocked(wpEl) {
+        if (currentState !== TrialPhases.MASS_PANIC_DEBATE || !mpdLockActive || !(wpEl instanceof HTMLElement)) return false;
+        const wpRect = wpEl.getBoundingClientRect();
+        const wpCenterX = wpRect.left + wpRect.width / 2;
+        const wpCol = mpdPanelAt(wpCenterX, wpRect.top + wpRect.height / 2);
+        return wpCol !== mpdFreeColumn;
     }
 
     function resolveWeakPointAtClick(cx, cy) {
@@ -5573,14 +7639,7 @@ ${historyText}
             }
         }
 
-        // Helper: is a weak-point element in a locked MPD column?
-        const isMpdWpLocked = (wpEl) => {
-            if (!isMpd || !mpdLockActive || !(wpEl instanceof HTMLElement)) return false;
-            const wpRect = wpEl.getBoundingClientRect();
-            const wpCenterX = wpRect.left + wpRect.width / 2;
-            const wpCol = Math.max(0, Math.min(2, Math.floor((wpCenterX / window.innerWidth) * 3)));
-            return wpCol !== mpdFreeColumn;
-        };
+        const isMpdWpLocked = isMpdWeakPointLocked;
 
         // 2. Element directly under the click
         const topEl = document.elementFromPoint(cx, cy);
@@ -5605,6 +7664,148 @@ ${historyText}
         return null;
     }
 
+    // ── V-Points (V3) ─────────────────────────────────────────────────────
+    // (Non-Stop and Mass Panic Debates.)
+    // While Concentrating with a weak point or agreement point on screen, a
+    // red dot is revealed on it, with red lines converging on it. A shot that
+    // lands on the dot is a V-Refute / V-Agree / V-Lie: bonus XP and
+    // Monocoins on top of the normal reward.
+    const VPOINT_HIT_RADIUS = 22;
+    const vPointFracs = new WeakMap();   // target element -> where on it the dot sits
+
+    function vPointTarget() {
+        return pickVPointTarget({
+            isMpd: currentState === TrialPhases.MASS_PANIC_DEBATE,
+            weakEl: currentWeakPointInfo?.element,
+            mpdWeakEl: mpdWeakPointEl,
+            agreeEl: debateOverlay?.querySelector('.dangan-agree-text'),
+            mpdLocked: isMpdWeakPointLocked,
+        });
+    }
+
+    function vPointPosition(target) {
+        const r = target.getBoundingClientRect();
+        if (!r.width || !r.height) return null;
+        let f = vPointFracs.get(target);
+        if (!f) { f = { fx: 0.18 + Math.random() * 0.64, fy: 0.5 }; vPointFracs.set(target, f); }
+        return { x: r.left + f.fx * r.width, y: r.top + f.fy * r.height };
+    }
+
+    function showVPoint(target, pos) {
+        if (!vPointMarker) vPointMarker = createVPointMarker({ zIndex: 2147483640 });
+        if (vPointShown?.el !== target) vPointMarker.show(pos.x, pos.y);   // new target: beams sweep in
+        else vPointMarker.move(pos.x, pos.y);
+        vPointShown = { el: target, x: pos.x, y: pos.y };
+    }
+
+    function hideVPoint() {
+        vPointMarker?.hide();
+        vPointShown = null;
+    }
+
+    function vPointTick() {
+        vPointRaf = 0;
+        if (!isDebateActive()) { hideVPoint(); return; }
+        const concentrating = document.body.classList.contains('dangan-nsd-concentrating') && !refuteFreeze;
+        const target = concentrating ? vPointTarget() : null;
+        const pos = target ? vPointPosition(target) : null;
+        if (pos) showVPoint(target, pos); else hideVPoint();
+        vPointRaf = requestAnimationFrame(vPointTick);
+    }
+
+    function startVPointLoop() {
+        if (!vPointRaf) vPointRaf = requestAnimationFrame(vPointTick);
+    }
+
+    function stopVPointLoop() {
+        if (vPointRaf) cancelAnimationFrame(vPointRaf);
+        vPointRaf = 0;
+        hideVPoint();
+    }
+
+    // Was the shot at (x, y) on the revealed V-Point of `hitEl`?
+    function isVPointStrike(snapshot, hitEl, x, y) {
+        return !!(snapshot && hitEl && snapshot.el === hitEl
+            && Math.hypot(x - snapshot.x, y - snapshot.y) <= VPOINT_HIT_RADIUS);
+    }
+
+    function awardVPointForMinigame(label = 'V-Refute') { awardVPoint(label); }
+
+    // XP now; the Monocoins are paid with the trial results (Phase N).
+    function awardVPoint(label) {
+        vPointHits++;
+        awardXp?.(xpRewards?.vPoint ?? 10, label);
+        // Outside a trial (a test minigame) there are no results: pay now.
+        if (trialActive) pendingVPoints++;
+        else awardMonocoins?.(monocoinRewards?.vPoint ?? 20, label);
+    }
+
+    // ── Phase N: the per-trial tally ──────────────────────────────────────
+    function trialEntry() {
+        const trials = (extensionSettings[extensionName].trials ??= {});
+        return (trials[getTrialPersistenceKey()] ??= {});
+    }
+    function getSegments() {
+        const list = trialEntry().segments;
+        return Array.isArray(list) ? list.map(x => ({ ...x })) : [];
+    }
+    function beginSegment() {
+        segmentStartedAt = Date.now();
+    }
+    // One attempt at a debate or minigame: { kind, won, misses, timeLeftMs, timeTotalMs }.
+    function recordSegment(attempt = {}) {
+        if (!attempt?.kind || !trialActive) return;
+        const entry = trialEntry();
+        const now = Date.now();
+        entry.segments = mergeSegment(entry.segments || [], {
+            ...attempt,
+            vPoints: (Number(attempt.vPoints) || 0) + pendingVPoints,
+            startedAt: segmentStartedAt || now,
+            endedAt: now,
+        });
+        pendingVPoints = 0;
+        segmentStartedAt = 0;
+        saveSettingsDebounced?.();
+    }
+    function clearSegments() {
+        const entry = trialEntry();
+        delete entry.segments;
+        pendingVPoints = 0;
+        segmentStartedAt = 0;
+        saveSettingsDebounced?.();
+    }
+
+    // ── Phase N: after a correct vote everyone stands on the courtroom floor ─
+    function getPostVerdict() {
+        const pv = trialEntry().postVerdict;
+        return pv && typeof pv === 'object' ? { ...pv } : null;
+    }
+    function applyStanding(on) {
+        document.body.classList.toggle('dangan-trial-standing', !!on);
+        try { gcp3d?.setStanding?.(!!on); } catch (err) { console.warn('[Dangan][Trial] setStanding failed:', err); }
+    }
+    function showStandingShot() {
+        try { if (gcp3d?.standingShot) return gcp3d.standingShot(); } catch { /* ignore */ }
+        return false;
+    }
+    // { blackened, victim }: the vote was right; the class stands and talks
+    // until Punishment Time.
+    function enterStandingPhase(info = {}) {
+        if (!trialActive) return false;
+        const entry = trialEntry();
+        entry.postVerdict = { blackened: String(info.blackened || ''), victim: String(info.victim || '') };
+        document.getElementById('dangan-trial-pre-debate-notif')?.remove();
+        document.getElementById('dangan-trial-context-panel')?.remove();
+        setState(TrialPhases.POST_VERDICT);
+        return true;
+    }
+    function leaveStandingPhase() {
+        applyStanding(false);
+        const entry = trialEntry();
+        delete entry.postVerdict;
+        saveSettingsDebounced?.();
+    }
+
     function showShotEffect(x, y) {
         const burst = document.createElement('div');
         burst.className = 'dangan-nsd-shot-burst';
@@ -5624,6 +7825,8 @@ ${historyText}
     }
 
     function fireProjectile(bulletTitle, targetX, targetY, isPerjury, firedBullet) {
+        // Where the V-Point was when the trigger was pulled (it moves with the text).
+        const vSnapshot = vPointShown ? { ...vPointShown } : null;
         const el = document.createElement('div');
         el.className = 'dangan-nsd-projectile';
         el.textContent = bulletTitle;
@@ -5649,15 +7852,25 @@ ${historyText}
             done = true;
             el.remove();
             const currentBullet = firedBullet || getDebateBullets()[selectedTruthBulletIndex] || { title: 'TRUTH BULLET' };
+            const verdict = judgeShot(hitWp || hitAgree, currentBullet, isPerjury);
+            if ((hitWp || hitAgree) && verdict === false) {
+                // Danganronpa-like rules: not the answer. It shatters, the
+                // speaker answers back, a heart goes, the debate starts over.
+                rejectShot(hitWp || hitAgree, targetX, targetY);
+                void penalizeWrongShot(hitWp || hitAgree);
+                return;
+            }
+            lastHitConfirmed = verdict === true;
+            lastHitReason = verdict === true ? (currentDebateSolution?.reason || '') : '';
             if (hitWp) {
                 playSfx?.('weak_spot_hit');
-                hitWeakPoint(hitWp, currentBullet, isPerjury);
+                hitWeakPoint(hitWp, currentBullet, isPerjury, isVPointStrike(vSnapshot, hitWp, targetX, targetY));
                 // Successful hit — leave shotCooldown locked so spam-clicks
                 // can't fire further bullets until the next debate setup.
                 return;
             } else if (hitAgree) {
                 playSfx?.('weak_spot_hit');
-                hitAgreeText(hitAgree, currentBullet);
+                hitAgreeText(hitAgree, currentBullet, isVPointStrike(vSnapshot, hitAgree, targetX, targetY));
                 return;
             } else {
                 playSfx?.('tbmiss');
@@ -5707,6 +7920,7 @@ ${historyText}
     // Returns true only when (cx, cy) overlaps actual rendered text in an
     // active statement or white-noise element — not the empty parts of their divs.
     function isPointOnDebateText(cx, cy) {
+        if (gcp3d && nsdText3d?.pick(cx, cy)) return true;
         const checkEl = (el) => {
             if (!el || !document.body.contains(el)) return false;
             const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -5761,7 +7975,10 @@ ${historyText}
                     }
                 }
             }
-            if (wnAtClick) deductNsdHealth();
+            if (wnAtClick) {
+                deductNsdHealth();
+                changeDebateTime(-WHITE_NOISE_SHOT_PENALTY_MS);
+            }
         }
 
         const bullets = getDebateBullets();
@@ -5796,7 +8013,7 @@ ${historyText}
         // shotCooldown is reset inside finish() when the projectile resolves
     }
 
-    function hitWeakPoint(wp, currentBullet, isPerjury = false) {
+    function hitWeakPoint(wp, currentBullet, isPerjury = false, isVPoint = false) {
         console.log(`[Dangan][Trial] CRITICAL HIT! (Perjury: ${isPerjury})`);
         lastHitWasPerjury = isPerjury;
         
@@ -5805,10 +8022,15 @@ ${historyText}
         const targetY = rect.top + rect.height / 2;
         
         playSfx?.(getSfx?.().hit || 'hit');
-        
-        // 2. Burst effect on the statement chunk
+
         const parentStatement = wp.closest('.dangan-floating-statement');
-        if (parentStatement) {
+        const text3d = gcp3d ? nsdText3d : null;
+        const bannerType = (isPerjury || currentBullet?.isLie) ? 'perjury' : 'counter';
+
+        // 2. Counter hits get the V3 refute sequence (it shatters the statement
+        //    itself); perjury/lie hits keep the old burst + banner.
+        if (bannerType !== 'counter' && text3d) text3d.shatter(targetX, targetY);
+        if (bannerType !== 'counter' && parentStatement) {
             createBurstEffect(targetX, targetY);
             parentStatement.style.transition = 'all 0.2s ease-out';
             parentStatement.style.transform += ' scale(1.4)';
@@ -5817,18 +8039,117 @@ ${historyText}
             setTimeout(() => parentStatement.remove(), 250);
         }
 
-        // 3. Award XP for completing the debate
+        // 3. XP for completing the debate (awarded once the refute sequence or
+        //    banner is over, so its popup doesn't sit on top of the cut-in)
         const isMpd = currentState === TrialPhases.MASS_PANIC_DEBATE;
         const xpKey = isMpd ? 'massPanicDebate' : 'nonStopDebate';
         const xpAmount = xpRewards?.[xpKey] ?? (isMpd ? 18 : 15);
-        awardXp?.(xpAmount, isMpd ? 'mass panic debate completed' : 'non-stop debate completed');
 
-        // 4. Show COUNTER, PERJURY, or LIE banner
-        const bannerType = (isPerjury || currentBullet?.isLie) ? 'perjury' : 'counter';
-        showTrialBanner(bannerType).then(() => {
+        // 4. Show the refute sequence, or the PERJURY / LIE banner
+        const refutedText = wp.textContent;
+        const vLabel = currentBullet?.isLie ? 'V-Lie' : 'V-Refute';
+        if (isVPoint && bannerType !== 'counter') playVStamp(vLabel.toUpperCase());
+        const played = bannerType === 'counter'
+            ? playCounterRefute(wp, parentStatement, targetX, targetY, isVPoint)
+            : showTrialBanner(bannerType);
+        const timeLeftMs = debateTimeLeftMs();
+        played.then(() => {
+            if (isVPoint) awardVPoint(vLabel);
+            awardXp?.(xpAmount, isMpd ? 'mass panic debate completed' : 'non-stop debate completed');
+            recordSegment({ kind: isMpd ? 'massPanic' : 'nonStop', won: true,
+                misses: NSD_HEALTH_MAX - nsdHealth, timeLeftMs, timeTotalMs: debateTimerDurationMs });
             setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
-            showExplanationUI(currentBullet, wp.textContent);
+            void playPullInToPlayer();
+            showExplanationUI(currentBullet, refutedText);
         });
+    }
+
+    // ── Counter voice ("No, that's wrong!") ──────────────────────────────
+    // An optional clip the player uploads, played as the Counter banner
+    // appears. Stored as a data URL in the extension settings, like the
+    // other uploaded voices. Without one, the default clip plays.
+    const COUNTER_VOICE_MAX_BYTES = 4 * 1024 * 1024;
+    function getCounterVoice() {
+        const v = extensionSettings?.[extensionName]?.counterVoice;
+        return v && typeof v.data === 'string' && v.data.startsWith('data:') ? v : null;
+    }
+    function setCounterVoice(voice) {
+        const root = extensionSettings?.[extensionName];
+        if (!root) return;
+        if (voice) root.counterVoice = voice; else delete root.counterVoice;
+        saveSettingsDebounced?.();
+    }
+    function playCounterVoice() {
+        const custom = getCounterVoice();
+        if (custom) { playSfx?.(new Audio(custom.data)); return; }
+        playSfx?.(getSfx?.().vic_Monok_01_022 || 'vic_Monok_01_022');
+    }
+
+    // The 3D text of the MPD panel whose statement holds `wp`, if any.
+    function mpdRefuteText3d(wp) {
+        if (currentState !== TrialPhases.MASS_PANIC_DEBATE || !mpdUse3d || !wp) return null;
+        const col = mpdColEls.findIndex(el => el?.contains?.(wp));
+        return col >= 0 ? mpdText3d[col] : null;
+    }
+
+    // The player's counter sprite for the Counter band ("Your counter
+    // sprite", default "counter"). Only a sprite really saved under that
+    // label shows (ST's lookup falls back to neutral; that one doesn't
+    // count). null: the band has no portrait, as before.
+    const counterPortraitCache = new Map();   // "pack|label" → Promise<url|null>
+    function counterPortrait() {
+        const label = String(extensionSettings?.[extensionName]?.playerCounterSprite || 'counter').trim().toLowerCase();
+        const pack = getPromeInfo()?.spritePack;
+        if (!label || label === 'none' || !pack || typeof getSpriteUrl !== 'function') return null;
+        const key = `${pack}|${label}`;
+        if (!counterPortraitCache.has(key)) {
+            const p = (async () => {
+                const [url, neutral] = await Promise.all([
+                    getSpriteUrl(pack, label).catch(() => null),
+                    label === 'neutral' ? null : getSpriteUrl(pack, 'neutral').catch(() => null),
+                ]);
+                return url && url !== neutral ? url : null;
+            })();
+            counterPortraitCache.set(key, p);
+            // Look again later (a sprite uploaded mid-session).
+            setTimeout(() => counterPortraitCache.delete(key), 60000);
+        }
+        return counterPortraitCache.get(key);
+    }
+
+    async function playCounterRefute(wp, statement, x, y, isVPoint = false) {
+        refuteFreeze = true;
+        // Only the Counter / BREAK banners on screen while it plays.
+        document.body.classList.add('dangan-nsd-refuting');
+        try {
+            // V3 Counter band, lettering drawn live; the player's counter
+            // sprite on it when they have one.
+            await playRefuteSequence({
+                portrait: counterPortrait(),
+                weakPointEl: wp,
+                statementEl: statement,
+                impactX: x,
+                impactY: y,
+                isMpd: currentState === TrialPhases.MASS_PANIC_DEBATE,
+                playSfx: (key) => playSfx?.(key),
+                playVoice: playCounterVoice,
+                // 3D courtroom: the statement's glyphs shatter in the scene
+                // (MPD: in the panel that was hit).
+                shatter: mpdRefuteText3d(wp) ? (ix, iy) => mpdRefuteText3d(wp).shatter(ix, iy)
+                    : (gcp3d && nsdText3d) ? (ix, iy) => nsdText3d.shatter(ix, iy) : null,
+                vStamp: isVPoint,
+                panelClip: currentState === TrialPhases.MASS_PANIC_DEBATE ? panelClipPath(mpdPanelAt(x, y)) : null,
+                // 3D courtroom: the scene is printed on the glass shards.
+                snapshot: gcp3d ? () => gcp3d.snapshot?.() ?? null : null,
+            });
+        } catch (err) {
+            console.warn('[Dangan][Trial] refute sequence failed, falling back to banner:', err);
+            await showTrialBanner('counter').catch(() => {});
+        } finally {
+            refuteFreeze = false;
+            document.body.classList.remove('dangan-nsd-refuting');
+            statement?.remove();
+        }
     }
 
     function resolveAgreeTextAtClick(cx, cy) {
@@ -5852,7 +8173,7 @@ ${historyText}
         return null;
     }
 
-    function hitAgreeText(agreeEl, currentBullet) {
+    function hitAgreeText(agreeEl, currentBullet, isVPoint = false) {
         const rect    = agreeEl.getBoundingClientRect();
         const targetX = rect.left + rect.width  / 2;
         const targetY = rect.top  + rect.height / 2;
@@ -5860,6 +8181,7 @@ ${historyText}
         playSfx?.(getSfx?.().hit || 'hit');
 
         const parentStatement = agreeEl.closest('.dangan-floating-statement');
+        if (gcp3d && nsdText3d) nsdText3d.shatter(targetX, targetY);
         if (parentStatement) {
             createBurstEffect(targetX, targetY);
             parentStatement.style.transition = 'all 0.2s ease-out';
@@ -5873,12 +8195,18 @@ ${historyText}
         const xpKey    = isMpd ? 'massPanicDebate' : 'nonStopDebate';
         const xpAmount = xpRewards?.[xpKey] ?? (isMpd ? 18 : 15);
         awardXp?.(xpAmount, isMpd ? 'mass panic debate completed' : 'non-stop debate completed');
+        const agreeTimeLeftMs = debateTimeLeftMs();
 
         const speakerName = parentStatement?.dataset?.speakerName
             || gcpSlots[Math.round(gcpCurrentFloat)]?.name
             || null;
+        if (isVPoint) playVStamp('V-AGREE');
         showTrialBanner('consent', { speakerName }).then(() => {
+            if (isVPoint) awardVPoint('V-Agree');
+            recordSegment({ kind: isMpd ? 'massPanic' : 'nonStop', won: true,
+                misses: NSD_HEALTH_MAX - nsdHealth, timeLeftMs: agreeTimeLeftMs, timeTotalMs: debateTimerDurationMs });
             setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
+            void playPullInToPlayer();
             showExplanationUI(currentBullet, agreeEl.textContent, 'agree');
         });
     }
@@ -6061,6 +8389,7 @@ ${historyText}
     }
 
     function showExplanationUI(bullet, refutedText, mode = 'refute') {
+        explanationSource = 'debate';
         lastHitBullet = bullet;
         lastHitWeakPoint = refutedText;
 
@@ -6089,6 +8418,12 @@ ${historyText}
         console.log(`[Dangan][Trial] onMessageSent: state=${currentState}, rebuttalPromptActive=${rebuttalPromptActive}`);
         
         if (currentState !== TrialPhases.TRUTH_BULLET_EXPLANATION) {
+            // The player's message after a minigame's answer is their assertion.
+            if (pendingMinigameAssertion && trialActive) {
+                const said = String(text || '').trim();
+                assertionWindow = { text: said ? `${pendingMinigameAssertion} ("${said.slice(0, 300)}")` : pendingMinigameAssertion, source: 'minigame' };
+                pendingMinigameAssertion = null;
+            }
             if (rebuttalPromptActive) {
                 console.log('[Dangan][Trial] Clearing stale rebuttal prompt.');
                 const ctx = window.SillyTavern?.getContext?.();
@@ -6102,6 +8437,13 @@ ${historyText}
         }
 
         console.log(`[Dangan][Trial] Processing rebuttal explanation... (Perjury: ${lastHitWasPerjury})`);
+        pendingMinigameAssertion = null;
+        // A debate's conclusion can be doubted (a Rebuttal Showdown); a
+        // showdown's own Truth Blade isn't, so showdowns don't chain.
+        const opensWindow = explanationSource === 'debate' && !!extensionSettings?.[extensionName]?.aiMinigamesEnabled;
+        assertionWindow = opensWindow
+            ? { text: `Using "${lastHitBullet?.title || ''}" against "${lastHitWeakPoint}": ${String(text || '').trim().slice(0, 400)}`, source: 'debate' }
+            : null;
         const notif = document.getElementById('dangan-trial-rebuttal-notif');
         if (notif) notif.remove();
 
@@ -6120,14 +8462,21 @@ Using the Truth Bullet: "${lastHitBullet.title}" ${lastHitWasPerjury ? '(AS A LI
 User's reasoning: "${text}"
 ${perjuryNote}
 
-JUDGMENT RULES:
+${lastHitConfirmed ? `THIS REBUTTAL IS CORRECT: it is the debate's intended answer${lastHitReason ? ` (${lastHitReason})` : ''}.
+RULES:
+1. ${opensWindow ? 'The trial accepts the point, though one stubborn character may still refuse to (see REBUTTAL SHOWDOWN). Otherwise react' : 'Do not doubt or reject it. React'} to the player's explanation with the characters accepting the point.
+2. If the player's wording is vague, characters may fill in the missing logic themselves.
+3. Move the trial forward from this contradiction, in character, with Danganronpa trial momentum.
+` : `JUDGMENT RULES:
 1. Evaluate if the reasoning and the Truth Bullet logically contradict the claim.
 2. If it was a PERJURY, judge if the lie is clever or necessary to move the trial forward.
 3. If it makes sense, react with characters being impressed, shocked by the contradiction, or moving the trial forward.
 4. If it does NOT make sense, react with characters being skeptical, confused, or asking for better proof.
 5. Keep the Danganronpa trial momentum and stay in character.
 6. The next character response should act as a judge or witness reacting to this specific rebuttal.
-`.trim();
+`}`.trim();
+            lastHitConfirmed = false;
+            lastHitReason = '';
             console.log('[Dangan][Trial] Injecting rebuttal judgment prompt.');
             // Depth 0, position 1 (after history), is_system true
             setPrompt('dangan_rebuttal_judgment', prompt, 0, 1, true, 'system');
@@ -6217,6 +8566,11 @@ JUDGMENT RULES:
     }
 
     function cleanupDebateUI() {
+        document.getElementById('dangan-nsd-aside')?.remove();
+        document.body.classList.remove('dangan-nsd-aside');
+        nsdAsidePlaying = false;
+        sceneTextureBackup.clear();
+        if (cutsceneDepth > 0) { cutsceneDepth = 1; endCutscene(); }
         // Was a debate actually on-screen? syncUI() runs cleanupDebateUI() on
         // IDLE / PRE_DEBATE / TRUTH_BULLET_EXPLANATION — which includes every
         // CHAT_CHANGED via initFromPersistentState(). stopDebatesTrack() fades
@@ -6242,6 +8596,7 @@ JUDGMENT RULES:
             statementEl.remove();
             statementEl = null;
         }
+        clearNsdText3d(false);
         if (detachReticleSway) {
             try { detachReticleSway(); } catch {}
             detachReticleSway = null;
@@ -6268,6 +8623,11 @@ JUDGMENT RULES:
         cancelAbsorb();
         // MPD cleanup
         if (mpdLockTimer) { clearTimeout(mpdLockTimer); mpdLockTimer = null; }
+        clearTimeout(mpdLockAutoTimer); mpdLockAutoTimer = null;
+        mpdPlaybackToken++;
+        mpdDisposeText3d();
+        if (mpdUse3d) gcp3d?.setPanels?.(null);
+        mpdUse3d = false;
         clearMpdRTimers();
         for (let c = 0; c < 3; c++) {
             try { mpdColAnims[c]?.cancel(); } catch {}
@@ -6333,8 +8693,10 @@ JUDGMENT RULES:
         if (vnWrapper) vnWrapper.style.visibility = '';
         fadeInChatUI();
         // Snap GCP to the last debate speaker so chat view resumes on them
+        gcp3dUnwatchDebatePortrait();
+        gcp3dRestoreSlotTextures();
         if (lastDebateSpeaker) {
-            const snapIdx = findSeatIndex(lastDebateSpeaker);
+            const snapIdx = gcpFindIdx(lastDebateSpeaker);
             if (snapIdx >= 0) gcpPositionSlots(snapIdx);
         }
         characterEmotions = new Map();
@@ -6383,10 +8745,9 @@ JUDGMENT RULES:
         const speakers = pickSpeakersFromContext(context);
         const usableSpeakers = speakers.length ? speakers : [{ name: '???', weight: 1 }];
 
-        const poolSize = Math.min(
-            usableSpeakers.length,
-            Math.max(2, Math.min(5, Math.round(sectionsCount / 2)))
-        );
+        // Most of the class gets a say (V3's debates pass between many
+        // speakers, not two trading lines).
+        const poolSize = Math.min(usableSpeakers.length, Math.max(3, Math.min(7, sectionsCount)));
         const selectedSpeakers = sampleWeightedWithoutReplacement(usableSpeakers, poolSize);
         if (!selectedSpeakers.length) return null;
 
@@ -6396,8 +8757,21 @@ JUDGMENT RULES:
         // Reset persistent history for the new debate
         persistentDebateHistory = [];
 
+        // Danganronpa-like rules: decide the answer first and write around it.
+        pendingDebatePlan = null;
+        const canon = isCanonRules('nsd');
+        const plan = canon ? await planDebate('nsd', sectionsCount, selectedSpeakers.map(s => s.name)) : null;
+        if (plan) pendingDebatePlan = { game: 'nsd', plan };
+
+        const spokenCount = new Map();
+        let lastSpeaker = null;
         for (let i = 0; i < sectionsCount; i++) {
-            const speakerName = pickSpeakerWeighted(selectedSpeakers);
+            // Weighted, but nobody twice in a row, and the quiet ones get pulled in.
+            const candidates = selectedSpeakers.filter(sp => sp.name !== lastSpeaker);
+            const speakerName = pickSpeakerWeighted((candidates.length ? candidates : selectedSpeakers)
+                .map(sp => ({ ...sp, weight: (sp.weight || 1) / (1 + 2 * (spokenCount.get(sp.name) || 0)) })));
+            spokenCount.set(speakerName, (spokenCount.get(speakerName) || 0) + 1);
+            lastSpeaker = speakerName;
             const debateSoFarText = debateSoFar.length
                 ? debateSoFar.map(line => `- ${line}`).join('\n')
                 : '';
@@ -6409,6 +8783,7 @@ JUDGMENT RULES:
                     context,
                     sectionIndex: i,
                     sectionsCount,
+                    directive: canon ? planDirective(plan, i, 'nsd') : '',
                 });
                 
                 const parts = splitStatementIntoParts(statement).map(p => ({
@@ -6419,8 +8794,13 @@ JUDGMENT RULES:
                 const bystanderNames = selectedSpeakers
                     .map(s => s.name)
                     .filter(n => n !== speakerName);
-                const whiteNoiseReactions = await generateWhiteNoiseReactions(statement, bystanderNames);
+                // White noise on about half the statements (as in the games),
+                // and always on the planned contradiction's.
+                const wantNoise = (plan && i === plan.targetIdx) || Math.random() < 0.45;
+                const whiteNoiseReactions = wantNoise ? await generateWhiteNoiseReactions(statement, bystanderNames) : null;
                 const section = { speakerName, statement, parts, whiteNoise: whiteNoiseReactions };
+                if (plan && i === plan.targetIdx) section.planRole = 'target';
+                else if (plan?.mode === 'absorb' && i === plan.absorbIdx) section.planRole = 'absorb';
                 sections.push(section);
                 
                 // Update shared debate state for next section's context
@@ -6492,6 +8872,7 @@ JUDGMENT RULES:
             const finalSpeakers = pool
                 .filter(s => !isGroupMemberMuted(s.name))
                 .filter(s => !isCharacterDead(s.name))
+                .filter(s => !isNonPlayer(s.name))
                 .sort((a, b) => b.weight - a.weight);
             
             console.log(`[Dangan][Trial] Final speaker pool:`, finalSpeakers.map(s => s.name));
@@ -6525,7 +8906,7 @@ JUDGMENT RULES:
         return speakers[0]?.name || '???';
     }
 
-    async function generateSectionStatement({ speakerName, debateSoFarText, context, sectionIndex, sectionsCount }) {
+    async function generateSectionStatement({ speakerName, debateSoFarText, context, sectionIndex, sectionsCount, directive = '' }) {
         const nsdLineSource = getNsdLineSource();
 
         const contextLines = context
@@ -6551,7 +8932,7 @@ JUDGMENT RULES:
                 sectionNumber: sectionIndex + 1,
                 sectionsCount,
             }
-        ).trim();
+        ).trim() + (directive ? `\n\n${directive}` : '');
 
         if (
             typeof generateTrialDialogue !== 'function' &&
@@ -6653,6 +9034,11 @@ JUDGMENT RULES:
         const scenarios = [];
         const debateSoFar = [];
 
+        pendingDebatePlan = null;
+        const canon = isCanonRules('mpd');
+        const plan = canon ? await planDebate('mpd', scenarioCount, speakerPool.map(s => s.name)) : null;
+        if (plan) pendingDebatePlan = { game: 'mpd', plan };
+
         for (let i = 0; i < scenarioCount; i++) {
             // Pick 3 distinct speakers for this scenario, weighted by pool weight
             const pickPool = speakerPool.slice();
@@ -6683,6 +9069,7 @@ JUDGMENT RULES:
                     context,
                     scenarioIndex: i,
                     scenarioCount,
+                    directive: canon ? planDirective(plan, i, 'mpd') : '',
                 });
                 if (!lines || lines.length !== 3) {
                     console.warn(`[Dangan][Trial] MPD scenario ${i + 1} returned ${lines?.length || 0} lines — skipping.`);
@@ -6704,7 +9091,7 @@ JUDGMENT RULES:
                 const whiteNoise = await generateWhiteNoiseReactions(weakText, bystanderNames);
                 if (whiteNoise) texts[weakColumn].whiteNoise = whiteNoise;
 
-                scenarios.push({ texts });
+                scenarios.push(plan && i === plan.targetIdx ? { texts, planRole: 'target' } : { texts });
 
                 // Push spoken dialogue to debate history (sans the [[…]] markers).
                 lines.forEach((text, col) => {
@@ -6729,7 +9116,7 @@ JUDGMENT RULES:
 
     // One LLM call → 3 simultaneous shouted lines for an MPD scenario; the
     // weakColumn slot gets wrapped in [[…]] so it's flagged as the weak spot.
-    async function generateMpdScenarioStatements({ speakerTrio, weakColumn, debateSoFarText, context, scenarioIndex, scenarioCount }) {
+    async function generateMpdScenarioStatements({ speakerTrio, weakColumn, debateSoFarText, context, scenarioIndex, scenarioCount, directive = '' }) {
         const mpdLineSource = getMpdLineSource();
 
         const contextLines = context
@@ -6751,7 +9138,7 @@ JUDGMENT RULES:
                 debateSoFarText: debateSoFarText || 'NONE',
                 contextLines: contextLines || 'NONE',
             }
-        ).trim();
+        ).trim() + (directive ? `\n\n${directive}` : '');
 
         if (
             typeof generateTrialDialogue !== 'function' &&
@@ -7358,9 +9745,14 @@ JUDGMENT RULES:
 
     function endTrial() {
         console.log('[Dangan][Trial] Ending trial and clearing persistent state.');
+        applyStanding(false);
         persistentDebateHistory = [];
         trialActive      = false;
+        assertionWindow = null;
+        pendingMinigameAssertion = null;
         debateSeatingPlan = null;
+        currentDebateSolution = null;
+        lastHitConfirmed = false;
         unmountTrialAesthetic();
         destroyGroupChatPortraits();
         document.getElementById('dangan-trial-pre-debate-notif')?.remove();
@@ -7376,9 +9768,66 @@ JUDGMENT RULES:
                 extensionSettings[extensionName].trials[key].persistentDebateHistory = [];
                 extensionSettings[extensionName].trials[key].trialTopic = '';
                 extensionSettings[extensionName].trials[key].trialGoal  = '';
+                delete extensionSettings[extensionName].trials[key].suspended;
+                delete extensionSettings[extensionName].trials[key].postVerdict;
                 saveSettingsDebounced();
             }
         }
+    }
+
+    // Step out of the trial but keep its saved phase, history and context so
+    // resumeTrial() can pick it back up. setState() is bypassed on purpose: it
+    // would persist IDLE over the saved phase.
+    function suspendTrial() {
+        if (!trialActive) return false;
+        const key = getTrialPersistenceKey();
+        const trials = (extensionSettings[extensionName].trials ??= {});
+        const entry = (trials[key] ??= {});
+        if (!entry.currentTrialState || entry.currentTrialState === TrialPhases.IDLE) {
+            entry.currentTrialState = currentState === TrialPhases.IDLE ? TrialPhases.PRE_DEBATE : currentState;
+        }
+        entry.suspended = true;
+        entry.persistentDebateHistory = persistentDebateHistory;
+        entry.trialTopic = trialContext.topic;
+        entry.trialGoal  = trialContext.goal;
+        saveSettingsDebounced?.();
+        console.log(`[Dangan][Trial] Suspending trial for ${key} at ${entry.currentTrialState}.`);
+
+        trialActive = false;
+        assertionWindow = null;
+        pendingMinigameAssertion = null;
+        debateSeatingPlan = null;
+        applyStanding(false);
+        unmountTrialAesthetic();
+        destroyGroupChatPortraits();
+        document.getElementById('dangan-trial-pre-debate-notif')?.remove();
+        document.getElementById('dangan-trial-context-panel')?.remove();
+        // Saved above; a new trial started over this one must not inherit it.
+        persistentDebateHistory = [];
+        trialContext = { topic: '', goal: '', suspects: [] };
+        currentState = TrialPhases.IDLE;
+        try { onTrialStateChange?.(TrialPhases.IDLE, entry.currentTrialState); } catch {}
+        syncUI();
+        syncPrompt();
+        initGroupChatPortraits();
+        return true;
+    }
+
+    function resumeTrial() {
+        const entry = extensionSettings[extensionName]?.trials?.[getTrialPersistenceKey()];
+        if (!entry?.suspended) return false;
+        delete entry.suspended;
+        saveSettingsDebounced?.();
+        try { destroyGroupChatPortraits(); } catch {}
+        initFromPersistentState();
+        if (!trialActive) return false;
+        setTimeout(() => {
+            if (!trialActive || !isGroupChat()) return;
+            debateSeatingPlan = null;
+            try { destroyGroupChatPortraits(); } catch {}
+            initGroupChatPortraits();
+        }, 500);
+        return true;
     }
 
     function initFromPersistentState() {
@@ -7390,10 +9839,18 @@ JUDGMENT RULES:
 
         // Always reset — prevents stale trialActive from a previous chat leaking in
         trialActive = false;
+        assertionWindow = null;
+        pendingMinigameAssertion = null;
         unmountTrialAesthetic();
         currentState = TrialPhases.IDLE;
         persistentDebateHistory = [];
         trialContext = { topic: '', goal: '', suspects: [] };
+
+        // A suspended trial stays on disk until it is resumed.
+        if (saved?.suspended) {
+            syncUI();
+            return;
+        }
 
         if (Array.isArray(savedHistory)) {
             persistentDebateHistory = savedHistory;
@@ -7541,13 +9998,943 @@ JUDGMENT RULES:
             };
             probe.src = urlMatch[1];
         }
+        gcpAttach3d();
     }
+
+    function getCourtroom3dSettings() {
+        return normalizeCourtroom3dSettings(extensionSettings?.[extensionName]?.trial3d);
+    }
+
+    function saveCourtroom3dSettings(next) {
+        const root = extensionSettings?.[extensionName];
+        if (!root) return;
+        root.trial3d = normalizeCourtroom3dSettings(next);
+        saveSettingsDebounced?.();
+    }
+
+    // Swap the 2D panorama for the 3D courtroom when the option is on. The 2D
+    // loop stays up until the model has loaded, and stays for good if it
+    // fails, so a missing or broken model never leaves the trial blank.
+    function gcpAttach3d() {
+        const cfg = getCourtroom3dSettings();
+        if (!cfg.enabled || !gcpBgLoopEl || gcp3d) return;
+        const host = gcpBgLoopEl;
+        const token = ++gcp3dToken;
+        createCourtroom3d({ container: host, settings: cfg, extensionFolderPath, onFrame: gcp3dPlaceProxies })
+            .then((ctrl) => {
+                if (token !== gcp3dToken || host !== gcpBgLoopEl) { ctrl.dispose(); return; }
+                gcp3d = ctrl;
+                host.classList.add('dangan-courtroom3d-on');
+                document.body.classList.add('dangan-court3d');
+                gcp3d.setTimeScale((currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) ? cameraDelta : null);
+                gcpSync3dCast();
+                if (currentState === TrialPhases.POST_VERDICT) { gcp3d.setStanding?.(true); gcp3d.standingShot?.(); }
+                else if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
+                else gcp3d.cut(gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? Math.round(gcpCurrentFloat), { drift: false });
+            })
+            .catch((err) => {
+                console.warn('[Dangan][Trial] 3D courtroom unavailable, keeping the 2D background:', err);
+                if (token === gcp3dToken) window.toastr?.warning?.(`3D courtroom couldn't load (${err?.message || err}). Using the 2D background.`, 'Danganronpa', { timeOut: 6000 });
+            });
+    }
+
+    // The intro every Nonstop Debate opens with: a name from INTRO_NAMES, or
+    // '' for a random one each time (the default).
+    // Intros: the built-in sequences plus user camera moves tagged "intro"
+    // (listed as user:<id>).
+    function userIntroMoves() {
+        return userCameraMoves().filter(m => Array.isArray(m?.uses) && m.uses.includes('intro') && Array.isArray(m.keys));
+    }
+    function isKnownIntro(v) {
+        return INTRO_NAMES.includes(v) || (v.startsWith('user:') && userIntroMoves().some(m => m.id === v));
+    }
+    function getChosenIntro() {
+        const v = String(extensionSettings?.[extensionName]?.nsdIntro || '');
+        return isKnownIntro(v) ? v : '';
+    }
+    function setChosenIntro(name) {
+        const root = extensionSettings?.[extensionName];
+        if (!root) return;
+        root.nsdIntro = isKnownIntro(String(name || '')) ? name : '';
+        saveSettingsDebounced?.();
+    }
+    // Random pick across both (never the same twice running for built-ins).
+    function pickAnyIntro() {
+        const users = userIntroMoves();
+        const builtinsOn = extensionSettings?.[extensionName]?.builtinCameraMoves !== false;
+        if (users.length && (!builtinsOn || Math.random() < users.length / (users.length + INTRO_NAMES.length))) {
+            return users[Math.floor(Math.random() * users.length)].id;
+        }
+        return pickIntro();
+    }
+    // Plays a debate intro by name; returns the name played.
+    function playDebateIntro(name, startTarget) {
+        if (!gcp3d) return null;
+        if (String(name).startsWith('user:')) {
+            const spec = userIntroMoves().find(m => m.id === name);
+            if (spec && gcp3d.playMove(spec, { target: startTarget ?? 0 })) return name;
+            name = pickIntro();
+        }
+        return gcp3d.playIntro(name, { startTarget });
+    }
+    function introOptionsHtml() {
+        const users = userIntroMoves();
+        return `<option value="">Random</option>`
+            + INTRO_NAMES.map(n => `<option value="${n}">${INTRO_LABELS[n] || n}</option>`).join('')
+            + (users.length ? `<optgroup label="Yours">${users.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name || m.id)}</option>`).join('')}</optgroup>` : '');
+    }
+    function introLabel(name) {
+        return INTRO_LABELS[name] || userIntroMoves().find(m => m.id === name)?.name || name;
+    }
+
+    // The camera move editor's preview: the live courtroom and who's in it.
+    function getCameraEditorPreview() {
+        if (!gcp3d) return null;
+        const debateOn = currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE;
+        if (debateOn) return null;
+        const targets = gcpSlots.map(s => s.name).filter(Boolean);
+        const cur = gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? targets[0] ?? 0;
+        return {
+            court: gcp3d,
+            targets: [...targets, THRONE_ACTOR],
+            defaultTarget: cur,
+            throneTarget: THRONE_ACTOR,
+            onClose: () => {
+                if (!gcp3d) return;
+                lastTalkShot.name = null;
+                if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
+                else gcpScrollTo(Math.round(gcpCurrentFloat), { force: true });
+            },
+        };
+    }
+
+    // Custom range sliders draw the filled part of the track from --fill.
+    function paintRangeFill(input) {
+        const min = Number(input.min) || 0, max = Number(input.max) || 100;
+        const pct = max > min ? ((Number(input.value) - min) / (max - min)) * 100 : 0;
+        input.style.setProperty('--fill', `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`);
+    }
+
+    const COURTROOM_3D_SLIDERS = [
+        { key: 'rotationDeg',  label: 'Rotation',      min: -180, max: 180, step: 1,    unit: '°' },
+        { key: 'charScale',    label: 'Character Size', min: 0.5, max: 1.6, step: 0.01, unit: '×' },
+        { key: 'charDistance', label: 'Stand Distance', min: 1.6, max: 3.4, step: 0.05, unit: '' },
+        { key: 'spriteBase',   label: 'Sprite Base',   min: -0.6, max: 1.4, step: 0.05, unit: '' },
+        { key: 'fov',          label: 'Field of View', min: 15,   max: 60,  step: 1,    unit: '°' },
+        { key: 'shotDistance', label: 'Shot Distance', min: 0.6,  max: 1.8, step: 0.05, unit: '×' },
+        { key: 'shotHeight',   label: 'Shot Height',   min: -1,   max: 1,   step: 0.05, unit: '' },
+        { key: 'throneLift',   label: 'Monokuma Height', min: -1, max: 1,   step: 0.05, unit: '' },
+    ];
+
+    function wireCourtroom3dControls(root) {
+        const enabledEl = root.querySelector('#dgn-fx-3d-enabled');
+        const bodyEl    = root.querySelector('#dgn-fx-3d-body');
+        const urlEl     = root.querySelector('#dgn-fx-3d-url');
+        const loadBtn   = root.querySelector('#dgn-fx-3d-load');
+        const slidersEl = root.querySelector('#dgn-fx-3d-sliders');
+        const reverseEl = root.querySelector('#dgn-fx-3d-reverse');
+        const resetBtn  = root.querySelector('#dgn-fx-3d-reset');
+        if (!enabledEl || !slidersEl) return;
+
+        // The settings list folds away inside the Controls Panel; the choice
+        // is remembered.
+        const rowEl = root.querySelector('#dgn-fx-3d-row');
+        const collapseBtn = root.querySelector('#dgn-fx-3d-collapse');
+        const COLLAPSE_KEY = 'dangan-controls-3d-collapsed';
+        const setCollapsed = (on) => {
+            rowEl?.classList.toggle('dgn-fx-3d-collapsed', on);
+            collapseBtn?.setAttribute('aria-expanded', on ? 'false' : 'true');
+            try { localStorage.setItem(COLLAPSE_KEY, on ? '1' : '0'); } catch { /* ignore */ }
+        };
+        let startCollapsed = false;
+        try { startCollapsed = localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { /* ignore */ }
+        setCollapsed(startCollapsed);
+        collapseBtn?.addEventListener('click', () => setCollapsed(!rowEl.classList.contains('dgn-fx-3d-collapsed')));
+
+        const inputs = new Map();
+        for (const def of COURTROOM_3D_SLIDERS) {
+            const row = document.createElement('div');
+            row.className = 'dgn-fx-podium-row';
+            row.innerHTML = `
+                <label class="dgn-fx-podium-label" for="dgn-fx-3d-${def.key}">${def.label}</label>
+                <div class="dgn-fx-podium-slider-wrap">
+                    <input type="range" id="dgn-fx-3d-${def.key}" class="dgn-fx-podium-slider" min="${def.min}" max="${def.max}" step="${def.step}">
+                    <span class="dgn-fx-podium-value"></span>
+                </div>`;
+            const input = row.querySelector('input');
+            const value = row.querySelector('.dgn-fx-podium-value');
+            input.addEventListener('input', () => {
+                const v = Number(input.value);
+                value.textContent = `${v}${def.unit}`;
+                paintRangeFill(input);
+                commit({ [def.key]: v });
+            });
+            inputs.set(def.key, { input, value, def });
+            slidersEl.appendChild(row);
+        }
+
+        function sync() {
+            const cfg = getCourtroom3dSettings();
+            enabledEl.checked = cfg.enabled;
+            bodyEl.style.display = cfg.enabled ? '' : 'none';
+            urlEl.value = cfg.modelUrl;
+            reverseEl.checked = cfg.direction === -1;
+            for (const [key, { input, value, def }] of inputs) {
+                input.value = String(cfg[key]);
+                value.textContent = `${cfg[key]}${def.unit}`;
+                paintRangeFill(input);
+            }
+            if (collapseBtn) collapseBtn.style.visibility = cfg.enabled ? '' : 'hidden';
+        }
+
+        function commit(patch) {
+            const next = { ...getCourtroom3dSettings(), ...patch };
+            saveCourtroom3dSettings(next);
+            gcp3d?.updateSettings(next);
+        }
+
+        function reload() {
+            gcpDetach3d();
+            if (getCourtroom3dSettings().enabled) gcpAttach3d();
+        }
+
+        // ── Debate intro: which one debates open with, and a preview ──
+        const introSel = root.querySelector('#dgn-fx-3d-intro');
+        const introBtn = root.querySelector('#dgn-fx-3d-intro-play');
+        if (introSel) {
+            introSel.value = getChosenIntro();
+            introSel.addEventListener('change', () => setChosenIntro(introSel.value));
+            // User intros may have changed in the camera editor since.
+            introSel.addEventListener('focus', () => {
+                const v = introSel.value;
+                introSel.innerHTML = introOptionsHtml();
+                introSel.value = isKnownIntro(v) ? v : '';
+            });
+        }
+        root.querySelector('#dgn-fx-3d-camedit')?.addEventListener('click', () => {
+            document.dispatchEvent(new CustomEvent('dangan:open-camera-editor'));
+        });
+        root.querySelector('#dgn-fx-spawnedit')?.addEventListener('click', () => {
+            document.dispatchEvent(new CustomEvent('dangan:open-line-spawn-editor'));
+        });
+        let introTimer = 0;
+        const INTRO_PREVIEW_MS = 7000; // about as long as the debate's intro video
+        function endIntroPreview() {
+            clearTimeout(introTimer);
+            introTimer = 0;
+            if (introBtn) introBtn.textContent = 'Preview';
+            if (!gcp3d) return;
+            // A debate that started meanwhile owns the camera now.
+            if (currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) return;
+            if (document.body.classList.contains('dangan-mono-speaker')) gcp3d.throne();
+            else gcp3d.swoop(gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? Math.round(gcpCurrentFloat), { duration: 700 });
+        }
+        introBtn?.addEventListener('click', () => {
+            if (introTimer) { endIntroPreview(); return; }
+            if (!gcp3d) {
+                window.toastr?.info?.('Turn on the 3D courtroom and enter a trial to preview intros.', 'Danganronpa');
+                return;
+            }
+            if (currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) {
+                window.toastr?.info?.('Finish the debate first.', 'Danganronpa');
+                return;
+            }
+            const name = introSel?.value || pickAnyIntro();
+            const startName = gcpSlots[Math.round(gcpCurrentFloat)]?.name;
+            const played = playDebateIntro(name, startName ?? 0);
+            if (introSel && !introSel.value) window.toastr?.info?.(introLabel(played), 'Intro preview', { timeOut: 1800 });
+            introBtn.textContent = 'Stop';
+            introTimer = setTimeout(endIntroPreview, INTRO_PREVIEW_MS);
+        });
+
+        enabledEl.addEventListener('change', () => {
+            saveCourtroom3dSettings({ ...getCourtroom3dSettings(), enabled: enabledEl.checked });
+            sync();
+            reload();
+        });
+        loadBtn.addEventListener('click', () => {
+            saveCourtroom3dSettings({ ...getCourtroom3dSettings(), modelUrl: urlEl.value.trim() || COURTROOM_3D_DEFAULTS.modelUrl });
+            sync();
+            reload();
+        });
+        urlEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadBtn.click(); } });
+        reverseEl.addEventListener('change', () => commit({ direction: reverseEl.checked ? -1 : 1 }));
+        resetBtn.addEventListener('click', () => {
+            const { enabled, modelUrl } = getCourtroom3dSettings();
+            const next = { ...COURTROOM_3D_DEFAULTS, enabled, modelUrl };
+            saveCourtroom3dSettings(next);
+            gcp3d?.updateSettings(next);
+            sync();
+        });
+        sync();
+    }
+
+    function gcpDetach3d() {
+        gcp3dToken++;
+        const wasOn = !!gcp3d;
+        for (const o of gcp3dObservers) o.disconnect();
+        gcp3dObservers = [];
+        gcp3dUnwatchDebatePortrait();
+        nsdText3d?.dispose();
+        nsdText3d = null;
+        gcp3d?.dispose();
+        gcp3d = null;
+        gcpBgLoopEl?.classList.remove('dangan-courtroom3d-on');
+        document.body.classList.remove('dangan-court3d');
+        if (wasOn && gcpSlots.length) {
+            // Hand the slots back to the 2D carousel layout.
+            const sw = gcpSlotW();
+            for (const slot of gcpSlots) {
+                slot.el.style.left = ''; slot.el.style.top = ''; slot.el.style.bottom = '';
+                slot.el.style.width = `${sw}px`;
+                slot.el.style.height = `${slot.heightPx}px`;
+                slot.el.style.visibility = '';
+            }
+            gcpPositionSlots(Math.round(gcpCurrentFloat));
+        }
+    }
+
+    // ── 3D cast ───────────────────────────────────────────────────────────
+    // The DOM carousel stays the source of truth: every slot.img src and
+    // gcp-dead class is mirrored onto a billboard in the 3D room, and each
+    // slot is moved over its billboard every frame (imgs at opacity 0), so
+    // VFX overlays that measure the img and every lookup by slot keep working.
+    const THRONE_ACTOR = '__throne__';
+    const GCP3D_HORSE_LIFT = 0.3; // the 2D horse's 98px, in room units
+
+    // ── Danganronpa-like debate rules ──────────────────────────────────
+    // game: 'nsd' | 'mpd' | 'rs' (defaults to the debate on screen).
+    function isCanonRules(game) {
+        const g = game || (currentState === TrialPhases.MASS_PANIC_DEBATE ? 'mpd' : 'nsd');
+        if (canonOffForTest && g === 'nsd') return false;
+        const root = extensionSettings?.[extensionName];
+        return root?.[`${g}Rules`] === 'canon' || root?.debateRules === 'canon';
+    }
+
+    const evidenceForPrompt = () => (getTruthBullets?.() || [])
+        .filter(b => b?.title && !b.isLie && !b.isTemporary);
+
+    // Plan the answer before the lines are written: which statement (or
+    // scenario) carries the false claim, and what breaks it.
+    let pendingDebatePlan = null;    // { game, plan }
+    async function planDebate(game, count, speakerNames = []) {
+        const bullets = evidenceForPrompt();
+        if (!bullets.length || count < 2) return null;
+        const contextLines = getContextMessagesForTrial()
+            .slice(-14)
+            .map(m => `${m.isUser ? 'YOU' : m.name}: ${m.text}`)
+            .join('\n');
+        const prompt = buildPlanPrompt({ game, count, speakers: speakerNames, bullets, contextLines });
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const out = await generateDebateWithConfiguredSource(getNsdLineSource(), prompt, {
+                    maxTokens: 260,
+                    temperature: attempt ? 0.75 : 0.6,
+                }, 'nsdLineSource');
+                const plan = parsePlan(out, { count, bullets, allowAbsorb: game === 'nsd' });
+                if (plan) { console.log('[Dangan][Trial] Debate plan:', plan); return plan; }
+            } catch (err) {
+                console.warn('[Dangan][Trial] planning the debate failed:', err);
+            }
+        }
+        return null;
+    }
+
+    // The extra prompt block for statement/scenario i under a plan.
+    function planDirective(plan, i, game) {
+        const ev = evidenceForPrompt().map(b => `- ${b.title}${b.description ? `: ${b.description}` : ''}`).join('\n');
+        const head = `EVIDENCE THE PLAYER HOLDS (stay consistent with it):\n${ev || 'NONE'}`;
+        if (!plan) return head;
+        if (i === plan.targetIdx) {
+            return `${head}\n\nTHIS ${game === 'mpd' ? 'SCENARIO' : 'LINE'} CARRIES THE DEBATE'S FALSE CLAIM. ${game === 'mpd' ? "The WEAK-POINT speaker's line" : 'Your line'} MUST voice this claim, with the weak point on its key words: "${plan.claim}"`;
+        }
+        if (plan.mode === 'absorb' && i === plan.absorbIdx) {
+            return `${head}\n\nYour line MUST state this TRUE fact, with the weak point on its key words: "${plan.truth}"`;
+        }
+        return `${head}\n\nAny claim ${game === 'mpd' ? 'here' : 'in your line'} must NOT be something the evidence contradicts (it is not the debate's contradiction).`;
+    }
+
+    // The AI's answer for a debate: which point, which Truth Bullet.
+    async function solveDebate(points) {
+        if (!points?.length) return null;
+        const bullets = (getTruthBullets?.() || []).filter(b => b?.title && !b.isLie && !b.isTemporary);
+        if (!bullets.length) return null;
+        if (
+            typeof generateTrialDialogue !== 'function' &&
+            typeof generateTrialDialogueWithMainApi !== 'function' &&
+            typeof generateTrialDialogueWithOpenRouter !== 'function'
+        ) return null;
+        const contextLines = getContextMessagesForTrial()
+            .slice(-14)
+            .map(m => `${m.isUser ? 'YOU' : m.name}: ${m.text}`)
+            .join('\n');
+        const prompt = buildSolvePrompt({ points, bullets, contextLines });
+        const source = getNsdLineSource();
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const out = await generateDebateWithConfiguredSource(source, prompt, {
+                    maxTokens: 220,
+                    temperature: attempt ? 0.5 : 0.3,
+                }, 'nsdLineSource');
+                const sol = parseSolution(out, points, bullets);
+                if (sol) {
+                    console.log('[Dangan][Trial] Debate answer:', sol);
+                    return sol;
+                }
+            } catch (err) {
+                console.warn('[Dangan][Trial] solving the debate failed:', err);
+            }
+        }
+        return null;
+    }
+
+    const markedText = (raw) => {
+        const s = String(raw || '');
+        const agree = s.match(/\(\(\s*([^)]+?)\s*\)\)/);
+        if (agree) return { kind: 'agree', weakText: agree[1] };
+        const weak = s.match(/\[\[\s*([^\]]+?)\s*\]\]/);
+        return { kind: 'refute', weakText: weak ? weak[1] : '' };
+    };
+    const plainStatement = (raw) => stripSurroundingQuotes(String(raw || '')).replace(/\[\[|\]\]|\(\(|\)\)/g, '');
+
+    // Pick the answer before a debate starts (Danganronpa-like rules only).
+    async function prepareDebateSolution(kind) {
+        currentDebateSolution = null;
+        const pending = pendingDebatePlan;
+        pendingDebatePlan = null;
+        if (!isCanonRules(kind)) return;
+        // Written around a plan: the answer is already known.
+        if (pending?.game === kind) {
+            const items = kind === 'nsd' ? (preparedDebateSections || []) : (mpdScenarios || []);
+            const t = items.findIndex(x => x?.planRole === 'target');
+            const a = items.findIndex(x => x?.planRole === 'absorb');
+            const p = pending.plan;
+            const pre = kind === 'nsd' ? 's' : 'm';
+            if (t >= 0 && (p.mode !== 'absorb' || a >= 0)) {
+                currentDebateSolution = {
+                    key: `${pre}${t}`,
+                    bulletId: p.bulletId,
+                    bulletTitle: p.bulletTitle,
+                    absorbKey: p.mode === 'absorb' ? `${pre}${a}` : null,
+                    reason: p.claim,
+                };
+                console.log('[Dangan][Trial] Debate answer (planned):', currentDebateSolution);
+                return;
+            }
+        }
+        let points = [];
+        if (kind === 'nsd') {
+            points = (preparedDebateSections || []).map((sec, i) => {
+                const m = markedText(sec?.statement);
+                return { key: `s${i}`, speaker: sec?.speakerName || '', statement: plainStatement(sec?.statement), weakText: m.weakText || plainStatement(sec?.statement), kind: m.kind };
+            });
+        } else {
+            points = (mpdScenarios || []).map((sc, j) => {
+                const t = sc?.texts?.[sc.weakSpotColumn] || sc?.texts?.[0];
+                const m = markedText(t?.text);
+                return { key: `m${j}`, speaker: t?.speaker || '', statement: plainStatement(t?.text), weakText: m.weakText || plainStatement(t?.text), kind: 'refute' };
+            }).filter(p => p.statement);
+        }
+        const toast = window.toastr?.info?.('Deciding the answer…', 'Danganronpa-like rules', { timeOut: 0, extendedTimeOut: 0 });
+        try {
+            currentDebateSolution = await solveDebate(points);
+        } finally {
+            try { window.toastr?.clear?.(toast); } catch { /* ignore */ }
+        }
+        if (!currentDebateSolution) {
+            window.toastr?.warning?.("Couldn't pick an answer for this debate; explain your shot instead.", 'Danganronpa-like rules', { timeOut: 6000 });
+        }
+    }
+
+    // A shot the answer key rules out: it bounces off, and costs a heart.
+    // A shot the answer key rules out: it shatters and bounces off.
+    function rejectShot(el, x, y) {
+        playSfx?.('rejected_shot');
+        try {
+            const a = new Audio(`${extensionFolderPath}/assets/monokuma/incorrect-answer.wav`);
+            a.volume = 0.8;
+            a.play().catch(() => {});
+        } catch { /* ignore */ }
+        createBurstEffect(x, y);
+        const stmt = el?.closest?.('.dangan-floating-statement');
+        stmt?.animate?.([{ translate: '0 0' }, { translate: '-10px 0' }, { translate: '8px 0' }, { translate: '-4px 0' }, { translate: '0 0' }], { duration: 260 });
+    }
+
+    // Was this shot the answer? null = rules don't apply to it.
+    function judgeShot(el, bullet, isPerjury) {
+        if (!isCanonRules() || !currentDebateSolution) return null;
+        if (isPerjury || bullet?.isLie) return null;
+        const key = el?.closest?.('[data-wp-key]')?.dataset?.wpKey ?? null;
+        return isCorrectShot(currentDebateSolution, key, bullet);
+    }
+
+    // Make sure the answer is loaded in the cylinder.
+    function ensureSolutionBullet(list) {
+        const sol = currentDebateSolution;
+        if (!sol || sol.absorbKey || !Array.isArray(list)) return list;
+        if (list.some(b => isCorrectShot(sol, sol.key, b))) return list;
+        const all = getTruthBullets?.() || [];
+        const b = all.find(x => isCorrectShot(sol, sol.key, x)) || matchBullet(sol.bulletTitle, all);
+        if (!b) return list;
+        const out = [...list];
+        if (out.length >= 3) out.splice(Math.floor(Math.random() * out.length), 1, b);
+        else out.push(b);
+        return out;
+    }
+
+    // ── Rebuttal Showdown hooks ─────────────────────────────────────────
+    // The 3D courtroom (when on) for the showdown's two-view split.
+    function getRebuttalCourtroom3d() {
+        if (!gcp3d) return null;
+        return {
+            court: gcp3d,
+            actorName: (n) => gcp3dActorName(n),
+            playerActor: () => gcpSlots.find(s => s.isPlayer)?.name ?? null,
+            sceneCut: (actor, opts) => sceneCut(actor, opts),
+            // Scene expressions: 'confused' (the one you tried to refute) or 'thinking' (you).
+            setExpression: (name, kind) => setCastExpression(name, kind === 'thinking' ? thinkingLabels() : CONFUSED_LABELS),
+            restoreExpressions: () => restoreCastExpressions(),
+        };
+    }
+
+    // Counter → Break for the showdown's finishing slash (green-tinted).
+    async function playRefuteForMinigame(opts = {}) {
+        document.body.classList.add('dangan-nsd-refuting');
+        try {
+            await playRefuteSequence({
+                portrait: counterPortrait(),
+                ...opts,
+                isMpd: false,
+                playSfx: (key) => playSfx?.(key),
+                playVoice: playCounterVoice,
+                snapshot: gcp3d ? () => gcp3d.snapshot?.() ?? null : null,
+            });
+        } catch (err) {
+            console.warn('[Dangan][Trial] showdown refute failed, falling back to banner:', err);
+            await showTrialBanner('counter').catch(() => {});
+        } finally {
+            document.body.classList.remove('dangan-nsd-refuting');
+        }
+    }
+
+    // ── AI-started minigames ─────────────────────────────────────────────
+    // Before a minigame the AI started: the camera goes to the player's
+    // character and their thought shows in the text box (nothing is sent
+    // to the chat), as the games do ("...The murder weapon. If I can just
+    // point that out..."). Generic or AI-written (aiMinigameThoughtLines).
+    async function writeMinigameThought({ id, focus }) {
+        if (lineSource('aiMinigameThoughtLines') === 'ai') {
+            const recent = getContextMessagesForTrial()
+                .slice(-6)
+                .map(m => `${m.isUser ? playerDisplayName() : m.name}: ${m.text}`)
+                .join('\n');
+            const prompt = buildThoughtLinePrompt({ id, focus, player: playerDisplayName(), recent });
+            try {
+                const out = await Promise.race([
+                    generateDebateWithConfiguredSource(getNsdLineSource(), prompt, { maxTokens: 80, temperature: 0.85 }, 'nsdLineSource'),
+                    new Promise(r => setTimeout(() => r(null), 7000)),
+                ]);
+                const line = cleanThoughtLine(out);
+                if (line) return line;
+            } catch (err) {
+                console.warn('[Dangan][Trial] minigame thought failed:', err);
+            }
+        }
+        return pickThoughtLine(id, focus);
+    }
+
+    async function playMinigameLeadIn({ id, focus = '' } = {}) {
+        if (!trialActive) return;
+        const line = await writeMinigameThought({ id, focus });
+        beginCutscene();
+        try {
+            // Your character, in their thinking sprite (Your thinking sprite).
+            hideMonokumaOverlay();
+            if (gcp3d) cutToPlayer();
+            else {
+                const idx = gcpSlots.findIndex(sl => sl.isPlayer);
+                if (idx >= 0) gcpScrollTo(idx, { force: true });
+            }
+            await Promise.race([
+                setCastExpression(getPlayerName() || playerDisplayName(), thinkingLabels()),
+                new Promise(r => setTimeout(r, 1500)),
+            ]);
+            await sayLine(playerDisplayName(), asThought(line));
+        } finally {
+            restoreCastExpressions();
+            endCutscene();
+        }
+    }
+
+    // The cut into an AI-started Rebuttal Showdown: after the objector's
+    // interjection, the screen shatters (no word on it).
+    async function playRebuttalInterruptShatter() {
+        try {
+            await playShatterWord({
+                text: '',
+                tint: 'green',
+                snapshot: gcp3d ? () => gcp3d.snapshot?.() ?? null : null,
+                playSfx: (key) => playSfx?.(key),
+            });
+        } catch (err) {
+            console.warn('[Dangan][Trial] rebuttal shatter failed:', err);
+        }
+    }
+
+    // Starts a trial activity as its Trial Panel button would.
+    function launchActivity(kind, params = {}) {
+        document.getElementById('dangan-trial-pre-debate-notif')?.remove();
+        const fn = {
+            question_time: onStartQuestionTime,
+            question_truth: onStartQuestionTruth,
+            mind_mine: onStartMindMine,
+            hangmans_gambit: onStartHangmansGambit,
+            logic_dive: onStartLogicDive,
+            psyche_taxi: onStartPsycheTaxi,
+            rebuttal: onStartRebuttalShowdown,
+        }[kind];
+        if (typeof fn !== 'function') return null;
+        if (kind === 'rebuttal') return fn({ playerName: getPlayerName(), ...params });
+        return fn(params);
+    }
+
+    // The assertion window (see assertionWindow above).
+    function noteMinigameAnswer(assertion) {
+        if (!trialActive || !assertion) return;
+        pendingMinigameAssertion = String(assertion);
+    }
+
+    // The AI may write a showdown in: dead, silenced and missing characters
+    // can't object, and neither can the player or the hosts.
+    function getObjectorPool() {
+        const me = String(getPlayerName() || '').trim().toLowerCase();
+        return getDebateSpeakerPool().filter(n => String(n).trim().toLowerCase() !== me && !isMonokuma(n));
+    }
+
+    // The AI writes the opponent's two rounds from the trial so far. null on failure.
+    async function buildRebuttalScenario({ opponentName } = {}) {
+        if (
+            typeof generateTrialDialogue !== 'function' &&
+            typeof generateTrialDialogueWithMainApi !== 'function' &&
+            typeof generateTrialDialogueWithOpenRouter !== 'function'
+        ) return null;
+        const opponent = opponentName || 'Opponent';
+        const contextLines = getContextMessagesForTrial()
+            .slice(-14)
+            .map(m => `${m.isUser ? 'YOU' : m.name}: ${m.text}`)
+            .join('\n');
+        const evidence = (getTruthBullets?.() || [])
+            .map(tb => tb?.title ? (tb.description ? `${tb.title} (${tb.description})` : tb.title) : '')
+            .filter(Boolean)
+            .slice(0, 12)
+            .join('; ');
+        let prompt = renderPromptTemplate(getPromptTemplate('rsPromptTemplate', 'rs'), {
+            opponentName: opponent,
+            playerName: getPlayerName() || 'You',
+            evidenceList: evidence || 'NONE',
+            contextLines: contextLines || 'NONE',
+        }).trim();
+        if (isCanonRules('rs')) {
+            prompt += `\n\nANSWER KEY: also include "blade" in the JSON: the exact title of the ONE piece of evidence above that proves the weak point false, e.g. {"phase1": [...], "phase2": [...], "blade": "<evidence title>"}.`;
+        }
+        const source = getMpdLineSource();
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const out = String(await generateDebateWithConfiguredSource(source, prompt, {
+                    maxTokens: 600,
+                    temperature: 0.8 + attempt * 0.08,
+                }, 'mpdLineSource') || '');
+                const scenario = normalizeScenario(parseScenarioText(out), { opponent });
+                if (scenario && scenario.phase1.length >= 2 && scenario.phase2.length >= 1) {
+                    scenario.answer = await resolveRebuttalAnswer(scenario);
+                    return scenario;
+                }
+            } catch (err) {
+                console.warn('[Dangan][Trial] rebuttal scenario generation failed:', err);
+            }
+        }
+        return null;
+    }
+
+    // Danganronpa-like rules: the Truth Blade that cuts this scenario's weak
+    // point, as { bladeId, bladeTitle, reason }, or null (explain afterwards).
+    async function resolveRebuttalAnswer(scenario) {
+        if (!isCanonRules('rs') || !scenario) return null;
+        const bullets = (getTruthBullets?.() || []).filter(b => b?.title);
+        const named = scenario.bladeTitle ? matchBullet(scenario.bladeTitle, bullets) : null;
+        if (named) return { bladeId: named.id ?? null, bladeTitle: named.title, reason: '' };
+        // Not named (or not a real one): ask the answer key about the weak line.
+        const weakLine = scenario.phase2?.[scenario.phase2.length - 1];
+        if (!weakLine) return null;
+        const words = weakLine.rows?.flat?.() || [];
+        const sol = await solveDebate([{
+            key: 'rs',
+            speaker: scenario.opponent || '',
+            statement: words.map(w => w.text).join(' ') || String(weakLine.text || '').replace(/\[\[|\]\]/g, ''),
+            weakText: words.filter(w => w.weak).map(w => w.text).join(' ') || weakLine.text,
+            kind: 'refute',
+        }]);
+        return sol ? { bladeId: sol.bulletId, bladeTitle: sol.bulletTitle, reason: sol.reason } : null;
+    }
+
+    // The weak point was cut: explain it in chat, the AI judges it like an NSD
+    // refute (or, under Danganronpa-like rules with the right blade, just reacts).
+    function beginTruthBladeExplanation({ blade, weakText, refutedText, confirmed = false, reason = '' } = {}) {
+        const text = String(weakText ?? refutedText ?? '').trim();
+        if (!trialActive || !blade?.title || !text) {
+            window.toastr?.success?.('Rebuttal broken! (Start a trial to explain your Truth Blade in chat.)', 'Rebuttal Showdown');
+            return false;
+        }
+        lastHitBullet = { ...blade };
+        lastHitWeakPoint = text;
+        lastHitWasPerjury = false;
+        lastHitConfirmed = !!confirmed;
+        lastHitReason = confirmed ? String(reason || '') : '';
+        explanationSource = 'rebuttal';
+        setState(TrialPhases.TRUTH_BULLET_EXPLANATION);
+        // The showdown's split screen is still up: the pull-in plays once
+        // resumeAfterActivity() brings the courtroom back.
+        pullInPending = true;
+        return true;
+    }
+
+    // The other hosts (the Monokubs…) stand around Monokuma's throne in 3D.
+    const HOST_ACTOR_PREFIX = '__host__:';
+    function trialSideHosts() {
+        if (!trialActive || typeof getHostNames !== 'function') return [];
+        let names = [];
+        try { names = getHostNames() || []; } catch { return []; }
+        const seen = new Set();
+        return names.filter(n => {
+            const key = normalizeSeatName(n);
+            if (!key || isMonokuma(n) || seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+    }
+
+    function gcp3dActorName(name) {
+        if (!name) return null;
+        if (isMonokuma(name)) return THRONE_ACTOR;
+        if (gcp3d && isNonPlayer(name)) {
+            const host = trialSideHosts().find(n => normalizeSeatName(n) === normalizeSeatName(name));
+            if (host) return HOST_ACTOR_PREFIX + host;
+        }
+        const idx = gcpFindIdx(name);
+        if (idx >= 0) return gcpSlots[idx]?.name ?? null;
+        if (normalizeSeatName(name) === normalizeSeatName(getPlayerName() || '')) {
+            return gcpSlots.find(s => s.isPlayer)?.name ?? null;
+        }
+        return null;
+    }
+
+    function ensureMonokumaOverlay() {
+        let overlay = document.getElementById('dangan-monokuma-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'dangan-monokuma-overlay';
+            const img = document.createElement('img');
+            img.alt = 'Monokuma';
+            overlay.appendChild(img);
+            document.body.appendChild(overlay);
+            void overlay.offsetWidth; // flush so opacity:0 is committed before transition fires
+        }
+        return overlay;
+    }
+
+    function gcpSync3dCast() {
+        if (!gcp3d) return;
+        for (const o of gcp3dObservers) o.disconnect();
+        gcp3dObservers = [];
+        const list = gcpSlots.map(slot => {
+            const cmName = slot.isPlayer ? (getPlayerName() || slot.name) : slot.name;
+            return {
+                name: slot.name,
+                heightCm: getCharacterHeightCm(cmName),
+                lift: needsGymnasticsHorse(cmName) ? GCP3D_HORSE_LIFT : 0,
+                dead: slot.el.classList.contains('gcp-dead'),
+            };
+        });
+        if (trialActive) list.push({ name: THRONE_ACTOR, seat: 'throne', heightCm: 65 });
+        const sideHosts = trialSideHosts();
+        for (const host of sideHosts) {
+            list.push({ name: HOST_ACTOR_PREFIX + host, seat: 'host', heightCm: getCharacterHeightCm(host) });
+        }
+        gcp3d.setActors(list);
+        for (const host of sideHosts) {
+            const actor = HOST_ACTOR_PREFIX + host;
+            const emo = characterEmotions.get(host) || 'neutral';
+            getCharSpriteUrl(host, emo)
+                .then(url => { if (url && gcp3d?.hasActor(actor) && !gcp3d.getActorTexture(actor)) gcp3d.setActorTexture(actor, url); })
+                .catch(() => {});
+        }
+
+        const mirror = (actor, img, el) => {
+            const push = () => {
+                if (!gcp3d) return;
+                const src = img?.getAttribute('src') ? img.src : '';
+                const hidden = img?.style.display === 'none';
+                gcp3d.setActorTexture(actor, hidden ? '' : src);
+                if (el) gcp3d.setActorState(actor, { dead: el.classList.contains('gcp-dead') });
+            };
+            const mo = new MutationObserver(push);
+            if (img) mo.observe(img, { attributes: true, attributeFilter: ['src', 'style'] });
+            if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+            gcp3dObservers.push(mo);
+            push();
+        };
+        for (const slot of gcpSlots) mirror(slot.name, slot.img, slot.el);
+
+        if (trialActive) {
+            const monoImg = ensureMonokumaOverlay().querySelector('img');
+            mirror(THRONE_ACTOR, monoImg, null);
+            if (monoImg && !monoImg.getAttribute('src')) {
+                const emo = characterEmotions.get('Monokuma') || 'neutral';
+                getCharSpriteUrl('Monokuma', emo).then(url => { if (url && !monoImg.getAttribute('src')) monoImg.src = url; }).catch(() => {});
+            }
+        }
+
+        // Hide the cast whenever something hides the carousel stage (minigames,
+        // announcements, Rebuttal Showdown...), except during a Nonstop Debate,
+        // where the 3D cast is the stage.
+        if (gcpStage) {
+            const mo = new MutationObserver(gcp3dSyncCastVisibility);
+            mo.observe(gcpStage, { attributes: true, attributeFilter: ['style'] });
+            gcp3dObservers.push(mo);
+        }
+        gcp3dSyncCastVisibility();
+        if (portraitImgEl) gcp3dWatchDebatePortrait();
+    }
+
+    function gcp3dSyncCastVisibility() {
+        if (!gcp3d) return;
+        const stageShown = !!gcpStage && gcpStage.style.display !== 'none';
+        gcp3d.setActorsVisible(stageShown || currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE);
+    }
+
+    // Debate sprites are picked by updateDebatePortraits; after a debate, put
+    // every billboard back on its carousel slot's sprite.
+    function gcp3dRestoreSlotTextures() {
+        if (!gcp3d) return;
+        for (const slot of gcpSlots) {
+            const src = slot.img?.getAttribute('src') ? slot.img.src : '';
+            gcp3d.setActorTexture(slot.name, slot.img?.style.display === 'none' ? '' : src);
+        }
+    }
+
+    // Nonstop Debate: every path that changes the speaker's 2D portrait (the
+    // setup preload, updateDebatePortraits...) reaches the 3D speaker through
+    // this one observer. portraitSpeaker is always set before the src, and
+    // stale loads are dropped by the portraitToken checks.
+    function gcp3dWatchDebatePortrait() {
+        gcp3dUnwatchDebatePortrait();
+        if (!gcp3d || !portraitImgEl) return;
+        const img = portraitImgEl;
+        const push = () => {
+            if (!gcp3d || !img.getAttribute('src')) return;
+            const actor = gcp3dActorName(portraitSpeaker);
+            if (actor) gcp3d.setActorTexture(actor, img.src);
+        };
+        gcp3dPortraitObserver = new MutationObserver(push);
+        gcp3dPortraitObserver.observe(img, { attributes: true, attributeFilter: ['src'] });
+        push();
+    }
+    function gcp3dUnwatchDebatePortrait() {
+        gcp3dPortraitObserver?.disconnect();
+        gcp3dPortraitObserver = null;
+    }
+
+    function gcp3dPlaceProxies(rects) {
+        if (!gcpStage || gcpStage.style.display === 'none') return;
+        const stageRect = gcpStage.getBoundingClientRect();
+        for (const slot of gcpSlots) {
+            const r = rects.get(slot.name);
+            const st = slot.el.style;
+            st.transition = 'none';
+            st.transform = 'none';
+            if (!r?.visible) { st.visibility = 'hidden'; continue; }
+            st.visibility = '';
+            st.left = `${(r.x - stageRect.left).toFixed(1)}px`;
+            st.top = `${(r.y - stageRect.top).toFixed(1)}px`;
+            st.bottom = 'auto';
+            st.width = `${r.w.toFixed(1)}px`;
+            st.height = `${r.h.toFixed(1)}px`;
+        }
+    }
+
+    // ── Camera focus, independent of the dialogue ─────────────────────────
+    // Ring order: seated characters, with Monokuma's throne slotted in at the
+    // point of the ring it faces (half-way round, like the 3D room).
+    function getFocusRing() {
+        const ring = gcpSlots.map((slot, idx) => ({ kind: 'slot', idx, name: slot.name })).filter(e => !gcpSlots[e.idx].isMissing);
+        if (trialActive) ring.splice(Math.floor(ring.length / 2), 0, { kind: 'throne', name: 'Monokuma' });
+        return ring;
+    }
+
+    // The camera focus controls (buttons, seat chips, Shift+arrows,
+    // /trialfocus) turn smoothly; the dialogue's own cuts stay hard.
+    function applyFocus(entry, { smooth = false } = {}) {
+        if (!entry) return false;
+        if (entry.kind === 'throne') {
+            const emo = characterEmotions.get('Monokuma') || 'neutral';
+            showMonokumaOverlay(emo, { smooth });
+            return true;
+        }
+        hideMonokumaOverlay();
+        gcpScrollTo(entry.idx, { force: true, smooth });
+        return true;
+    }
+
+    function stepFocus(delta, { smooth = true } = {}) {
+        const ring = getFocusRing();
+        if (!ring.length) return false;
+        let cur = document.body.classList.contains('dangan-mono-speaker')
+            ? ring.findIndex(e => e.kind === 'throne')
+            : ring.findIndex(e => e.kind === 'slot' && e.idx === Math.round(gcpCurrentFloat));
+        if (cur < 0) cur = 0;
+        return applyFocus(ring[(cur + delta + ring.length * 4) % ring.length], { smooth });
+    }
+
+    // Point the camera at `name` (Monokuma included) without touching the chat.
+    function focusCharacter(name, { smooth = true } = {}) {
+        if (!gcpSlots.length) return false;
+        if (isMonokuma(name)) return applyFocus({ kind: 'throne' }, { smooth });
+        let idx = gcpFindIdx(name);
+        if (idx < 0 && normalizeSeatName(name) === normalizeSeatName(getPlayerName() || '')) idx = gcpSlots.findIndex(s => s.isPlayer);
+        if (idx < 0) return false;
+        return applyFocus({ kind: 'slot', idx }, { smooth });
+    }
+
+    function focusCurrentSpeaker() {
+        if (currentSpeaker) updateGroupChatSpeaker(currentSpeaker);
+    }
+
+    function focusControlsAllowed() {
+        return trialActive && !!gcpStage && gcpStage.style.display !== 'none'
+            && currentState !== TrialPhases.NON_STOP_DEBATE && currentState !== TrialPhases.MASS_PANIC_DEBATE;
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (!e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        const t = e.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
+        if (!focusControlsAllowed()) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stepFocus(e.key === 'ArrowLeft' ? -1 : 1);
+    }, true);
 
     // Pan the background overlay.  animate=false snaps immediately; animate=true transitions.
     function gcpPanBackground(idx, animate = true) {
         const bg = gcpBgLoopEl;
         if (!bg) return;
         const n = gcpSlots.length;
+        if (gcp3d) {
+            const name = gcpSlots[idx]?.name;
+            if (animate) gcp3d.swoop(name ?? idx); else gcp3d.cut(name ?? idx);
+            return;
+        }
         if (n <= 1) return;
 
         if (gcpBgImgWidth > 0) {
@@ -7784,7 +11171,26 @@ JUDGMENT RULES:
     // outside rather than teleporting mid-scroll.  gcpCircularDiff is only called once
     // per slot at setup time — never during the tick — which prevents the discontinuity
     // that occurs when centerFloat crosses the n/2 ring boundary.
-    function gcpScrollTo(targetIdx) {
+    function gcpScrollTo(targetIdx, { force = false, smooth = false } = {}) {
+        // 3D courtroom: a hard cut to the new speaker, like the games. Runs even
+        // when the index is unchanged, so leaving Monokuma's throne cuts back.
+        // `smooth` (the focus controls): the camera turns there instead.
+        if (gcp3d && trialActive && gcpSlots[targetIdx]) {
+            if (gcpAnimRafId) { cancelAnimationFrame(gcpAnimRafId); gcpAnimRafId = null; }
+            const changed = Math.round(gcpCurrentFloat) !== targetIdx;
+            gcpCurrentFloat = targetIdx;
+            gcpLastCamIdx = targetIdx;
+            const name = gcpSlots[targetIdx].name;
+            if (smooth && gcp3d.turnTo?.(name)) { /* turning there */ }
+            else if (talkMovesOn()) {
+                // A new framing on a new speaker (or back from the throne);
+                // the same speaker keeps their shot until the next line.
+                if (changed || force || lastTalkShot.name !== name) talkShot(name, 'talkSpeaker');
+            } else if (changed && !force && Math.random() < 0.12) gcp3d.wide(name);
+            else gcp3d.cut(name);
+            notifyGcpSeatingListRenderers();
+            return;
+        }
         if (gcpCurrentFloat === targetIdx) return;
         if (gcpAnimRafId) { cancelAnimationFrame(gcpAnimRafId); gcpAnimRafId = null; }
         if (!gcpSlots.length) return;
@@ -7849,7 +11255,8 @@ JUDGMENT RULES:
         // responds at once rather than waiting for the animation to finish.
         if (trialActive && targetIdx !== gcpLastCamIdx) {
             gcpLastCamIdx = targetIdx;
-            applyCamShot(gcpStage, gcpBgLoopEl);
+            if (talkMovesOn()) talkShot2d([gcpStage, gcpBgLoopEl], 'talkSpeaker', gcpSlots[targetIdx]?.name);
+            else applyCamShot(gcpStage, gcpBgLoopEl);
         }
         gcpPanBackground(targetIdx, true);
         notifyGcpSeatingListRenderers();
@@ -7919,6 +11326,12 @@ JUDGMENT RULES:
         el.style.cssText = `width:${sw}px;height:${portraitSlotHeightPx(name)}px;`;
         if (isDead) el.classList.add('gcp-dead');
         if (isMissing) el.classList.add('gcp-missing');
+        // A called-in host (Monokuma…) rises from the bottom as they arrive.
+        const hostEntrance = !trialActive ? getHostEntranceElapsed?.(name) : null;
+        if (hostEntrance != null) {
+            el.classList.add('gcp-host-enter');
+            el.style.setProperty('--host-enter-elapsed', String(hostEntrance));
+        }
         if (trialActive && isGroupChat() && needsGymnasticsHorse(name)) {
             el.classList.add('has-horse');
             const horse = document.createElement('img');
@@ -8026,7 +11439,9 @@ JUDGMENT RULES:
                 // If destroyed by a concurrent call while we were awaiting sprites, abort.
                 if (gcpStage !== stageRef) return;
 
-                gcpSlots = resolved.filter(r => r && !isMonokuma(r.name)).map(({ name, url, isDead, isMissing }, i) =>
+                // Trials stage Monokuma on his own overlay; elsewhere he
+                // stands with everyone else.
+                gcpSlots = resolved.filter(r => r && !(trialActive && isNonPlayer(r.name))).map(({ name, url, isDead, isMissing }, i) =>
                     gcpMakeSlot(name, url, isDead, i, isMissing));
 
                 // Mark the player's slot (Prome VN Extension) so it uses the Prome sprite.
@@ -8073,6 +11488,18 @@ JUDGMENT RULES:
                     const url = await getSpriteUrl(slot.name, emotion).catch(() => null);
                     if (url && gcpStage === stageRef) slot.img.src = url;
                 }));
+
+                // Outside trials, a sprite picked in the expression picker
+                // (on the overworld or here) wins until their next line.
+                if (!trialActive && typeof getPickedSprite === 'function') {
+                    for (const slot of gcpSlots) {
+                        if (slot.isDead || slot.isPlayer || slot.isMissing || !slot.img) continue;
+                        const picked = getPickedSprite(slot.name)?.path;
+                        if (!picked) continue;
+                        if (typeof applyPickedSprite === 'function') applyPickedSprite(slot.img, picked);
+                        else slot.img.src = picked;
+                    }
+                }
 
                 // Snap to last speaker without animation. If the last message was the
                 // human player's, target the isPlayer slot directly — its name in
@@ -8158,15 +11585,25 @@ JUDGMENT RULES:
         }
         // Notify Trial Controls seating list to re-render with the freshly built gcpSlots
         notifyGcpSeatingListRenderers();
+        try { onPortraitsBuilt?.(); } catch (err) { console.warn('[Dangan][GCP] onPortraitsBuilt failed:', err); }
     }
 
     function updateGroupChatSpeaker(speakerName) {
+        // Mid-debate the camera and cast belong to the debate. The VN box
+        // re-rendering after an aside used to cut to the last chat speaker and,
+        // for an unseated speaker, tear down and rebuild the whole 3D court
+        // (the lag after the first loop).
+        if (isDebateActive()) return;
+        // The opening's camera belongs to Monokuma's speech (playTrialOpening).
+        if (trialOpeningActive) return;
         currentSpeaker = speakerName || null;
         // Keep the CG label in sync with whichever message is highlighted.
         if (cgNameTextEl) cgNameTextEl.textContent = currentSpeaker || '';
+        // Another shot owns the camera (setTalkShotsHeld).
+        if (talkShotsHeld) return;
 
-        // ── Monokuma: always handled via overlay, never via carousel ──────────
-        if (isMonokuma(speakerName)) {
+        // ── Monokuma: in trials, handled via overlay, never via carousel ──────
+        if (trialActive && isMonokuma(speakerName)) {
             const monoEmo = characterEmotions.get(speakerName) || characterEmotions.get('Monokuma') || 'neutral';
             showMonokumaOverlay(monoEmo);
             // Kick off GCP init in the background so the carousel is ready when
@@ -8282,6 +11719,7 @@ JUDGMENT RULES:
     function setGroupChatPortraitsVisible(visible) {
         if (gcpStage) gcpStage.style.display = visible ? '' : 'none';
         document.body.classList.toggle('dangan-gcp-visible', !!visible);
+        gcp3dSyncCastVisibility();
     }
 
     function destroyGroupChatPortraits() {
@@ -8294,11 +11732,25 @@ JUDGMENT RULES:
         gcpStage      = null;
         gcpSlots      = [];
         gcpIndexMap   = new Map();
+        gcpDetach3d();
         gcpBgLoopEl?.remove();
         gcpBgLoopEl   = null;
         gcpBgImgWidth = 0;
         gcpBgCurrentPx = 0;
         document.body.classList.remove('dangan-gcp-active', 'dangan-gcp-visible');
+    }
+
+    // Dismissed hosts sink back down before the stage is rebuilt without them.
+    function playHostExit(names) {
+        if (trialActive || !gcpSlots.length) return Promise.resolve();
+        const keys = new Set((names || []).map(n => normalizeSeatName(n)));
+        const slots = gcpSlots.filter(s => keys.has(normalizeSeatName(s.name)));
+        if (!slots.length) return Promise.resolve();
+        for (const s of slots) {
+            s.el.classList.remove('gcp-host-enter');
+            s.el.classList.add('gcp-host-leave');
+        }
+        return new Promise(r => setTimeout(r, 380));
     }
 
     function refreshGroupChatPortraits() {
@@ -8311,9 +11763,120 @@ JUDGMENT RULES:
 
     // Apply a CSS class to the Effects overlay and targeted character slots.
     // scope: 'speaker' → active speaker slot only | 'all' → every visible slot
+    // /dgdebatestats: what is alive right now (confirms nothing piles up per loop).
+    function getDebateStats() {
+        return {
+            state: currentState,
+            cutsceneDepth,
+            whiteNoise: document.querySelectorAll('.dangan-white-noise').length,
+            whiteNoisePool: wnAnimPool.length,
+            whiteNoiseLoop: !!wnPoolRafId,
+            statementsInDom: document.querySelectorAll('.dangan-floating-statement').length,
+            vPoint: !!vPointMarker?.visible,
+            text3d: nsdText3d?.stats?.() ?? null,
+            mpdText3d: mpdText3d.map(t => t?.stats?.() ?? null),
+            court: gcp3d?.stats?.() ?? null,
+            sceneTextureBackup: sceneTextureBackup.size,
+        };
+    }
+
+    // ── Trial opening ─────────────────────────────────────────────────────
+    // Like the games: a new trial opens on Monokuma explaining the rules in
+    // the box (not sent to the chat). The camera starts on him, sweeps round
+    // the cast while he talks, and comes back to him for the last line.
+    const TRIAL_OPENING_LINES = [
+        "Ahem! Now then, let's begin with a basic explanation of the class trial!",
+        "During the trial you'll present your arguments for who the culprit is, and vote for whodunnit.",
+        "Vote correctly, and only the blackened will be punished. But if you pick the wrong person...",
+        "I'll punish everyone besides the blackened, and that person will graduate from this academy!",
+        "Also, refusing to vote will result in your death, so you better vote for someone!",
+        "Now, let's get this crazy, awesome, crazy-awesome to the max trial underway!",
+    ];
+    let trialOpeningToken = 0;
+    let trialOpeningActive = false;
+
+    async function playTrialOpening() {
+        const token = ++trialOpeningToken;
+        const live = () => token === trialOpeningToken && trialActive;
+        trialOpeningActive = true;
+        try { await runTrialOpening(live); }
+        finally { if (token === trialOpeningToken) trialOpeningActive = false; }
+    }
+
+    async function runTrialOpening(live) {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const t0 = Date.now();
+        // Behind the loading screen the stage is rebuilt (start() below):
+        // frame Monokuma as soon as it's up, so the trial opens on him (the 3D
+        // room frames the throne when it loads, see gcpAttach3d).
+        await wait(700);
+        for (let i = 0; i < 40 && live() && !gcpSlots.length; i++) await wait(200);
+        if (!live() || !gcpSlots.length) return;
+        showMonokumaOverlay(characterEmotions.get('Monokuma') || 'neutral');
+        // He speaks once the loading screen is gone and the 3D room is in (or gave up).
+        const want3d = getCourtroom3dSettings().enabled;
+        while (live() && (Date.now() - t0 < 1900 || (want3d && !gcp3d && Date.now() - t0 < 9000))) await wait(150);
+        if (!live()) return;
+
+        const gm = (typeof getCustomGameMasterName === 'function' && getCustomGameMasterName()) || 'Monokuma';
+        const name = (typeof getCharacterDisplayName === 'function' && getCharacterDisplayName(gm)) || gm;
+        const onBear = () => {
+            hideMonokumaOverlay();              // so showMonokumaOverlay frames him again
+            showMonokumaOverlay(characterEmotions.get('Monokuma') || 'neutral');
+        };
+        let sweepTimer = 0;
+        const sweep = () => {
+            if (gcp3d) {
+                // Keep him as the speaker (nothing re-frames the throne) while
+                // the camera circles the room.
+                gcp3d.orbit({ degPerSec: 30, startTarget: THRONE_ACTOR });
+                return;
+            }
+            // 2D: pan the carousel round the ring, a few seats at a time.
+            hideMonokumaOverlay();
+            const n = gcpSlots.length;
+            const from = Math.round(gcpCurrentFloat);
+            let k = 0;
+            const step = () => {
+                if (!live()) return;
+                k += 1;
+                gcpScrollTo(((from + Math.round(k * n / 5)) % n + n) % n, { force: true });
+                if (k < 4) sweepTimer = setTimeout(step, 1900);
+            };
+            step();
+        };
+        const backToBear = () => {
+            clearTimeout(sweepTimer);
+            if (gcp3d) {
+                gcp3d.swoop(THRONE_ACTOR, { duration: 900 });
+                document.body.classList.add('dangan-mono-speaker');
+            } else onBear();
+        };
+
+        beginCutscene();
+        try {
+            onBear();
+            for (let i = 0; i < TRIAL_OPENING_LINES.length && live(); i++) {
+                if (i === 1) sweep();
+                if (i === TRIAL_OPENING_LINES.length - 1) backToBear();
+                await sayLine(name, TRIAL_OPENING_LINES[i], { whole: true });
+            }
+        } finally {
+            clearTimeout(sweepTimer);
+            endCutscene();
+        }
+    }
+
     return {
+        getDebateStats,
+        pickLineSpawn,
+        getCameraEditorPreview,
+        onTalkLine,
         start: () => {
             trialActive = true;
+            assertionWindow = null;
+            pendingMinigameAssertion = null;
+            clearSegments();
             mountTrialAesthetic();
             setState(TrialPhases.PRE_DEBATE);
             // The carousel may have been built during CHAT_CHANGED while trialActive
@@ -8328,10 +11891,13 @@ JUDGMENT RULES:
                 try { destroyGroupChatPortraits(); } catch {}
                 initGroupChatPortraits();
             }, 500);
+            void playTrialOpening().catch(err => console.warn('[Dangan][Trial] opening failed:', err));
         },
         stop: () => {
             endTrial();
         },
+        suspendTrial,
+        resumeTrial,
         onChatChanged: () => {
             // Remove the existing panel so it can rebuild with fresh members/context
             document.getElementById('dangan-trial-pre-debate-notif')?.remove();
@@ -8343,9 +11909,11 @@ JUDGMENT RULES:
         startMassPanicDebate: async (rawScenarios) => {
             await promptMinigameTutorial("massPanicDebate");
             mpdScenarios = parseMpdScenarios(rawScenarios || []);
+            await prepareDebateSolution('mpd');
             setState(TrialPhases.MASS_PANIC_DEBATE);
         },
         debugStartNonStopDebateWithLines,
+        getDebateSpeakerPool,
         onMessageSent,
         getState: () => currentState,
         refreshTrialBadge,
@@ -8353,7 +11921,18 @@ JUDGMENT RULES:
         // finished so the controls panel is restored. No-op if a debate is still running.
         resumeAfterActivity: () => {
             if (!trialActive) return;
+            if (currentState === TrialPhases.POST_VERDICT) {
+                if (isGroupChat()) showPreDebateNotification();
+                return;
+            }
             if (currentState === TrialPhases.NON_STOP_DEBATE || currentState === TrialPhases.MASS_PANIC_DEBATE) return;
+            // A won Rebuttal Showdown hands off to the explanation step; keep it,
+            // but bring the trial panel back (starting the showdown removed it).
+            if (currentState === TrialPhases.TRUTH_BULLET_EXPLANATION) {
+                if (isGroupChat()) { showPreDebateNotification(); showContextPanel(); }
+                if (pullInPending) { pullInPending = false; void playPullInToPlayer(); }
+                return;
+            }
             setState(TrialPhases.PRE_DEBATE);
         },
         phases: TrialPhases,
@@ -8363,10 +11942,60 @@ JUDGMENT RULES:
         endTrial,
         initGroupChatPortraits,
         refreshGroupChatPortraits,
+        playHostExit,
         updateGroupChatSpeaker,
         setGroupChatPortraitsVisible,
         destroyGroupChatPortraits,
         showCounterBanner: () => showTrialBanner('counter'),
+        getRebuttalCourtroom3d,
+        playRefuteForMinigame,
+        buildRebuttalScenario,
+        beginTruthBladeExplanation,
+        playMinigameLeadIn,
+        playRebuttalInterruptShatter,
+        launchActivity,
+        setTalkShotsHeld,
+        noteMinigameAnswer,
+        getObjectorPool,
+        getAssertionWindow: () => (trialActive && assertionWindow ? { ...assertionWindow } : null),
+        closeAssertionWindow: () => { assertionWindow = null; },
+        resolveRebuttalAnswer,
+        playPullInToPlayer,
+        playRebuttalSilenceScene: ({ opponentName, statement, weakText, onHurt, focus } = {}) =>
+            playSilenceScene({ speaker: opponentName || '', statement, weakText, onHurt, focus }),
+        // Rebuttal Showdown wrong blade: the same scene as a debate's wrong shot.
+        playRebuttalWrongScene: ({ opponentName, statement, weakText, bladeTitle, onHurt, focus } = {}) =>
+            playWrongShotScene({ speaker: opponentName || '', statement, weakText, bulletTitle: bladeTitle, onHurt, focus }),
+        // The 3D courtroom's own dialogue cut (for minigames that hand the camera back).
+        sceneCut: (actor) => sceneCut(actor),
+        isCanonDebateRules: isCanonRules,
+        awardVPointForMinigame,
+        // Scripted lines in the talk box, never posted to chat; each waits for
+        // the player to read on. The camera turns to the speaker first.
+        playScriptedLines: async (name, lines = [], { focus = true } = {}) => {
+            beginCutscene();
+            try {
+                if (focus && name) focusCharacter(String(name), { smooth: false });
+                for (const l of lines) {
+                    const line = String(l || '').trim();
+                    if (!line) continue;
+                    document.body.classList.add('dangan-trial-talk');
+                    const shown = vnModeController?.showAside?.({ name, text: line, whole: true });
+                    if (shown) await shown; else await fallbackAside(name, line);
+                }
+            } finally {
+                endCutscene();
+            }
+        },
+        // Phase N: the per-trial tally and the standing phase.
+        enterStandingPhase,
+        leaveStandingPhase,
+        getPostVerdict,
+        showStandingShot,
+        beginSegment,
+        recordSegment,
+        getSegments,
+        clearSegments,
         getGcpInfo: async () => ({
             characters: await Promise.all(gcpSlots.map(async s => ({
                 name:     s.name,
@@ -8383,10 +12012,15 @@ JUDGMENT RULES:
         getGcpSpeakerImg:  () => gcpSlots[Math.round(gcpCurrentFloat)]?.img  ?? null,
         getGcpSpeakerName: () => gcpSlots[Math.round(gcpCurrentFloat)]?.name ?? null,
         getGcpPlayerImg:   () => gcpSlots.find(s => s.isPlayer)?.img ?? null,
+        // Everyone standing on the stage (dead and missing aside), for the
+        // expression picker.
+        getGcpSlotsForPicker: () => gcpSlots
+            .filter(s => s?.name && s.img && !s.isDead && !s.isMissing)
+            .map(s => ({ name: s.name, img: s.img, isPlayer: !!s.isPlayer })),
         isTrialActive:     () => !!trialActive,
         isGcpStageActive:  () => !!(gcpStage && gcpSlots.length),
         getGcpLivingSlots: () => gcpSlots
-            .filter(s => s?.name && !s.isDead && !s.isMissing && !isMonokuma(s.name))
+            .filter(s => s?.name && !s.isDead && !s.isMissing && !isNonPlayer(s.name))
             .map(s => ({ name: s.name, img: s.img, isDead: !!s.isDead, isMissing: !!s.isMissing })),
         // Re-runs the flat (non-trial) GCP layout so the dynamic CSS var
         // --gcp-half-slot-height gets recomputed. Used when the user toggles
@@ -8408,7 +12042,7 @@ JUDGMENT RULES:
                     const srcFolderRaw  = decodeURIComponent(parts[parts.length - 2]).toLowerCase();
                     // Monokuma is handled via overlay; route his expression to the overlay img
                     // so it updates there instead of falling through to a carousel slot.
-                    if (srcFolderRaw === 'monokuma') {
+                    if (trialActive && srcFolderRaw === 'monokuma') {
                         return document.getElementById('dangan-monokuma-overlay')?.querySelector('img') ?? null;
                     }
                     // Normalize hyphens/underscores to spaces so "alex-rivera" matches slot name "alex rivera"
@@ -8440,6 +12074,9 @@ JUDGMENT RULES:
             // Fallback: current centered speaker
             return gcpSlots[Math.round(gcpCurrentFloat)]?.img ?? null;
         },
+        // Point the trial camera at a character (or Monokuma) without moving the chat.
+        focusCharacter: (name) => focusCharacter(String(name || '').trim()),
+        stepFocus: (delta) => stepFocus(Number(delta) || 0),
         markCharacterExecuted: async (characterName) => {
             if (!characterName) return;
             const key = normalizeSeatName(characterName);

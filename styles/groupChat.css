@@ -184,3 +184,43 @@ body.dangan-mono-speaker #dangan-monokuma-overlay {
 }
 
 
+
+/* 3D courtroom: the canvas fills the panorama layer, so camera-shot classes
+   and the Monokuma fade on #dangan-gcp-bg-loop still apply to it. */
+#dangan-gcp-bg-loop.dangan-courtroom3d-on {
+    background-image: none !important;
+}
+#dangan-gcp-bg-loop .dangan-courtroom3d-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+/* 3D courtroom with the cast inside it (body.dangan-court3d). The DOM slots
+   are kept as invisible proxies that JS moves over each 3D billboard every
+   frame, so VFX overlays still land on the right character. The room's own
+   railing replaces the PNG lecterns and the gymnastics horse. */
+body.dangan-court3d .dangan-gcp-slot {
+    transition: none !important;
+}
+body.dangan-court3d .dangan-gcp-slot img {
+    opacity: 0 !important;
+}
+body.dangan-court3d .dangan-gcp-lectern,
+body.dangan-court3d .dangan-gcp-horse {
+    display: none !important;
+}
+body.dangan-court3d .dangan-gcp-slot.has-horse .dangan-gcp-scale-wrap {
+    transform: none;
+}
+/* Monokuma sits on the throne in the room instead of the centred overlay. */
+body.dangan-court3d #dangan-monokuma-overlay {
+    display: none !important;
+}
+/* Nonstop Debate: the 3D cast and camera replace the 2D portrait stage. */
+body.dangan-court3d.dangan-nsd-running #dangan-nonstop-debate-overlay .dangan-trial-portrait-stage,
+body.dangan-court3d.dangan-nsd-running #dangan-nsd-parade {
+    visibility: hidden !important;
+}

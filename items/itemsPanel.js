@@ -406,6 +406,18 @@ export const SKILL_PARAM_REGISTRY = [
     { key: "hangmanTimer",     label: "Hangman's Gambit — Timer",        group: "Hangman's Gambit",  valueTypes: ["percent", "absolute"], unit: "s",  base: 120,    dynamicBase: true, clampMin: 30,   clampMax: 1200,   integer: true },
     { key: "mindMinePenalty",  label: "Mind Mine — Incorrect Block Penalty", group: "Mind Mine", valueTypes: ["percent", "absolute"], unit: "s", base: 10,  clampMin: 0,    clampMax: 120,    integer: true, lowerIsBetter: true },
     { key: "mindMineTimer",    label: "Mind Mine — Timer",        group: "Mind Mine",         valueTypes: ["percent", "absolute"], unit: "s",  base: 120,    dynamicBase: true, clampMin: 30,   clampMax: 1200,   integer: true },
+    { key: "logicDiveTimer",   label: "Logic Dive — Timer",               group: "Logic Dive",        valueTypes: ["percent", "absolute"], unit: "s",  base: 240,    dynamicBase: true, clampMin: 30,   clampMax: 1200,   integer: true },
+    { key: "logicDiveAccel",   label: "Logic Dive — Acceleration",        group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.25, clampMax: 4,      integer: false },
+    { key: "logicDiveSpeed",   label: "Logic Dive — Top Speed",           group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.4,  clampMax: 2,      integer: false },
+    { key: "logicDiveTurn",    label: "Logic Dive — Turning",             group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.25, clampMax: 4,      integer: false },
+    { key: "logicDiveJump",    label: "Logic Dive — Jump Power",          group: "Logic Dive",        valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.5,  clampMax: 2,      integer: false },
+    { key: "logicDiveLife",    label: "Logic Dive — Life",                group: "Logic Dive",        valueTypes: ["percent", "absolute"], unit: "hp", base: 5,      dynamicBase: true, clampMin: 1, clampMax: 9, integer: true },
+    { key: "psycheTaxiTimer",  label: "Psyche Taxi — Timer",              group: "Psyche Taxi",       valueTypes: ["percent", "absolute"], unit: "s",  base: 420,    dynamicBase: true, clampMin: 30,   clampMax: 1200,   integer: true },
+    { key: "psycheTaxiLetters",label: "Psyche Taxi — Letters per Cube",   group: "Psyche Taxi",       valueTypes: ["percent", "absolute"], unit: "",   base: 2,      clampMin: 1,    clampMax: 6,      integer: true },
+    { key: "psycheTaxiSpeed",  label: "Psyche Taxi — Better Car",         group: "Psyche Taxi",       valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 1,    clampMax: 2,      integer: false },
+    { key: "psycheTaxiAccel",  label: "Psyche Taxi — Acceleration",       group: "Psyche Taxi",       valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.25, clampMax: 4,      integer: false },
+    { key: "psycheTaxiShock",  label: "Psyche Taxi — Crash Shock",        group: "Psyche Taxi",       valueTypes: ["percent"],             unit: "×",  base: 1,      clampMin: 0.1,  clampMax: 2,      integer: false, lowerIsBetter: true },
+    { key: "psycheTaxiLife",   label: "Psyche Taxi — Influence",          group: "Psyche Taxi",       valueTypes: ["percent", "absolute"], unit: "hp", base: 5,      dynamicBase: true, clampMin: 1, clampMax: 9, integer: true },
     { key: "scrumTimer",       label: "Scrum Debate — Timer",        group: "Scrum Debate",      valueTypes: ["percent", "absolute"], unit: "ms", base: 180000, dynamicBase: true, clampMin: 30000, clampMax: 600000, integer: true },
     { key: "scrumHealth",      label: "Scrum Debate — Your Health",  group: "Scrum Debate",      valueTypes: ["percent", "absolute"], unit: "hp", base: 3,      clampMin: 1,      clampMax: 99,     integer: true },
     { key: "qthTimer",         label: "Question Truth — Timer",        group: "Question Truth",    valueTypes: ["percent", "absolute"], unit: "s",  base: 0,      dynamicBase: true, clampMin: 0,    clampMax: 1200,   integer: true },
@@ -662,13 +674,31 @@ const DEFAULT_SKILLS = [
       description: "Increases the chance of characters being swayed to the Disgust emotion by 25%." },
     { id: "custom_skill_def_cringelord", name: "Cringelord", rarity: "N", skillPointCost: 2, cost: 8, effects: [_fx("emotion_embarrassment", "percent", 25)],
       description: "Increases the chance of characters being swayed to the Embarrassment emotion by 25%." },
+
+    // --- DR2's Logic Dive skills.
+    { id: "custom_skill_def_shred_guitar", name: "Shred Guitar", rarity: "R", skillPointCost: 5, cost: 20, effects: [_fx("logicDiveAccel", "percent", 50)],
+      description: "Increases your acceleration in Logic Dive." },
+    { id: "custom_skill_def_clock_up", name: "Clock Up", rarity: "R", skillPointCost: 5, cost: 20, effects: [_fx("logicDiveSpeed", "percent", 20)],
+      description: "Increases your top speed in Logic Dive." },
+    { id: "custom_skill_def_maneuver", name: "Maneuver", rarity: "R", skillPointCost: 5, cost: 20, effects: [_fx("logicDiveTurn", "percent", 40)],
+      description: "Increases your turning power in Logic Dive." },
+    { id: "custom_skill_def_moonsault", name: "Moonsault", rarity: "R", skillPointCost: 5, cost: 20, effects: [_fx("logicDiveJump", "percent", 30)],
+      description: "Increases your jumping power in Logic Dive." },
+
+    // --- V3's Psyche Taxi skills.
+    { id: "custom_skill_def_clear_mind", name: "Clear Mind", rarity: "N", skillPointCost: 4, cost: 16, effects: [_fx("psycheTaxiLetters", "absolute", 1)],
+      description: "Each letter cube in Psyche Taxi fills in one more letter." },
+    { id: "custom_skill_def_twin_six", name: "Twin Six", rarity: "R", skillPointCost: 6, cost: 24, effects: [_fx("psycheTaxiSpeed", "percent", 15)],
+      description: "Drive a better car in Psyche Taxi, with a higher top speed and quicker acceleration." },
+    { id: "custom_skill_def_spacewalk", name: "Spacewalk", rarity: "R", skillPointCost: 6, cost: 24, effects: [_fx("psycheTaxiShock", "percent", -50)],
+      description: "Hitting the road edge or another car in Psyche Taxi costs half as much." },
 ];
 
 // Default cast skills are seeded into customSkills but are treated as BASE skills:
 // they cannot be deleted and don't show the "CUSTOM" tag. Identified by id prefix.
 const isBaseSkill = (id) => typeof id === "string" && id.startsWith("custom_skill_def_");
 
-export function createItemsPanelController({ extensionName, extension_settings, saveSettingsDebounced, playSfx, getSfx, onGiftUseRequest }) {
+export function createItemsPanelController({ extensionName, extension_settings, saveSettingsDebounced, playSfx, getSfx, onGiftUseRequest, pickGiftRecipient, getExtraKeyItems = () => [] }) {
     let activeItemsFilter = "all";
     let activeItemsSort = "recent";
     let selectedItemId = null;
@@ -818,6 +848,23 @@ export function createItemsPanelController({ extensionName, extension_settings, 
             catalogIndex: -1,
             custom: true,
         }));
+
+        // Key items the story hands out (a motive's personal item): shown
+        // while they last, never removable or stored in the inventory.
+        const escapeText = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        let extraKeyItems = [];
+        try { extraKeyItems = (getExtraKeyItems() || []).filter((it) => it?.id && it?.name); } catch { /* none */ }
+        customKeyItems.push(...extraKeyItems.map((it) => ({
+            id: it.id,
+            name: escapeText(it.name),
+            description: escapeText(it.description),
+            category: "key",
+            rarity: "KEY",
+            effect: "",
+            quantity: 1,
+            catalogIndex: -1,
+            readonly: true,
+        })));
 
         const customGifts = Object.entries(inv.customGifts || {})
             .map(([id, data]) => ({
@@ -977,7 +1024,34 @@ export function createItemsPanelController({ extensionName, extension_settings, 
             rarity: item.rarity,
             description: item.description,
             effect: item.effect,
+            imageSrc: resolveItemImageSrc(item.id),
         };
+    }
+
+    // Every gift there is (owned or not), for finding one while examining.
+    function getGiftCatalog() {
+        return getGiftPool().map(item => ({
+            id: item.id,
+            name: item.name,
+            rarity: item.rarity,
+            imageSrc: resolveItemImageSrc(item.id),
+        }));
+    }
+
+    // Adds `amount` of a gift (found, given...).
+    function addGift(itemId, amount = 1) {
+        loadInventoryState();
+        // Custom gifts aren't in the catalog.
+        const item = getItemById(itemId) || getGiftPool().find(g => g.id === itemId) || null;
+        if (!item) return false;
+        const bucket = getInventoryBucket(item.category);
+        const inv = extension_settings[extensionName].inventory;
+        inv[bucket] ||= {};
+        const qty = Number(inv[bucket][itemId] || 0);
+        inv[bucket][itemId] = Math.max(0, qty + Number(amount || 0));
+        saveSettingsDebounced();
+        renderSkillsItemsPanel();
+        return true;
     }
 
     function getOwnedGifts() {
@@ -989,24 +1063,29 @@ export function createItemsPanelController({ extensionName, extension_settings, 
             }));
     }
 
-    function consumeGiftForUse(item) {
+    // USE on a gift: pick who gets it, then hand it over (their reply plays
+    // in the VN box).
+    async function consumeGiftForUse(item) {
         if (!item || item.category !== "gift") return false;
+        const recipient = typeof pickGiftRecipient === "function" ? await pickGiftRecipient(item) : null;
+        if (!recipient) return false;
         const consumed = discardInventoryItem(item.id, 1);
         if (!consumed) return false;
 
+        const $result = $("#items-machine-result");
+        if ($result.length) {
+            $result.text(`GAVE ${item.name.toUpperCase()} TO ${String(recipient).toUpperCase()}.`);
+        }
+
         if (typeof onGiftUseRequest === "function") {
-            onGiftUseRequest({
+            void onGiftUseRequest({
                 id: item.id,
                 name: item.name,
                 rarity: item.rarity,
                 description: item.description,
                 effect: item.effect,
-            });
-        }
-
-        const $result = $("#items-machine-result");
-        if ($result.length) {
-            $result.text(`QUEUED ${item.name.toUpperCase()} FOR THE NEXT CHARACTER REPLY.`);
+                imageSrc: resolveItemImageSrc(item.id),
+            }, recipient);
         }
 
         return true;
@@ -1260,7 +1339,9 @@ export function createItemsPanelController({ extensionName, extension_settings, 
             <div class="items-detail-actions">
                 ${isSkill
                     ? `<div class="items-detail-actions-row"><button class="items-detail-action" data-action="equip-skill" ${equipped || canEquip ? '' : 'disabled'}>${equipped ? 'UNEQUIP' : 'EQUIP'}</button><button class="items-detail-action discard" data-action="forget-skill">FORGET</button></div>`
-                    : isCustomKey
+                    : item.readonly
+                        ? ""
+                        : isCustomKey
                         ? `<div class="items-detail-actions-row"><button class="items-detail-action discard" data-action="remove-key-item">REMOVE</button></div>`
                         : `<div class="items-detail-actions-row"><button class="items-detail-action" data-action="use-item" ${showDiscardGift ? '' : 'disabled'}>USE</button><button class="items-detail-action" disabled>INSPECT</button></div>`}
                 ${showDiscardGift ? `<div class="items-detail-actions-row"><button class="items-detail-action discard" data-action="discard-gift">DISCARD GIFT</button><button class="items-detail-action discard" data-action="discard-rarity">MASS DISCARD ${item.rarity}</button></div>` : ""}
@@ -1270,8 +1351,7 @@ export function createItemsPanelController({ extensionName, extension_settings, 
         if (showDiscardGift) {
             $detail.find('[data-action="use-item"]').on("click", () => {
                 playSfx(getSfx().click);
-                consumeGiftForUse(item);
-                renderSkillsItemsPanel();
+                void consumeGiftForUse(item).then((used) => { if (used) renderSkillsItemsPanel(); });
             });
 
             $detail.find('[data-action="discard-gift"]').on("click", () => {
@@ -2188,6 +2268,8 @@ export function createItemsPanelController({ extensionName, extension_settings, 
         resetSkillOwnership,
         getGiftPoolWithCounts,
         getOwnedGifts,
+        getGiftCatalog,
+        addGift,
         consumeOwnedGift,
         createCustomGift,
         removeCustomGift,

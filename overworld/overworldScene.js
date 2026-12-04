@@ -1,5 +1,7 @@
 import { LOCATION_PINPOINTS } from "../map/locationPresence.js";
 import { normalizeName } from "../social/characterUtils.js";
+import { clearPickedSprite, getPickedSprite } from "../core/ui/pickedSprites.js";
+import { applyRoutines } from "./routines.js";
 import {
     computeRoomDisabledMembers,
     disabledMembersEqual,
@@ -89,6 +91,11 @@ function partitionIntoSpawnGroups(keys) {
     return groups;
 }
 
+// Hosts (Monokuma…) without a height on their card stand mascot-sized, and
+// start off to the right instead of centre stage.
+const HOST_FALLBACK_HEIGHT_CM = 90;
+const HOST_DEFAULT_X = 0.84;
+
 export function createOverworldSceneController({
     extension_settings,
     extensionName,
@@ -117,11 +124,25 @@ export function createOverworldSceneController({
     isSpriteClickGiftsEnabled, // optional — () => boolean
     listOwnedGifts, // optional — () => { id, name, rarity, owned, imageSrc }[]
     consumeOwnedGift, // optional — (itemId) => gift snapshot | null
-    onGiftQueuedForCharacter, // optional — (gift, characterName) => void
+    onGiftGivenToCharacter, // optional — (gift, characterName) => void; their reply plays in the VN box
     isSingleChatOverworldEnabled, // optional — () => boolean
     editGroup, // optional — (groupId, update, silent) persist group mute/presence
     isTrialActive, // optional — () => boolean
+    isTrialGathering, // optional — () => boolean; the class waits at the red door, nobody wanders off
     onPresenceSynced, // optional — () => void; rebuild GCP after room mute changes
+    isActionMenuEnabled, // optional — () => boolean; Single-Chat explore uses one MENU button
+    getHostMenuActions, // optional — () => { id, label, active?, onSelect }[] appended to the MENU list
+    isHostCharacter, // optional — (name) => boolean; hosts (Monokuma…) never wander the rooms
+    listHosts, // optional — () => { name, onStage }[]; hosts the Call modal can bring in
+    onHostCalled, // optional — (name) => void; a host was called in
+    getOnStageHosts, // optional — () => { name, expression }[]; called-in hosts, who stand in the player's room
+    getHostEntranceElapsed, // optional — (name) => ms into this host's slide-up, or null
+    getRoom3d, // optional — () => the 3D room layer (overworld/room3d/room3dScene.js)
+    isRoom3dEnabled, // optional — () => bool
+    isInvestigating, // optional — () => true during an investigation ("Tag Along" reads "Investigate With")
+    onRoomShown, // optional — ({ roomId, is3d }) => void; after each render settles the room (2D examine follows it)
+    getRoutines, // optional — () => { [name]: { day: [roomId], night: [roomId] } }; weights the shuffle
+    getTimeOfDay, // optional — () => "day" | "night"
 }) {
     function playOwSfx(key) {
         if (!playSfx) return;
@@ -136,6 +157,13 @@ export function createOverworldSceneController({
     let conversationViewOpen = false;
     let lastPresenceChatKey = "";
     let presenceTimer = null;
+    // While a Class Trial is held in the main chat, presence follows the trial
+    // roster instead of the player's room. Set through setTrialPresence().
+    let trialPresenceNames = null;
+    // While talking to someone in 3D: only those in earshot are present.
+    let talkPresenceNames = null;
+    // The people drawn in the last render, by sprite key (3D talk cast).
+    let lastMembersByKey = new Map();
     let presenceWarned = false;
     const PRESENCE_DEBOUNCE_MS = 250;
 
@@ -212,7 +240,9 @@ export function createOverworldSceneController({
             const el = ensureCursorEl();
             el.style.transform = `translate(${cursorTargetX}px, ${cursorTargetY}px) translate(-50%, -50%)`;
             showCursor();
-            playOwSfx("character_hover");
+            // 3D plays its own hover sound (the room's cursor, captured); a
+            // freed mouse over a person there is silent.
+            if (!getRoom3d?.()?.isActive?.()) playOwSfx("character_hover");
         });
         spriteEl.addEventListener("mouseleave", () => {
             if (editMode) { scheduleGroupUnhover(groupEl); return; }
@@ -610,6 +640,23 @@ export function createOverworldSceneController({
         if (!editMode || dragState) return;
         // Ignore right-clicks etc.
         if (e.button !== 0) return;
+        // 3D room: drag the group across the floor instead of the screen.
+        if (getDomRoot()?.classList.contains("is-3d")) {
+            const spriteKey = e.currentTarget?.dataset?.key;
+            const room3d = getRoom3d?.();
+            const groupEl = e.currentTarget.closest(".dangan-ow-group");
+            if (spriteKey && room3d?.beginGroupDrag(spriteKey, e, (xz) => {
+                const state = getState();
+                for (const el of groupEl?.querySelectorAll(".dangan-ow-sprite[data-key]") || []) {
+                    const entry = state.characters[el.dataset.key];
+                    if (entry) entry.pos3d = [xz[0], xz[1]];
+                }
+                saveState();
+            })) {
+                if (groupEl) setEditActiveGroup(groupEl);
+                return;
+            }
+        }
         // Bound on the sprite — walk up to the actual draggable group. The
         // group is what we move (and its members move with it).
         const groupEl = e.currentTarget.closest(".dangan-ow-group");
@@ -728,7 +775,10 @@ export function createOverworldSceneController({
             const memberKeys = [...groupEl.querySelectorAll(".dangan-ow-sprite")]
                 .map(el => el.dataset.key).filter(Boolean);
             for (const key of memberKeys) {
-                const entry = state.characters[key];
+                const isHostSprite = !!groupEl.querySelector(`.dangan-ow-sprite[data-key="${CSS.escape(key)}"][data-host]`);
+                const entry = isHostSprite
+                    ? (state.hostPlacements[key] ??= {})
+                    : state.characters[key];
                 if (!entry) continue;
                 if (isFinite(customX)) entry.customX = customX;
                 if (isFinite(offsetVh)) entry.verticalOffsetVh = offsetVh;
@@ -752,6 +802,8 @@ export function createOverworldSceneController({
         document.body.classList.remove("dangan-ow-edit-mode");
         updateEditButtonLabel();
         commitEditPositionsToState();
+        // The MENU layout swaps the Save button back for MENU.
+        if (isActionMenuEnabled?.()) scheduleRender();
     }
 
     function toggleEditMode() {
@@ -759,12 +811,43 @@ export function createOverworldSceneController({
         else enterEditMode();
     }
 
+    // 3D edit mode (the room's ✎ 3D) drives the same position editing, since
+    // the Edit Positions button is hidden in 3D.
+    function setEditMode(on) {
+        if (on) enterEditMode();
+        else exitEditModeAndSave();
+    }
+
+    // 3D: resize someone (and whoever shares their spot) by `factor`, saved
+    // as their custom scale, as the 2D frame's ± buttons do.
+    function scaleCharacter3d(key, factor) {
+        const root = getDomRoot();
+        const sprite = root?.querySelector(`.dangan-ow-sprite[data-key="${CSS.escape(key)}"]`);
+        const groupEl = sprite?.closest(".dangan-ow-group");
+        const keys = groupEl ? [...groupEl.querySelectorAll(".dangan-ow-sprite[data-key]")].map(el => el.dataset.key) : [key];
+        const state = getState();
+        let next = null;
+        for (const k of keys) {
+            const isHost = !!root?.querySelector(`.dangan-ow-sprite[data-key="${CSS.escape(k)}"][data-host]`);
+            const entry = isHost ? (state.hostPlacements[k] ??= {}) : state.characters[k];
+            if (!entry) continue;
+            const cur = typeof entry.customScale === "number" ? entry.customScale : 1;
+            next ??= Math.round(Math.max(CUSTOM_SCALE_MIN, Math.min(CUSTOM_SCALE_MAX, cur * factor)) * 100) / 100;
+            entry.customScale = next;
+        }
+        if (next == null) return null;
+        if (groupEl) { groupEl.dataset.customScale = String(next); groupEl.classList.add("has-custom-scale"); }
+        saveState();
+        scheduleRender();
+        return next;
+    }
+
     function buildEditPositionsBtn(solo = false) {
         const btn = document.createElement("button");
         btn.type = "button";
-        // `solo` adds a modifier class that promotes the button to the
-        // Talk-to-Room slot (top:186px) when it's the only button on screen —
-        // otherwise it'd sit at top:266px with empty space above it.
+        // `solo` adds a modifier class that promotes the button to the first
+        // right-column slot (top:240px) when it's the only button on screen —
+        // otherwise it'd sit at top:280px with empty space above it.
         btn.className = "dangan-ow-room-btn dangan-ow-edit-btn"
             + (solo ? " dangan-ow-edit-btn-solo" : "");
         const label = document.createElement("span");
@@ -793,7 +876,7 @@ export function createOverworldSceneController({
         if (ROOM_ID_PREFIXES_TO_REJECT.some(p => locationId.startsWith(p))) return false;
         const mp = getMapPanelController?.();
         const pin = mp?.getPinByLocationId?.(locationId);
-        if (pin) return SPAWNABLE_PIN_TYPES.has(pin.type);
+        if (pin) return SPAWNABLE_PIN_TYPES.has(pin.type) && !mp?.isPinLocked?.(pin);
         return Object.prototype.hasOwnProperty.call(LOCATION_PINPOINTS, locationId);
     }
 
@@ -819,10 +902,26 @@ export function createOverworldSceneController({
     // and sub-area (so a player on the Hotel 1F floor sees Hotel 1F characters,
     // not Academy characters who happen to be elsewhere). Falls back to the
     // hardcoded LOCATION_PINPOINTS table only when no map pins exist at all.
+    // 3D: a pin that sits inside another (stairs, the Inn's door, anything
+    // given an 'Inside of') is a doorway in that pin's hallway, not a place
+    // people stand around in.
+    function isInsidePin(pinOrId) {
+        if (!isRoom3dEnabled?.()) return false;
+        const mp = getMapPanelController?.();
+        const pin = typeof pinOrId === "string" ? mp?.getPinByLocationId?.(pinOrId) : pinOrId;
+        if (!pin) return false;
+        return !!(mp?.isTransitionPin?.(pin) || mp?.getPinParent?.(pin));
+    }
+
     function listSpawnableRoomIds() {
         const mp = getMapPanelController?.();
         const pins = mp?.getAllPins?.() || [];
-        let filtered = pins.filter(p => SPAWNABLE_PIN_TYPES.has(p.type) && !p.hidden);
+        // Dorm rooms are private: nobody gets shuffled into someone's bedroom.
+        const roomPins = pins.filter(p => SPAWNABLE_PIN_TYPES.has(p.type) && !p.hidden && !p._generated && !isInsidePin(p));
+        // Floors locked until a later chapter never take characters, nor do
+        // rooms closed at night while it's night.
+        let filtered = roomPins.filter(p => !mp?.isPinLocked?.(p) && !mp?.isPinClosedNow?.(p));
+        if (roomPins.length > 0 && filtered.length === 0) return [];
 
         if (filtered.length > 0) {
             const af = getPlayerAreaFloor();
@@ -852,7 +951,90 @@ export function createOverworldSceneController({
         const ow = root.overworld ??= { version: STATE_VERSION, characters: {} };
         if (!ow.characters || typeof ow.characters !== "object") ow.characters = {};
         if (!ow.flatRooms || typeof ow.flatRooms !== "object") ow.flatRooms = {};
+        // Where each host (Monokuma…) stands when called in, set via Edit
+        // Character Positions. Hosts aren't roster characters, so they live
+        // apart from `characters` and survive room reshuffles.
+        if (!ow.hostPlacements || typeof ow.hostPlacements !== "object") ow.hostPlacements = {};
+        // Students tagging along with the player (normalized keys): they move
+        // into every room the player enters.
+        if (!Array.isArray(ow.followers)) ow.followers = [];
         return ow;
+    }
+
+    // Followers still on the roster (not dead, missing or removed).
+    // During an investigation the people tagging along are your partners.
+    function tagAlongWord() {
+        return isInvestigating?.() ? "Investigate With" : "Tag Along";
+    }
+
+    function getFollowerKeys() {
+        const active = new Set(getActiveRosterKeys());
+        return getState().followers.filter((k) => active.has(k));
+    }
+
+    function isFollowing(key) {
+        return getFollowerKeys().includes(key);
+    }
+
+    function setFollowers(keys) {
+        const state = getState();
+        state.followers = [...new Set(keys)];
+        // Bring them over if they aren't with the player yet.
+        moveFollowersTo(getCurrentLocationId());
+        saveState();
+        scheduleRender();
+        notifySceneChanged();
+        schedulePresenceSync();
+    }
+
+    // Moves the followers into `locationId` as one group standing together.
+    // Returns true when anyone moved.
+    function moveFollowersTo(locationId) {
+        if (!isRoomLocationId(locationId)) return false;
+        const state = getState();
+        const keys = getFollowerKeys().filter((k) => state.characters[k]?.locationId !== locationId);
+        if (!keys.length) return false;
+        const gid = keys.length > 1 ? makeGroupId() : null;
+        const offsetVh = randomVerticalOffsetVh();
+        for (const key of keys) {
+            const entry = state.characters[key] ??= { locationId: null, groupId: null };
+            entry.locationId = locationId;
+            entry.groupId = gid;
+            entry.verticalOffsetVh = offsetVh;
+            entry.customX = null;
+            entry.pos3d = null;
+            entry.customScale = null;
+            delete entry.depthScale;
+        }
+        return true;
+    }
+
+    // Moves the named characters into `locationId` as one group (a group
+    // event, a room closing at night). Returns the names that moved.
+    function moveCharactersTo(names, locationId) {
+        if (!isRoomLocationId(locationId)) return [];
+        const state = getState();
+        const active = new Set(getActiveRosterKeys());
+        const keys = [...new Set((names || []).map((n) => normalizeName(n || "")))]
+            .filter((k) => k && active.has(k) && state.characters[k]?.locationId !== locationId);
+        if (!keys.length) return [];
+        const gid = keys.length > 1 ? makeGroupId() : null;
+        const offsetVh = randomVerticalOffsetVh();
+        for (const key of keys) {
+            const entry = state.characters[key] ??= { locationId: null, groupId: null };
+            entry.locationId = locationId;
+            entry.groupId = gid;
+            entry.verticalOffsetVh = offsetVh;
+            entry.customX = null;
+            entry.pos3d = null;
+            entry.customScale = null;
+            delete entry.depthScale;
+        }
+        saveState();
+        scheduleRender();
+        notifySceneChanged();
+        schedulePresenceSync();
+        return keys.map((k) => characters.get(k)?.name || k);
     }
 
     function isRoomFlat(locationId) {
@@ -901,12 +1083,42 @@ export function createOverworldSceneController({
             if (!char || !char.name) continue;
             if (char.dead || char.missing) continue;
             if (playerKey && key === playerKey) continue;
+            // Hosts run the game rather than play it: they only show up when called.
+            if (isHostCharacter?.(char.name)) continue;
             // Defensive belt-and-braces: drop ST system / narrator chars even
             // if they slipped past the load-time filter (older persisted
             // rosters could have them stored).
             const lc = String(char.name).toLowerCase();
             if (lc.includes("sillytavern") || lc.includes("system") || lc === "assistant" || lc.includes("narrator") || lc.includes("prome user sprite")) continue;
             out.push(key);
+        }
+        return out;
+    }
+
+    // Called-in hosts stand in the player's room until dismissed. They aren't
+    // roster characters, so their entries are made fresh and never saved.
+    function getHostsHere() {
+        const out = [];
+        const placements = getState().hostPlacements;
+        for (const h of getOnStageHosts?.() || []) {
+            const name = String(h?.name || "").trim();
+            if (!name) continue;
+            const key = normalizeName(name);
+            const rosterChar = characters.get(key);
+            const placed = placements[key] || {};
+            out.push({
+                key,
+                char: rosterChar?.name ? rosterChar : { name },
+                entry: {
+                    expression: h.expression || "neutral",
+                    groupId: null,
+                    // Off to the side rather than centre stage until moved.
+                    customX: typeof placed.customX === "number" ? placed.customX : HOST_DEFAULT_X,
+                    customScale: typeof placed.customScale === "number" ? placed.customScale : null,
+                    verticalOffsetVh: typeof placed.verticalOffsetVh === "number" ? placed.verticalOffsetVh : undefined,
+                },
+                isHost: true,
+            });
         }
         return out;
     }
@@ -931,14 +1143,17 @@ export function createOverworldSceneController({
         const needSeed = [];
         for (const key of getActiveRosterKeys()) {
             const entry = state.characters[key] ??= { locationId: null, groupId: null };
-            if (!isRoomLocationId(entry.locationId)) {
+            // Anyone left on stairs (3D) moves on, unless they're with you.
+            const stuck = isInsidePin(entry.locationId) && !isFollowing(key);
+            if (!isRoomLocationId(entry.locationId) || stuck) {
                 const fromHistory = lastKnown[key];
-                if (isRoomLocationId(fromHistory)) {
+                if (isRoomLocationId(fromHistory) && !isInsidePin(fromHistory)) {
                     entry.locationId = fromHistory;
                     entry.groupId = null;
                     // Room changed — any user-placed customization from a
                     // previous room is meaningless in the new one.
                     entry.customX = null;
+                    entry.pos3d = null;
                     entry.customScale = null;
                     changed = true;
                 } else {
@@ -966,6 +1181,7 @@ export function createOverworldSceneController({
                 state.characters[key].locationId = room;
                 state.characters[key].groupId = null;
                 state.characters[key].customX = null;
+                state.characters[key].pos3d = null;
                 state.characters[key].customScale = null;
             });
             changed = true;
@@ -1006,6 +1222,8 @@ export function createOverworldSceneController({
     // Called on Pass Time / Go to Sleep. Concentrates characters into a smaller
     // pool of "active" rooms so the player isn't walking through empty halls.
     function randomizeLocations() {
+        // Everyone's waiting at the red door for the trial: they stay there.
+        if (isTrialGathering?.()) { scheduleRender(); return; }
         const state = getState();
         const rooms = getRoomKeys();
         const keys = getActiveRosterKeys();
@@ -1036,6 +1254,23 @@ export function createOverworldSceneController({
             newRoomByKey.set(key, room);
         });
 
+        // Characters with routines mostly turn up where they usually are.
+        let placed = newRoomByKey;
+        try {
+            placed = applyRoutines(newRoomByKey, {
+                routines: getRoutines?.(),
+                time: getTimeOfDay?.() || "day",
+                spawnableRooms: rooms,
+                followers: getFollowerKeys(),
+            });
+        } catch (e) { console.warn("[Dangan][Overworld] routines failed:", e); }
+        placed.forEach((room, key) => newRoomByKey.set(key, room));
+
+        // Students tagging along stay with the player.
+        if (isRoomLocationId(playerRoom)) {
+            for (const key of getFollowerKeys()) newRoomByKey.set(key, playerRoom);
+        }
+
         for (const key of keys) {
             const entry = state.characters[key] ??= { locationId: null, groupId: null };
             entry.locationId = newRoomByKey.get(key);
@@ -1044,10 +1279,12 @@ export function createOverworldSceneController({
             // so the character flows back into the auto layout in their new
             // room.
             entry.customX = null;
+            entry.pos3d = null;
             entry.customScale = null;
             // Cycle the expression so a fresh shuffle visibly changes poses
             // alongside locations. Render() will pick a new one lazily.
             delete entry.expression;
+            clearPickedSprite(getRosterCharByKey(key)?.name || key);
         }
         // Partition each occupied room into spawn-groups.
         const byRoom = new Map();
@@ -1080,6 +1317,8 @@ export function createOverworldSceneController({
     // mute (not location) decides who hears the next line.
     function notifyPlayerMovedTo(newLocationId) {
         if (!isRoomLocationId(newLocationId)) return;
+        // Students tagging along come too, whatever the chat.
+        if (moveFollowersTo(newLocationId)) { saveState(); notifySceneChanged(); }
         if (isSingleChatGroupContext()) {
             schedulePresenceSync();
             return;
@@ -1111,6 +1350,7 @@ export function createOverworldSceneController({
                 entry.locationId = newLocationId;
                 entry.groupId = null;
                 entry.customX = null;
+                entry.pos3d = null;
                 entry.customScale = null;
                 changed = true;
             }
@@ -1169,11 +1409,21 @@ export function createOverworldSceneController({
         body.classList.toggle("dangan-ow-chat-exit-active", mode === "chat-exit");
         body.classList.toggle("dangan-ow-inchat-explore", inchatExplore);
         body.classList.toggle("dangan-ow-single-chat", singleChatHud);
+        // Reading the conversation: nobody walks off (index.js blocks moves).
+        body.classList.toggle("dangan-ow-conversation-view", singleChatHud && conversationViewOpen);
+        if (mode !== "scene") closeActionMenu();
+        // With the text box hidden while exploring, a focused textarea could
+        // still send on Enter — drop focus so nothing can be typed.
+        if (mode === "scene" && !body.classList.contains("dangan-legacy-explore-composer")) {
+            const ta = document.getElementById("send_textarea");
+            if (ta && document.activeElement === ta) ta.blur();
+        }
     }
 
     function removeRoot() {
         const root = getDomRoot();
         if (root) root.remove();
+        try { getRoom3d?.()?.hide(); } catch { /* ignore */ }
         setBodyMode("hidden");
         teardownCursor();
     }
@@ -1209,6 +1459,7 @@ export function createOverworldSceneController({
         ensureCharacterLocations();
 
         if (mode === "chat-exit") {
+            try { getRoom3d?.()?.hide(); } catch { /* ignore */ }
             // Single-Chat Overworld: Explore brings the overlay back. Stay in
             // the group — no Exit Conversation / Grab Group Members.
             setBodyMode("chat-exit");
@@ -1258,6 +1509,7 @@ export function createOverworldSceneController({
             if (!char?.name) continue;
             charsHere.push({ key, char, entry });
         }
+        charsHere.push(...getHostsHere());
 
         debug(`room=${playerRoom} rosterTotal=${getActiveRosterKeys().length} inRoom=${charsHere.length}`);
         // NOTE: don't bail when charsHere is empty — Call-to-the-Room is still
@@ -1267,8 +1519,31 @@ export function createOverworldSceneController({
 
         const myToken = renderToken;
 
-        const flatMode = isRoomFlat(playerRoom);
+        // 3D room: load (or keep) the model behind the sprites. The DOM
+        // sprites below become invisible proxies over the 3D ones.
+        const room3d = getRoom3d?.() || null;
+        let is3d = false;
+        if (room3d) {
+            const ctrl = getMapPanelController?.();
+            let pin = isRoom3dEnabled?.() ? ctrl?.getPinByLocationId?.(playerRoom) : null;
+            // A pin inside another (stairs in a corridor) has no room of its
+            // own in 3D: show the parent's hallway, standing at its door.
+            let spawnFrom = null;
+            if (pin && !pin.model) {
+                const parent = ctrl?.getPinParent?.(pin);
+                if (parent?.model) { spawnFrom = pin.id; pin = parent; }
+            }
+            if (pin?.model) {
+                is3d = await room3d.show(pin, spawnFrom ? { spawnFrom } : undefined);
+                if (myToken !== renderToken) return;
+            } else {
+                room3d.hide();
+            }
+        }
+
+        const flatMode = !is3d && isRoomFlat(playerRoom);
         setBodyMode("scene");
+        try { onRoomShown?.({ roomId: playerRoom, is3d }); } catch (e) { console.warn("[Dangan][Overworld] onRoomShown failed:", e); }
 
         // Build into a fresh detached root each pass — the live overworld
         // stays mounted with its existing sprites visible until the new
@@ -1277,6 +1552,7 @@ export function createOverworldSceneController({
         const root = document.createElement("div");
         root.id = ROOT_ID;
         root.classList.toggle("dangan-ow-flat", flatMode);
+        root.classList.toggle("is-3d", is3d);
 
         // Default empty when room is unpopulated; the sprite-strip block below
         // overwrites this with the actual rendered groups when chars are
@@ -1317,7 +1593,8 @@ export function createOverworldSceneController({
                         expressionDirty = true;
                     }
                 }
-                const url = await getSpriteUrl(m.char.name, expression || "neutral").catch(() => null);
+                const url = getPickedSprite(m.char.name)?.path
+                    || await getSpriteUrl(m.char.name, expression || "neutral").catch(() => null);
                 return url ? { ...m, spriteUrl: url, expression: expression || "neutral" } : null;
             }));
             return { gid, members: sprites.filter(Boolean) };
@@ -1380,7 +1657,8 @@ export function createOverworldSceneController({
             }
             const customScaleMul = savedCustomScale != null ? savedCustomScale : 1;
             for (const m of group.members) {
-                const heightCm = getCharacterHeightCm(m.char.name);
+                const heightCm = getCharacterHeightCm(m.char.name)
+                    ?? (m.isHost ? HOST_FALLBACK_HEIGHT_CM : null);
                 // Exaggerate the spread: raw (cm/170) only swings ~0.76-1.17
                 // across a typical cast (a ~130cm character up to a ~198cm one),
                 // which reads as nearly flat. Multiply the deviation from the
@@ -1395,8 +1673,21 @@ export function createOverworldSceneController({
 
                 const spriteEl = document.createElement("div");
                 spriteEl.className = "dangan-ow-sprite";
+                if (m.isHost) spriteEl.dataset.host = "1";
+                const hostEntrance = m.isHost ? getHostEntranceElapsed?.(m.char.name) : null;
+                if (hostEntrance != null) {
+                    spriteEl.classList.add("is-host-entering");
+                    spriteEl.style.setProperty("--host-enter-elapsed", String(hostEntrance));
+                }
                 spriteEl.dataset.name = m.char.name;
                 spriteEl.dataset.key = m.key;
+                if (!m.isHost && isFollowing(m.key)) {
+                    spriteEl.classList.add("is-following");
+                    const badge = document.createElement("div");
+                    badge.className = "dangan-ow-follow-badge";
+                    badge.textContent = "WITH YOU";
+                    spriteEl.appendChild(badge);
+                }
                 spriteEl.dataset.heightScale = String(heightScale);
                 spriteEl.style.setProperty("--ow-scale", String(finalScale));
                 // Encode quotes so the URL is safe inside a CSS `url("…")` token.
@@ -1434,6 +1725,11 @@ export function createOverworldSceneController({
                     // shouldn't linger over the bouncing sprite.
                     cursorActiveHoverCount = 0;
                     hideCursor();
+                    // 3D: Talk or Gift, as the game asks.
+                    if (getRoom3d?.()?.isActive?.()) {
+                        openTalkGiftMenu(m, group, isMulti, spriteEl);
+                        return;
+                    }
                     if (isSpriteClickGiftsEnabled?.()) {
                         onCharacterGiftClick(m);
                         return;
@@ -1473,15 +1769,23 @@ export function createOverworldSceneController({
         //     total >= 1 → RIGHT Edit-Positions
         //   Default (multi-chat):
         //     total >= 2 → LEFT Talk-to-Room (186) + Grab-Group (226)
-        //     total >= 1 → RIGHT Edit-Positions (226)
-        //     always    → RIGHT Call-to-Room (186)
+        //     total >= 1 → RIGHT Edit-Positions (280)
+        //     always    → RIGHT Call-to-Room (240)
         // Call always renders so the player can summon characters into an
         // empty room. Edit only when there's at least one sprite to reposition.
         const total = renderable.reduce((a, g) => a + g.members.length, 0);
         if (isSingleChatGroupContext()) {
             root.appendChild(buildViewConversationBtn());
-            root.appendChild(buildCallToRoomBtn());
-            if (total >= 1) root.appendChild(buildEditPositionsBtn());
+            if (isActionMenuEnabled?.()) {
+                // Edit mode needs its Save button on screen; otherwise every
+                // right-column action lives behind the one MENU button.
+                if (editMode) root.appendChild(buildEditPositionsBtn(true));
+                else root.appendChild(buildActionMenuBtn(total));
+            } else {
+                root.appendChild(buildCallToRoomBtn());
+                if (total >= 1 || getFollowerKeys().length) root.appendChild(buildTagAlongBtn());
+                if (total >= 1) root.appendChild(buildEditPositionsBtn());
+            }
         } else {
             if (total >= 2) {
                 const btn = document.createElement("button");
@@ -1497,11 +1801,17 @@ export function createOverworldSceneController({
                 });
                 root.appendChild(btn);
 
-                root.appendChild(buildGrabGroupMembersBtn());
+                if (!isActionMenuEnabled?.()) root.appendChild(buildGrabGroupMembersBtn());
             }
-            root.appendChild(buildCallToRoomBtn());
-            if (total >= 1) {
-                root.appendChild(buildEditPositionsBtn());
+            if (isActionMenuEnabled?.()) {
+                if (editMode) root.appendChild(buildEditPositionsBtn(true));
+                else root.appendChild(buildActionMenuBtn(total));
+            } else {
+                root.appendChild(buildCallToRoomBtn());
+                if (total >= 1 || getFollowerKeys().length) root.appendChild(buildTagAlongBtn());
+                if (total >= 1) {
+                    root.appendChild(buildEditPositionsBtn());
+                }
             }
         }
 
@@ -1510,8 +1820,22 @@ export function createOverworldSceneController({
         else document.body.appendChild(root);
         // If a re-render happened mid edit-session (e.g. window resize →
         // scheduleRender), rebuild the overlay against the fresh group DOM.
+        lastMembersByKey = new Map(renderable.flatMap(g => g.members.map(m => [m.key, m])));
+        if (is3d) {
+            room3d.setActors(renderable.flatMap(g => g.members.map(m => ({
+                key: m.key,
+                gid: g.gid,
+                url: m.spriteUrl,
+                heightCm: getCharacterHeightCm(m.char.name) ?? (m.isHost ? HOST_FALLBACK_HEIGHT_CM : null),
+                customScale: typeof m.entry?.customScale === "number" ? m.entry.customScale : 1,
+                pos3d: Array.isArray(m.entry?.pos3d) ? m.entry.pos3d : null,
+                isHost: !!m.isHost,
+                // How far into rising on stage a host is (null: already up).
+                enterMs: m.isHost ? getHostEntranceElapsed?.(m.char.name) ?? null : null,
+            }))));
+        }
         if (editMode) mountEditOverlay();
-        if (groupStrip) {
+        if (groupStrip && !is3d) {
             fitStripWhenImagesReady(groupStrip, flatMode, () => myToken !== renderToken)
                 // Crowd-fit shifts/scales sprites asynchronously after layout;
                 // re-snap the frames once it settles so they stay snug.
@@ -1602,6 +1926,112 @@ export function createOverworldSceneController({
         btn.addEventListener("click", (e) => {
             e.stopPropagation();
             openConversationView();
+        });
+        return btn;
+    }
+
+    // ── Exploration MENU (overworld scene) ───────────────────────────────────
+    // One right-column button that opens a V3-style list of the room actions.
+    // The list is appended to <body> so it survives the overworld re-render,
+    // which replaces #dangan-overworld wholesale.
+    const ACTION_MENU_ID = "dangan-ow-action-menu";
+    let actionMenuOutsideHandler = null;
+    let actionMenuKeyHandler = null;
+
+    function closeActionMenu() {
+        const menu = document.getElementById(ACTION_MENU_ID);
+        if (!menu) return;
+        menu.remove();
+        document.body.classList.remove("dangan-ow-action-menu-open");
+        if (actionMenuOutsideHandler) document.removeEventListener("pointerdown", actionMenuOutsideHandler, true);
+        if (actionMenuKeyHandler) document.removeEventListener("keydown", actionMenuKeyHandler, true);
+        actionMenuOutsideHandler = null;
+        actionMenuKeyHandler = null;
+    }
+
+    function getActionMenuItems(total) {
+        const singleChat = isSingleChatGroupContext();
+        const items = [
+            { id: "call", label: singleChat ? "Call Student" : "Call to Your Location", onSelect: () => showCallToRoomModal() },
+        ];
+        if (!singleChat && total >= 2) {
+            items.push({ id: "grab", label: "Grab Group Members", onSelect: () => showGrabGroupModal() });
+        }
+        const following = getFollowerKeys().length;
+        if (total >= 1 || following) {
+            items.push({
+                id: "tag-along",
+                label: following ? `${tagAlongWord()} (${following})` : tagAlongWord(),
+                active: following > 0,
+                onSelect: () => showTagAlongModal(),
+            });
+        }
+        if (total >= 1) {
+            items.push({ id: "edit", label: "Edit Character Positions", onSelect: () => { enterEditMode(); scheduleRender(); } });
+        }
+        let hostItems = [];
+        try { hostItems = getHostMenuActions?.() || []; } catch (err) {
+            console.warn("[Dangan][Overworld] Menu actions failed:", err);
+        }
+        return items.concat(hostItems);
+    }
+
+    function openActionMenu(total) {
+        closeActionMenu();
+        const menu = document.createElement("div");
+        menu.id = ACTION_MENU_ID;
+        menu.setAttribute("role", "menu");
+        getActionMenuItems(total).forEach((item, i) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "dangan-ow-action-item" + (item.active ? " is-active" : "");
+            btn.setAttribute("role", "menuitem");
+            btn.style.setProperty("--i", String(i));
+            const label = document.createElement("span");
+            label.className = "dangan-ow-action-item-label";
+            label.textContent = item.label;
+            btn.appendChild(label);
+            btn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                playOwSfx("click");
+                closeActionMenu();
+                try { item.onSelect?.(); } catch (err) {
+                    console.warn(`[Dangan][Overworld] Menu action "${item.id}" failed:`, err);
+                }
+            });
+            menu.appendChild(btn);
+        });
+        document.body.appendChild(menu);
+        document.body.classList.add("dangan-ow-action-menu-open");
+
+        actionMenuOutsideHandler = (e) => {
+            if (menu.contains(e.target) || e.target.closest?.(".dangan-ow-menu-btn")) return;
+            closeActionMenu();
+        };
+        actionMenuKeyHandler = (e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            closeActionMenu();
+        };
+        document.addEventListener("pointerdown", actionMenuOutsideHandler, true);
+        document.addEventListener("keydown", actionMenuKeyHandler, true);
+        menu.querySelector("button")?.focus({ preventScroll: true });
+    }
+
+    function buildActionMenuBtn(total) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "dangan-ow-room-btn dangan-ow-call-btn dangan-ow-menu-btn";
+        btn.setAttribute("aria-haspopup", "menu");
+        const label = document.createElement("span");
+        label.className = "dangan-ow-room-btn-label";
+        label.textContent = "Menu";
+        btn.appendChild(label);
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            playOwSfx("click");
+            if (document.getElementById(ACTION_MENU_ID)) closeActionMenu();
+            else openActionMenu(total);
         });
         return btn;
     }
@@ -1754,6 +2184,141 @@ export function createOverworldSceneController({
         return out;
     }
 
+    function buildTagAlongBtn() {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "dangan-ow-room-btn dangan-ow-tag-btn";
+        const label = document.createElement("span");
+        label.className = "dangan-ow-room-btn-label";
+        const following = getFollowerKeys().length;
+        label.textContent = following ? `${tagAlongWord()} (${following})` : tagAlongWord();
+        btn.appendChild(label);
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            playOwSfx("click");
+            showTagAlongModal();
+        });
+        return btn;
+    }
+
+    // Pick students in this room to follow the player from room to room.
+    // Ticked students tag along; unticking lets them stay where they are.
+    function showTagAlongModal() {
+        if (document.getElementById("dangan-tag-modal")) return;
+
+        const state = getState();
+        const playerRoom = getCurrentLocationId();
+        const followers = getFollowerKeys();
+        const keys = getActiveRosterKeys().filter((k) =>
+            followers.includes(k) || (isRoomLocationId(playerRoom) && state.characters[k]?.locationId === playerRoom));
+        const nameOf = (key) => {
+            const name = getRosterCharByKey(key)?.name || key;
+            return (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(name) : name) || name;
+        };
+
+        const modal = document.createElement("div");
+        modal.id = "dangan-tag-modal";
+        modal.className = "dangan-grab-modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+
+        const backdrop = document.createElement("div");
+        backdrop.className = "dangan-grab-backdrop";
+        modal.appendChild(backdrop);
+
+        const card = document.createElement("div");
+        card.className = "dangan-grab-card";
+        card.setAttribute("role", "document");
+
+        const header = document.createElement("div");
+        header.className = "dangan-grab-header";
+        const title = document.createElement("span");
+        title.textContent = tagAlongWord();
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "dangan-grab-close";
+        closeBtn.setAttribute("aria-label", "Close");
+        closeBtn.textContent = "✕";
+        header.appendChild(title);
+        header.appendChild(closeBtn);
+        card.appendChild(header);
+
+        const body = document.createElement("div");
+        body.className = "dangan-grab-body";
+        const note = document.createElement("div");
+        note.className = "dangan-grab-empty dangan-tag-note";
+        note.textContent = keys.length
+            ? "Ticked students follow you into every room you go to."
+            : "Nobody is in this room.";
+        body.appendChild(note);
+        if (keys.length) {
+            const list = document.createElement("ul");
+            list.className = "dangan-grab-list";
+            for (const key of keys) {
+                const li = document.createElement("li");
+                const lbl = document.createElement("label");
+                const cb = document.createElement("input");
+                cb.type = "checkbox";
+                cb.dataset.key = key;
+                cb.checked = followers.includes(key);
+                const span = document.createElement("span");
+                span.textContent = nameOf(key);
+                lbl.appendChild(cb);
+                lbl.appendChild(span);
+                li.appendChild(lbl);
+                list.appendChild(li);
+            }
+            body.appendChild(list);
+        }
+        card.appendChild(body);
+
+        const footer = document.createElement("div");
+        footer.className = "dangan-grab-footer";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "dangan-grab-cancel";
+        cancelBtn.textContent = "Cancel";
+        const confirmBtn = document.createElement("button");
+        confirmBtn.type = "button";
+        confirmBtn.className = "dangan-grab-confirm";
+        footer.appendChild(cancelBtn);
+        footer.appendChild(confirmBtn);
+        card.appendChild(footer);
+        modal.appendChild(card);
+
+        const checkboxes = () => [...modal.querySelectorAll('input[type="checkbox"]')];
+        const refreshConfirm = () => {
+            const n = checkboxes().filter((cb) => cb.checked).length;
+            confirmBtn.textContent = n ? tagAlongWord() : (followers.length ? "Go Alone" : tagAlongWord());
+            confirmBtn.disabled = !n && !followers.length;
+        };
+        for (const cb of checkboxes()) cb.addEventListener("change", refreshConfirm);
+        refreshConfirm();
+
+        const close = () => {
+            modal.remove();
+            document.removeEventListener("keydown", onKeydown);
+        };
+        const onKeydown = (e) => { if (e.key === "Escape") close(); };
+
+        closeBtn.addEventListener("click", close);
+        cancelBtn.addEventListener("click", close);
+        backdrop.addEventListener("click", close);
+        document.addEventListener("keydown", onKeydown);
+
+        confirmBtn.addEventListener("click", () => {
+            const picked = checkboxes().filter((cb) => cb.checked).map((cb) => cb.dataset.key);
+            close();
+            setFollowers(picked);
+            const names = picked.map(nameOf);
+            if (!names.length) showOwToast("YOU'RE ON YOUR OWN NOW.");
+            else if (names.length === 1) showOwToast(`${names[0].toUpperCase()} IS TAGGING ALONG.`);
+            else showOwToast(`${names.length} STUDENTS ARE TAGGING ALONG.`);
+        });
+
+        document.body.appendChild(modal);
+    }
+
     function showGrabGroupModal() {
         if (document.getElementById("dangan-grab-modal")) return;
 
@@ -1864,14 +2429,162 @@ export function createOverworldSceneController({
         document.body.appendChild(modal);
     }
 
-    function showGiftQueuedToast(giftName, characterName) {
-        showOwToast(`QUEUED ${String(giftName || "").toUpperCase()} FOR ${String(characterName || "CHARACTER").toUpperCase()}.`);
+
+    // ── 3D: Talk / Gift ─────────────────────────────────────────────────────
+    // Clicking someone in the 3D view (or E in a hallway) bursts pink on
+    // them and asks Talk or Gift. Talk in Single-Chat keeps you in the 3D
+    // view with the dialogue box over it; only those in earshot stay
+    // unmuted until you end the talk. Elsewhere Talk opens their chat as a
+    // click always has.
+    function closeTalkGiftMenu() {
+        const menu = document.getElementById("dangan-r3d-talkmenu");
+        if (menu) {
+            menu.classList.add("is-closing");
+            menu.id = "";
+            setTimeout(() => menu.remove(), 160);
+        }
+        window.removeEventListener("keydown", onTalkMenuKey, true);
+        document.removeEventListener("pointerdown", onTalkMenuOutside, true);
+    }
+    function onTalkMenuKey(e) {
+        const menu = document.getElementById("dangan-r3d-talkmenu");
+        if (!menu) return;
+        const items = [...menu.querySelectorAll("button[data-a]")];
+        let i = items.findIndex(b => b.classList.contains("is-sel"));
+        const pick = (n) => {
+            i = (n + items.length) % items.length;
+            items.forEach((b, k) => b.classList.toggle("is-sel", k === i));
+            items[i].focus({ preventScroll: true });
+            playOwSfx?.("cursor_move");
+        };
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeTalkGiftMenu(); return; }
+        if (e.key === "ArrowUp" || e.key === "ArrowLeft" || e.key === "w" || e.key === "W") { e.preventDefault(); e.stopImmediatePropagation(); pick(i - 1); return; }
+        if (e.key === "ArrowDown" || e.key === "ArrowRight" || e.key === "s" || e.key === "S") { e.preventDefault(); e.stopImmediatePropagation(); pick(i + 1); return; }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) items[Math.max(0, i)]?.click(); }
+    }
+    function onTalkMenuOutside(e) {
+        // With the mouse captured in 3D, the room decides (its cursor may be
+        // on the menu even though the real click lands on the 3D view).
+        if (document.pointerLockElement) return;
+        if (!e.target.closest?.("#dangan-r3d-talkmenu")) closeTalkGiftMenu();
+    }
+
+    // Beside the person, on whichever side has room, sliding out from them;
+    // arrows move between the options, Enter picks one, Esc closes.
+    // Tag Along for one person: in or out of the followers.
+    function toggleFollower(key) {
+        const cur = getFollowerKeys();
+        setFollowers(cur.includes(key) ? cur.filter(k => k !== key) : [...cur, key]);
+    }
+
+    const TALK_MENU_ICONS = {
+        talk: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 14c0-4 3-7 7-7h22c4 0 7 3 7 7v11c0 4-3 7-7 7H22l-9 7v-7c-3 0-5-3-5-7z"/><path d="M48 20h3c3 0 5 2 5 5v10c0 3-2 5-5 5h-1v6l-8-6H30c-3 0-5-2-5-5v-1h12c6 0 11-5 11-11z"/></svg>',
+        gift: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 24h44v10H10zM14 36h16v20H14zM34 36h16v20H34zM30 24h4v32h-4zM32 22c-4-10-16-12-16-4 0 4 8 5 16 4zm0 0c4-10 16-12 16-4 0 4-8 5-16 4z"/></svg>',
+        tag: '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="22" cy="16" r="8"/><circle cx="44" cy="20" r="7"/><path d="M8 54c0-12 6-22 14-22s14 10 14 22zM32 54c1-9 5-17 12-17s12 8 12 17z"/></svg>',
+    };
+
+    // As THH: the neon "?" flies into them first; then the choices slide out
+    // beside them, Danganronpa choice bars, on whichever side has room.
+    // Arrows (or the mouse) move between them, Enter or a click picks one,
+    // Esc closes.
+    async function openTalkGiftMenu(member, group, isMulti, spriteEl) {
+        closeTalkGiftMenu();
+        const room3d = getRoom3d?.();
+        const r0 = spriteEl.getBoundingClientRect();
+        await room3d?.flyQuestion?.(r0.left + r0.width / 2, r0.top + r0.height * 0.38);
+        if (!spriteEl.isConnected) return;
+        const r = spriteEl.getBoundingClientRect();
+        const name = (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(member.char.name) : member.char.name) || member.char.name;
+        const isHost = !!isHostCharacter?.(member.char.name);
+        const canGift = typeof listOwnedGifts === "function" && !isHost;
+        const following = isFollowing(member.key);
+        const items = [
+            { a: "talk", label: "TALK" },
+            canGift && { a: "gift", label: "GIFT" },
+            !isHost && { a: "tag", label: following ? "STOP TAGGING ALONG" : "TAG ALONG" },
+        ].filter(Boolean);
+        const menu = document.createElement("div");
+        menu.id = "dangan-r3d-talkmenu";
+        menu.setAttribute("role", "menu");
+        menu.setAttribute("aria-label", name);
+        // Figure edges: the sprite box is wider than the person in it.
+        const figL = r.left + r.width * 0.28, figR = r.right - r.width * 0.28;
+        const W = window.innerWidth, H = window.innerHeight;
+        const side = W - figR >= figL ? "right" : "left";
+        menu.classList.add(`is-${side}`);
+        menu.innerHTML = `<div class="dangan-r3d-talkmenu-name"><span></span></div>`
+            + items.map((it, i) => `<button type="button" role="menuitem" data-a="${it.a}"${i === 0 ? ' class="is-sel"' : ""} style="--i:${i}">
+                <span class="dangan-r3d-talkmenu-num">${String(i + 1).padStart(2, "0")}</span>
+                <span class="dangan-r3d-talkmenu-icon">${TALK_MENU_ICONS[it.a]}</span>
+                <span class="dangan-r3d-talkmenu-label">${it.label}</span></button>`).join("");
+        menu.querySelector(".dangan-r3d-talkmenu-name span").textContent = name;
+        const y = Math.max(60, Math.min(H - 60 - items.length * 70, r.top + r.height * 0.3));
+        if (side === "right") menu.style.left = `${Math.min(W - 300, figR + 12)}px`;
+        else menu.style.right = `${Math.min(W - 300, W - figL + 12)}px`;
+        menu.style.top = `${y}px`;
+        menu.addEventListener("click", (e) => {
+            const a = e.target.closest("[data-a]")?.dataset.a;
+            if (!a) return;
+            e.stopPropagation();
+            closeTalkGiftMenu();
+            if (a === "gift") onCharacterGiftClick(member);
+            else if (a === "tag") toggleFollower(member.key);
+            else startTalk(member, group, isMulti);
+        });
+        // mouseover, not pointerover: the 3D room's own cursor sends mouse
+        // events while the mouse is captured.
+        menu.addEventListener("mouseover", (e) => {
+            const b = e.target.closest("button[data-a]");
+            if (!b) return;
+            menu.querySelectorAll("button[data-a]").forEach(x => x.classList.toggle("is-sel", x === b));
+        });
+        document.body.appendChild(menu);
+        setTimeout(() => {
+            window.addEventListener("keydown", onTalkMenuKey, true);
+            document.addEventListener("pointerdown", onTalkMenuOutside, true);
+        }, 0);
+        menu.querySelector("button")?.focus({ preventScroll: true });
+    }
+
+    function startTalk(member, group, isMulti) {
+        const room3d = getRoom3d?.();
+        if (!room3d?.isActive?.() || !isSingleChatGroupContext()) {
+            // Not a Single-Chat group: talking means their chat, as before.
+            if (isSingleChatGroupContext()) return;
+            if (isMulti) onGroupClick(group);
+            else onSoloClick(member);
+            return;
+        }
+        const display = (n) => (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(n) : n) || n;
+        const cast = [...lastMembersByKey.values()].map(x => ({ key: x.key, name: display(x.char.name), raw: x.char.name, url: x.spriteUrl }));
+        const heard = room3d.beginTalk(member.key, { cast, onEnd: () => setTalkPresence(null) }) || [member.key];
+        const names = heard.map(k => lastMembersByKey.get(k)?.char?.name).filter(Boolean);
+        setTalkPresence(names.length ? names : [member.char.name]);
+    }
+
+    // Unmute only `names` while a 3D talk lasts; null hands presence back to
+    // the whole room. Applies right away, like setTrialPresence.
+    async function setTalkPresence(names) {
+        clearTimeout(presenceTimer);
+        presenceTimer = null;
+        talkPresenceNames = Array.isArray(names) ? names.filter(Boolean) : null;
+        try {
+            return await syncRoomPresence();
+        } catch (err) {
+            console.warn("[Dangan][Overworld] talk presence sync failed:", err);
+            return false;
+        }
     }
 
     function onCharacterGiftClick(member) {
         if (document.getElementById("dangan-gift-pick-modal")) return;
         const characterName = member?.char?.name;
         if (!characterName) return;
+        // Hosts (Monokuma and co.) don't take gifts.
+        if (isHostCharacter?.(characterName)) {
+            showOwToast(`${String(getCharacterDisplayName?.(characterName) || characterName).toUpperCase()} WON'T TAKE GIFTS.`);
+            return;
+        }
 
         const displayName = (typeof getCharacterDisplayName === "function"
             ? getCharacterDisplayName(characterName)
@@ -1945,9 +2658,8 @@ export function createOverworldSceneController({
                 btn.addEventListener("click", () => {
                     const consumed = consumeOwnedGift?.(gift.id);
                     if (!consumed) return;
-                    onGiftQueuedForCharacter?.(consumed, characterName);
                     close();
-                    showGiftQueuedToast(consumed.name, displayName);
+                    onGiftGivenToCharacter?.(consumed, characterName);
                 });
                 li.appendChild(btn);
                 list.appendChild(li);
@@ -2009,6 +2721,7 @@ export function createOverworldSceneController({
                 entry.locationId = playerRoom;
                 entry.groupId = null;
                 entry.customX = null;
+                entry.pos3d = null;
                 entry.customScale = null;
                 changed = true;
             }
@@ -2030,9 +2743,14 @@ export function createOverworldSceneController({
         const allCandidates = singleChat
             ? getCharactersOutsidePlayerRoom()
             : (isRoomLocationId(getCurrentLocationId()) ? getCharactersInPlayerArea() : []);
-        const inArea = singleChat
-            ? allCandidates
-            : allCandidates.filter(c => !c.isInPlayerRoom);
+        // Hosts (Monokuma…) aren't in any room, so they can always be called in.
+        const hostCandidates = (listHosts?.() || [])
+            .filter(h => h?.name && !h.onStage)
+            .map(h => ({ name: h.name, roomLabel: "HOST", isInPlayerRoom: false, isHost: true }));
+        const inArea = [
+            ...(singleChat ? allCandidates : allCandidates.filter(c => !c.isInPlayerRoom)),
+            ...hostCandidates,
+        ];
         const rosterTotal = getActiveRosterKeys().length;
         const preCheck = new Set(getCurrentChatMemberNames());
 
@@ -2139,6 +2857,9 @@ export function createOverworldSceneController({
             const names = checkboxes().filter(cb => cb.checked).map(cb => cb.dataset.name);
             if (names.length < 1) return;
             close();
+            for (const name of names) {
+                if (isHostCharacter?.(name)) onHostCalled?.(name);
+            }
             warpNamesToPlayerRoom(names);
             if (singleChat) {
                 scheduleRender();
@@ -2425,7 +3146,28 @@ export function createOverworldSceneController({
                 expression: entry.expression || null,
             });
         }
+        if (locationId === getCurrentLocationId()) {
+            for (const h of getHostsHere()) {
+                out.push({ name: h.char.name, groupId: null, expression: h.entry.expression, isHost: true });
+            }
+        }
         return out;
+    }
+
+    // Dismissed hosts sink back down before they leave the room.
+    function playHostExit(names) {
+        const keys = new Set((names || []).map((n) => normalizeName(n)));
+        const sprites = [...(getDomRoot()?.querySelectorAll(".dangan-ow-sprite") || [])]
+            .filter((el) => keys.has(normalizeName(el.dataset.name || "")));
+        if (!sprites.length) return Promise.resolve();
+        // In 3D they sink back through the floor.
+        const r3d = getRoom3d?.();
+        if (r3d?.isActive?.()) r3d.sinkActors?.(sprites.map((el) => el.dataset.key).filter(Boolean));
+        for (const el of sprites) {
+            el.classList.remove("is-host-entering");
+            el.classList.add("is-host-leaving");
+        }
+        return new Promise((r) => setTimeout(r, 380));
     }
 
     // Cross-room roster within the player's CURRENT area + sub-area. Powers the
@@ -2555,13 +3297,13 @@ export function createOverworldSceneController({
     }
 
     async function syncRoomPresence() {
-        if (!isSingleChatOverworldEnabled?.()) return;
-        if (isTrialUiActive()) return;
-        if (typeof editGroup !== "function") return;
+        if (!isSingleChatOverworldEnabled?.()) return false;
+        if (!trialPresenceNames && isTrialUiActive()) return false;
+        if (typeof editGroup !== "function") return false;
         const ctx = window.SillyTavern?.getContext?.();
-        if (!ctx?.groupId) return;
+        if (!ctx?.groupId) return false;
         const group = findLiveGroup(ctx);
-        if (!group || !Array.isArray(group.members)) return;
+        if (!group || !Array.isArray(group.members)) return false;
 
         if (!presenceWarned) {
             presenceWarned = true;
@@ -2573,9 +3315,11 @@ export function createOverworldSceneController({
         }
 
         const playerRoom = getCurrentLocationId();
-        const inRoomNames = isRoomLocationId(playerRoom)
-            ? getCharactersInRoom(playerRoom).map((c) => c.name)
-            : [];
+        const inRoomNames = trialPresenceNames
+            ? [...trialPresenceNames]
+            : talkPresenceNames
+                ? [...talkPresenceNames]
+                : (isRoomLocationId(playerRoom) ? getCharactersInRoom(playerRoom).map((c) => c.name) : []);
         const allChars = Array.isArray(ctx.characters) ? ctx.characters
             : (Array.isArray(window.characters) ? window.characters : []);
         const charByAvatar = indexCharsByAvatar(allChars);
@@ -2601,7 +3345,7 @@ export function createOverworldSceneController({
         if (muteSame && hideMutedAlready) {
             syncGroupMemberDisabledDom(nextDisabled, allChars);
             await emitGroupUpdated();
-            return;
+            return true;
         }
 
         const prevDisabled = [...currentDisabled];
@@ -2615,10 +3359,27 @@ export function createOverworldSceneController({
             try { onPresenceSynced?.(); } catch (err) {
                 console.warn("[Dangan][Overworld] onPresenceSynced failed:", err);
             }
+            return true;
         } catch (err) {
             group.disabled_members = prevDisabled;
             group.hideMutedSprites = prevHide;
             console.warn("[Dangan][Overworld] editGroup failed while syncing room presence:", err);
+            return false;
+        }
+    }
+
+    // Unmute only `names` (dead ones stay muted) for a Class Trial held in the
+    // main chat; null hands presence back to the player's room. Applies right
+    // away, so a queued room sync can't overwrite it.
+    async function setTrialPresence(names) {
+        clearTimeout(presenceTimer);
+        presenceTimer = null;
+        trialPresenceNames = Array.isArray(names) ? names.filter(Boolean) : null;
+        try {
+            return await syncRoomPresence();
+        } catch (err) {
+            console.warn("[Dangan][Overworld] trial presence sync failed:", err);
+            return false;
         }
     }
 
@@ -2635,18 +3396,40 @@ export function createOverworldSceneController({
         removeRoot();
     }
 
+    // The expression picker put a sprite on someone (core/ui/pickedSprites.js
+    // holds the sprite itself): carry its expression into their chat.
+    function setPickedExpression(name, expression) {
+        const entry = getState().characters[normalizeName(name || "")];
+        if (!entry || !expression || entry.expression === expression) return;
+        entry.expression = expression;
+        saveState();
+    }
+
     return {
         render: scheduleRender,
+        // The 3D pause menu and the Call key open these too.
+        showCallToRoomModal,
+        showTagAlongModal,
+        setPickedExpression,
         randomizeLocations,
         notifyPlayerMovedTo,
         ensureCharacterLocations,
         getCharactersInRoom,
+        moveCharactersTo,
+        // Names of the classmates tagging along (your investigation partners).
+        getFollowerNames: () => getFollowerKeys().map((k) => characters.get(k)?.name).filter(Boolean),
+        // Nobody tags along any more ([]), or just these keys.
+        setFollowers: (keys = []) => setFollowers(keys),
+        playHostExit,
         isRoomFlat,
         setRoomFlat,
         toggleCurrentRoomFlat,
         destroy,
         onSingleChatOverworldChanged,
         schedulePresenceSync,
+        setTrialPresence,
+        setEditMode,
+        scaleCharacter3d,
         // Diagnostic — call from DevTools to see why nothing is on screen.
         _diagnose() {
             const mp = getMapPanelController?.();
