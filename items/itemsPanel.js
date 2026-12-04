@@ -1024,6 +1024,7 @@ export function createItemsPanelController({ extensionName, extension_settings, 
             rarity: item.rarity,
             description: item.description,
             effect: item.effect,
+            imageSrc: resolveItemImageSrc(item.id),
         };
     }
 
@@ -1057,6 +1058,7 @@ export function createItemsPanelController({ extensionName, extension_settings, 
                 rarity: item.rarity,
                 description: item.description,
                 effect: item.effect,
+                imageSrc: resolveItemImageSrc(item.id),
             }, recipient);
         }
 

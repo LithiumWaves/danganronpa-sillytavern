@@ -2524,6 +2524,85 @@ body.dangan-hide-gift-images .dangan-gift-pick-thumb {
     transform: translateX(-50%) translateY(0);
 }
 
+/* "X is looking at" while a gift's reply is written (index.js
+ * showGiftPending): the room UI's plate, in the VN box's accent. */
+#dangan-gift-pending {
+    --dgp-accent: var(--dangan-vn-skin-accent, var(--dangan-phase-accent, var(--r3d-red, #e0103a)));
+    position: fixed;
+    left: 50%;
+    bottom: 16vh;
+    z-index: 2147481000;
+    display: flex;
+    align-items: center;
+    gap: max(10px, 1.6vh);
+    min-width: min(420px, 86vw);
+    max-width: 92vw;
+    padding: max(8px, 1.1vh) max(14px, 2.2vh);
+    box-sizing: border-box;
+    background:
+        repeating-linear-gradient(-55deg, rgba(255, 255, 255, 0.04) 0 0.8vh, transparent 0.8vh 1.6vh),
+        var(--dangan-vn-skin-bar, rgba(14, 14, 16, 0.92));
+    border-bottom: max(3px, 0.5vh) solid var(--dgp-accent);
+    box-shadow: 0 0.6vh 2vh rgba(0, 0, 0, 0.45);
+    clip-path: polygon(1.4vh 0, 100% 0, calc(100% - 1.4vh) 100%, 0 100%);
+    color: #fff;
+    font-family: var(--r3d-ui-font, "Barlow Condensed", Arial, sans-serif);
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(-50%, 1.2vh);
+    transition: opacity 220ms ease, transform 220ms ease;
+}
+#dangan-gift-pending.on { opacity: 1; transform: translate(-50%, 0); }
+#dangan-gift-pending .dgp-pic {
+    flex: none;
+    width: max(44px, 6.4vh);
+    height: max(44px, 6.4vh);
+    padding: 3px;
+    box-sizing: border-box;
+    background: rgba(255, 255, 255, 0.06);
+    border: 2px solid var(--r3d-gold, #f6c81f);
+    transform: rotate(-4deg);
+}
+#dangan-gift-pending .dgp-pic[hidden] { display: none; }
+#dangan-gift-pending .dgp-pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+#dangan-gift-pending .dgp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.15; }
+#dangan-gift-pending .dgp-kicker {
+    color: var(--dgp-accent);
+    font-weight: 700;
+    font-size: max(10px, 1.4vh);
+    letter-spacing: 0.32em;
+}
+#dangan-gift-pending .dgp-line {
+    font-weight: 700;
+    font-size: max(13px, 1.9vh);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+#dangan-gift-pending .dgp-gift {
+    color: var(--r3d-gold, #f6c81f);
+    font-weight: 700;
+    font-size: max(17px, 2.8vh);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#dangan-gift-pending .dgp-dots::after { content: ""; animation: dangan-gift-dots 1.2s steps(4) infinite; }
+@keyframes dangan-gift-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+#dangan-gift-pending .dgp-spin {
+    flex: none;
+    width: max(28px, 4.2vh);
+    height: max(28px, 4.2vh);
+    filter: drop-shadow(0 0 0.8vh rgba(246, 200, 31, 0.35));
+    animation: dangan-r3d-cylinder 0.6s cubic-bezier(.55, 0, .25, 1.35) infinite;
+}
+#dangan-gift-pending .dgp-spin svg { display: block; width: 100%; height: 100%; }
+@media (prefers-reduced-motion: reduce) {
+    #dangan-gift-pending, #dangan-gift-pending .dgp-spin { transition: none; animation: none; }
+    #dangan-gift-pending .dgp-dots::after { animation: none; content: "..."; }
+}
+
 /* Full-screen fade overlay used during the bounce-out → chat transition. */
 .dangan-ow-fadeout {
     position: fixed;

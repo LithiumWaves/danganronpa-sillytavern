@@ -10329,19 +10329,56 @@ function clearGiftNote() {
 // Hands `gift` to `characterName`: their reply plays in the VN box (never in
 // the chat), and the trust change lands once the player reads through it.
 let giftExchangeInFlight = false;
+
+// While a gift's reply is written: a plate low in the middle, in the room
+// UI's style (the VN box's accent), with the gift's picture and the
+// revolver cylinder turning. Returns hide().
+function showGiftPending({ displayName = "", gift = null } = {}) {
+    document.getElementById("dangan-gift-pending")?.remove();
+    const el = document.createElement("div");
+    el.id = "dangan-gift-pending";
+    el.setAttribute("role", "status");
+    el.innerHTML = `
+        <div class="dgp-pic" hidden><img alt=""></div>
+        <div class="dgp-text">
+            <span class="dgp-kicker">GIFT</span>
+            <span class="dgp-line"><span class="dgp-who"></span> is looking at</span>
+            <span class="dgp-gift"><span class="dgp-name"></span><span class="dgp-dots" aria-hidden="true"></span></span>
+        </div>
+        <div class="dgp-spin" aria-hidden="true">${CYLINDER_SVG}</div>`;
+    el.querySelector(".dgp-who").textContent = displayName || "They";
+    el.querySelector(".dgp-name").textContent = gift?.name || "your gift";
+    el.setAttribute("aria-label", `${displayName || "They"} is looking at ${gift?.name || "your gift"}`);
+    if (gift?.imageSrc) {
+        const pic = el.querySelector(".dgp-pic");
+        const img = pic.querySelector("img");
+        img.addEventListener("load", () => { pic.hidden = false; }, { once: true });
+        img.src = gift.imageSrc;
+    }
+    document.body.appendChild(el);
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("on")));
+    let gone = false;
+    return () => {
+        if (gone) return;
+        gone = true;
+        el.classList.remove("on");
+        setTimeout(() => el.remove(), 260);
+    };
+}
+
 async function giveGiftToCharacter(gift, characterName) {
     const name = String(characterName || "").trim();
     if (!gift?.id || !name) return false;
     if (isHostCharacter(name)) return false;
     if (giftExchangeInFlight) {
-        toastr?.info?.("Finish the current gift first.", "Gift");
+        notify({ tone: "warn", title: "GIFT", message: "Finish the current gift first.", durationMs: 3000 });
         return false;
     }
     giftExchangeInFlight = true;
     try {
         const displayName = getCharacterDisplayName(name) || name;
         const playerName = getActivePersonaName();
-        const busyToast = toastr?.info?.(`${displayName} is looking at the ${gift.name}…`, "Gift", { timeOut: 0, extendedTimeOut: 0 });
+        const hidePending = showGiftPending({ displayName, gift });
         let result;
         try {
             result = await generateGiftReply({
@@ -10351,7 +10388,7 @@ async function giveGiftToCharacter(gift, characterName) {
                 playerName,
             });
         } finally {
-            try { if (busyToast) toastr.clear(busyToast); } catch (_) {}
+            hidePending();
         }
 
         const shown = vnModeController?.showAside?.({ name: displayName, speaker: name, text: result.reply });
