@@ -7,7 +7,10 @@ import {
     clearDailyRoom,
     describeDailyExamine,
     normalizeDailyExamine,
+    parseRoomItem,
     planHiddenMonokumas,
+    buildRoomItemPrompt,
+    setRoomItem,
     seedDailySpots,
     setDailySpots,
     untakenCoins,
@@ -85,6 +88,30 @@ function run() {
     // The daily prompt sees the room too.
     const seeing = buildDailyHotspotPrompt({ roomLabel: "Library", view: { image: true } });
     assert(seeing.includes("picture of the room") && seeing.includes('"x"'), "daily picture prompt");
+
+    // Items to find.
+    let irec = setDailySpots(normalizeDailyExamine(null, 1), "kitchen", [{ label: "Fridge" }, { label: "Counter" }], { coins: [] });
+    assert(!irec.rooms.kitchen.itemsPlanned, "new spots aren't planned");
+    const gifts = [{ id: "g_cola_cola", name: "Cola Cola" }, { id: "g_book", name: "Old Book" }];
+    const ipr = buildRoomItemPrompt({ roomLabel: "Kitchen", spots: irec.rooms.kitchen.spots, gifts });
+    assert(ipr.includes("Kitchen") && ipr.includes("Fridge") && ipr.includes("Cola Cola"), "item prompt");
+    const fridge = irec.rooms.kitchen.spots.find((sp) => sp.label === "Fridge");
+    const plan = parseRoomItem('Sure!\n```json\n{ "spot": "fridge", "item": "cola cola" }\n```', { spots: irec.rooms.kitchen.spots, gifts });
+    assert(plan && plan.spotId === fridge.id && plan.giftId === "g_cola_cola", "item parsed, loosely matched");
+    assert(parseRoomItem('{ "spot": "Fridge", "item": "Golden Gun" }', { spots: irec.rooms.kitchen.spots, gifts }) === null, "unknown item refused");
+    assert(parseRoomItem('{ "item": "" }', { spots: irec.rooms.kitchen.spots, gifts }) === null, "nothing fits");
+    assert(parseRoomItem('{ "spot": "Oven", "item": "Cola Cola" }', { spots: irec.rooms.kitchen.spots, gifts }) === null, "unknown spot refused");
+    assert(setRoomItem(irec, "kitchen", null).rooms.kitchen.itemsPlanned === true, "planned with nothing");
+    irec = setRoomItem(irec, "kitchen", plan);
+    const kept = normalizeDailyExamine(JSON.parse(JSON.stringify(irec)), 1);
+    assert(kept.rooms.kitchen.itemsPlanned && kept.rooms.kitchen.spots.find((sp) => sp.id === fridge.id).item === "g_cola_cola", "item and plan survive a save");
+    const got = claimSpot(kept, "kitchen", fridge.id);
+    assert(got.item === "g_cola_cola" && got.record.rooms.kitchen.itemsPlanned, "item claimed, room stays planned");
+    assert(claimSpot(got.record, "kitchen", fridge.id).item === "", "an item is found once");
+    assert(describeDailyExamine(got.record).includes("[ITEM: g_cola_cola, taken]"), "debug listing shows items");
+    const itemLook = buildDailyNarrationPrompt({ label: "Fridge" }, { player: "Makoto", found: { item: "Old Book" } });
+    assert(itemLook.includes("finds an Old Book"), "narration mentions the item");
+    assert(!clearDailyRoom(got.record, "kitchen").rooms.kitchen, "spots made again are planned again");
 
     console.log("dailyExamine tests passed");
 }

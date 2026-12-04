@@ -66,7 +66,7 @@ import { openEventsView, openPlanEventDialog } from "./social/eventsView.js";
 import { EVENT_STATUS, addGroupEvent, buildEventProposalPrompt, buildEventTodayNote, describeEventsForCase, describeGroupEvents, describeWhen, eventAttendees, eventFromMarker, eventsForSlot, finishPastEvents, isAtSlot, normalizeGroupEvents, parseEventMarkers, updateGroupEvent, upcomingEvents } from "./core/events/groupEvents.js";
 import { installChatWatch } from "./core/debug/chatWatch.js";
 import { MAX_SPOTS, MIN_SPOTS, buildExamineNarrationPrompt, buildHotspotPrompt, cluesInRoom, parseExamineNarration, parseHotspots, placeHotspots } from "./core/case/examine.js";
-import { buildDailyHotspotPrompt, buildDailyNarrationPrompt, claimSpot, clearDailyRoom, describeDailyExamine, normalizeDailyExamine, setDailySpots, untakenCoins } from "./core/case/dailyExamine.js";
+import { ROOM_ITEM_CHANCE, buildDailyHotspotPrompt, buildDailyNarrationPrompt, buildRoomItemPrompt, claimSpot, clearDailyRoom, describeDailyExamine, normalizeDailyExamine, parseRoomItem, setDailySpots, setRoomItem, untakenCoins } from "./core/case/dailyExamine.js";
 import { createExamineMode } from "./overworld/examineMode.js";
 import { buildTrialTruthBlock, getCaseBlackened } from "./core/case/trialTruth.js";
 import { MARKER_BLOCKS, MARKER_PROMPT_KEY, buildMarkerPrompt, textHasMarkerInstructions } from "./core/prompts/markerPrompts.js";
@@ -144,7 +144,7 @@ import { findBackgroundElement } from "./core/media/findBackground.js";
 import { clearPickedSprite, getPickedSprite, onPickedSpritesChanged, setPickedSprite } from "./core/ui/pickedSprites.js";
 import { mountRoom3dSettings } from "./overworld/room3d/room3dSettings.js";
 import { createRoom3d, CYLINDER_SVG } from "./overworld/room3d/room3dScene.js";
-import { playMonocoinFind } from "./overworld/monocoinFind.js";
+import { playItemFind, playMonocoinFind } from "./overworld/monocoinFind.js";
 
 window.refreshActiveCharacterUI = function () {
     if (!activeSocialCharacterId || !socialPanelController) return;
@@ -4484,6 +4484,7 @@ function createVnModeController() {
         const done = aside;
         aside = null;
         document.body.classList.remove('dangan-vn-aside');
+        try { room3dLayer?.setAsideHold?.(false); } catch { /* not built yet */ }
         // In a trial scene the next scripted line follows right away: keep this
         // one up instead of flashing the last chat reply in between. The chat
         // line comes back when the scene ends (refresh()).
@@ -5365,6 +5366,8 @@ function createVnModeController() {
                 // Exploration hides the box; an aside brings it back (style.css).
                 document.body.classList.add('dangan-vn-aside');
                 renderCurrent();
+                // In a 3D area the mouse stays captured and M1 moves it on.
+                try { room3dLayer?.setAsideHold?.(true); } catch { /* not built yet */ }
             });
         },
         // True once the player is on the last bit of the newest message (or
@@ -7370,7 +7373,50 @@ async function loadDailySpots({ again = false, reseat = false } = {}) {
         caseDebug("EXAMINE", `${again ? "Made again: " : ""}${made.length} daily spots in ${roomLabel}.`);
     }
     setDailyExamine(record);
+    void planRoomItems(roomId);
     return { roomLabel, spots: placeHotspots(record.rooms[roomId]?.spots || [], getSpotPositions(roomId)) };
+}
+
+// Gameplay › Find items while examining: in the background once a room has
+// its spots, about half the rooms get one gift that fits them, hidden in
+// one of the spots (the AI picks both). Never in the way of arriving.
+const roomItemsPlanning = new Set();
+async function planRoomItems(roomId) {
+    if (!roomId || getMonopadSetting("examineFindItems") === false || !isDailyExamine()) return;
+    if (roomItemsPlanning.has(roomId)) return;
+    const room = getDailyExamine().rooms[roomId];
+    if (!room?.spots?.length || room.itemsPlanned) return;
+    if (Math.random() >= ROOM_ITEM_CHANCE) {
+        setDailyExamine(setRoomItem(getDailyExamine(), roomId, null));
+        return;
+    }
+    const gifts = itemsPanelController?.getGiftCatalog?.() || [];
+    if (!gifts.length) return;
+    roomItemsPlanning.add(roomId);
+    try {
+        const prompt = buildRoomItemPrompt({
+            roomLabel: mapPanelController?.getPinByLocationId?.(roomId)?.label || roomId,
+            owner: getRoomOwnerInfo(roomId),
+            spots: room.spots,
+            gifts,
+        });
+        let raw = "";
+        try {
+            raw = await generateIsolated(prompt, { raw: true, maxTokens: 300, reasoning: { effort: "low", exclude: true } });
+        } catch (err) {
+            console.warn("[Dangan][Examine] planning a room's item failed:", err);
+        }
+        if (!raw) return;   // no answer: tried again next visit
+        // The room may have been made again meanwhile.
+        const now = getDailyExamine();
+        const current = now.rooms[roomId];
+        if (!current || current.itemsPlanned) return;
+        const plan = parseRoomItem(raw, { spots: current.spots, gifts });
+        setDailyExamine(setRoomItem(now, roomId, plan));
+        if (plan) caseDebug("EXAMINE", `Item in ${roomId}: ${gifts.find((g) => g.id === plan.giftId)?.name} (${current.spots.find((sp) => sp.id === plan.spotId)?.label}).`);
+    } finally {
+        roomItemsPlanning.delete(roomId);
+    }
 }
 
 async function examineSpotDaily(spot, at = null) {
@@ -7380,7 +7426,7 @@ async function examineSpotDaily(spot, at = null) {
     const claim = claimSpot(getDailyExamine(), roomId, spot.id);
     setDailyExamine(claim.record);
     // Seen before and nothing new to find here: the same words again.
-    const nothingNew = !claim.coins && !claim.monokuma;
+    const nothingNew = !claim.coins && !claim.monokuma && !claim.item;
     if (nothingNew && saved?.said && getMonopadSetting("examineReuseNarration") !== false) {
         await showPlayerNarration(saved.said);
         try { await maybeFindSecretFile(roomId, spot.label); } catch (e) { console.warn("[Dangan][World] secret file check failed:", e); }
@@ -7391,7 +7437,7 @@ async function examineSpotDaily(spot, at = null) {
     if (said && nothingNew) {
         const rec = getDailyExamine();
         const room = rec.rooms[roomId];
-        if (room) setDailyExamine({ ...rec, rooms: { ...rec.rooms, [roomId]: { spots: room.spots.map((sp) => (sp.id === spot.id ? { ...sp, said } : sp)) } } });
+        if (room) setDailyExamine({ ...rec, rooms: { ...rec.rooms, [roomId]: { ...room, spots: room.spots.map((sp) => (sp.id === spot.id ? { ...sp, said } : sp)) } } });
     }
 }
 
@@ -7430,6 +7476,7 @@ function setExamineBusy(on) {
 async function examineLookDaily(look, claim = {}, at = null) {
     const roomId = getCurrentLocationId();
     if (!roomId) return;
+    const foundGift = claim.item ? (itemsPanelController?.getGiftCatalog?.() || []).find((g) => g.id === claim.item) || null : null;
     const player = getActivePersonaName() || getCasePlayerName();
     const prompt = buildDailyNarrationPrompt(look, {
         player,
@@ -7437,7 +7484,7 @@ async function examineLookDaily(look, claim = {}, at = null) {
         present: getCurrentRoomOccupantNames(),
         recentChat: buildRecentChatContextLines(8),
         owner: getRoomOwnerInfo(roomId),
-        found: { coins: claim.coins || 0, monokuma: Boolean(claim.monokuma) },
+        found: { coins: claim.coins || 0, monokuma: Boolean(claim.monokuma), item: foundGift?.name || "" },
         template: getMonopadSetting("examineDailyNarrationPromptTemplate") || "",
     });
     let raw = "";
@@ -7455,7 +7502,8 @@ async function examineLookDaily(look, claim = {}, at = null) {
 
     // Yours now (so leaving mid-line loses nothing); shown once it's read.
     if (claim.coins) awardMonocoins(claim.coins, "Found while examining", { quiet: true });
-    console.log(`[Dangan][Case] EXAMINED: ${look.label}${claim.coins ? ` → ${claim.coins} coins` : ""}`);
+    if (foundGift) itemsPanelController?.addGift?.(foundGift.id, 1);
+    console.log(`[Dangan][Case] EXAMINED: ${look.label}${claim.coins ? ` → ${claim.coins} coins` : ""}${foundGift ? ` → ${foundGift.name}` : ""}`);
 
     await showPlayerNarration(narration);
     if (claim.coins) {
@@ -7465,6 +7513,16 @@ async function examineLookDaily(look, claim = {}, at = null) {
             at,
             total: getMonocoinTotal(),
             coinUrl: `${extensionFolderPath}/assets/images/ui/monocoin.png`,
+            playSound: () => playSfx(new Audio(`${extensionFolderPath}/assets/sfx/ui/monocoin_get.wav`)),
+        });
+        await shown.coin;
+    }
+    if (foundGift) {
+        // A gift: its picture where you looked, then OBTAINED bottom left.
+        const shown = playItemFind({
+            at,
+            name: foundGift.name,
+            imageUrl: foundGift.imageSrc || "",
             playSound: () => playSfx(new Audio(`${extensionFolderPath}/assets/sfx/ui/monocoin_get.wav`)),
         });
         await shown.coin;
@@ -7940,7 +7998,7 @@ function editRoom3dSpots({ add = null, move = null, rename = null, remove = null
             r3.forgetSpotPoint(sp.label);
         }
     }
-    if (daily) setDailyExamine({ ...record, monokumas, rooms: { ...record.rooms, [roomId]: { spots } } });
+    if (daily) setDailyExamine({ ...record, monokumas, rooms: { ...record.rooms, [roomId]: { ...(record.rooms[roomId] || {}), spots } } });
     else setCaseFile({ ...caseFile, examine: { ...caseFile.examine, [roomId]: { spots } } });
     void syncRoom3dSpots();
 }

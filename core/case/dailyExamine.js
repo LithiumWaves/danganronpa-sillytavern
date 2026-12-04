@@ -35,6 +35,9 @@ function normalizeSpot(sp, i) {
         coins: int(sp?.coins),
         coinsTaken: Boolean(sp?.coinsTaken),
         monokuma: Boolean(sp?.monokuma),
+        // A gift hidden here (items/itemsPanel.js id), when items can be found.
+        item: text(sp?.item, 80),
+        itemTaken: Boolean(sp?.itemTaken),
         // What the player noticed the first time (reused on a second look).
         said: String(sp?.said ?? "").trim().slice(0, 2000),
     };
@@ -49,7 +52,7 @@ export function normalizeDailyExamine(raw, chapter = 0) {
     const rooms = {};
     for (const [roomId, room] of Object.entries(raw.rooms || {})) {
         const spots = (Array.isArray(room?.spots) ? room.spots : []).map(normalizeSpot).filter((sp) => sp.label);
-        if (spots.length) rooms[roomId] = { spots };
+        if (spots.length) rooms[roomId] = { spots, itemsPlanned: Boolean(room?.itemsPlanned) };
     }
     const monokumas = {};
     for (const [floorKey, m] of Object.entries(raw.monokumas || {})) {
@@ -78,7 +81,7 @@ Rules:
 // given, is the exact amounts to hide instead (a room made again keeps only
 // the coins nobody took).
 export function seedDailySpots(spots, { rng = Math.random, coins = null } = {}) {
-    const out = spots.map((sp, i) => normalizeSpot({ ...sp, coins: 0, coinsTaken: false, monokuma: false }, i));
+    const out = spots.map((sp, i) => normalizeSpot({ ...sp, coins: 0, coinsTaken: false, monokuma: false, item: "", itemTaken: false }, i));
     if (!out.length) return out;
     const amounts = Array.isArray(coins)
         ? coins.filter((n) => n > 0)
@@ -131,23 +134,25 @@ export function clearDailyRoom(record, roomId) {
 // Examining a spot: marks it, and hands over its coins and Monokuma once.
 // Returns { record, coins, monokuma, monokumasFound, monokumasTotal, allFound }.
 export function claimSpot(record, roomId, spotId) {
-    const none = { record, coins: 0, monokuma: false, monokumasFound: 0, monokumasTotal: 0, allFound: false };
+    const none = { record, coins: 0, item: "", monokuma: false, monokumasFound: 0, monokumasTotal: 0, allFound: false };
     const room = record.rooms[roomId];
     const spot = room?.spots.find((sp) => sp.id === spotId);
     if (!spot) return none;
     const coins = spot.coinsTaken ? 0 : spot.coins;
+    const item = spot.item && !spot.itemTaken ? spot.item : "";
     const monokumaKey = Object.keys(record.monokumas).find((k) => {
         const m = record.monokumas[k];
         return m.roomId === roomId && m.spotId === spotId && !m.found;
     });
-    const spots = room.spots.map((sp) => (sp.id === spotId ? { ...sp, examined: true, coinsTaken: sp.coinsTaken || sp.coins > 0 } : sp));
+    const spots = room.spots.map((sp) => (sp.id === spotId ? { ...sp, examined: true, coinsTaken: sp.coinsTaken || sp.coins > 0, itemTaken: sp.itemTaken || Boolean(sp.item) } : sp));
     const monokumas = monokumaKey ? { ...record.monokumas, [monokumaKey]: { ...record.monokumas[monokumaKey], found: true } } : record.monokumas;
-    const next = { ...record, rooms: { ...record.rooms, [roomId]: { spots } }, monokumas, coinsFound: record.coinsFound + coins };
+    const next = { ...record, rooms: { ...record.rooms, [roomId]: { ...room, spots } }, monokumas, coinsFound: record.coinsFound + coins };
     const all = Object.values(monokumas);
     const found = all.filter((m) => m.found).length;
     return {
         record: next,
         coins,
+        item,
         monokuma: Boolean(monokumaKey),
         monokumasFound: found,
         monokumasTotal: all.length,
@@ -156,9 +161,10 @@ export function claimSpot(record, roomId, spotId) {
 }
 
 // What the narration should mention finding.
-export function describeDailyFind({ coins = 0, monokuma = false, player = "the player" } = {}) {
+export function describeDailyFind({ coins = 0, item = "", monokuma = false, player = "the player" } = {}) {
     const lines = [];
     if (coins) lines.push(`Tucked away there, ${player} finds ${coins} Monocoins. Mention finding them.`);
+    if (item) lines.push(`${coins ? "Also tucked away there" : "Tucked away there"}, ${player} finds ${/^[aeiou]/i.test(item) ? "an" : "a"} ${item} and keeps it. Mention finding it.`);
     if (monokuma) lines.push(`A tiny hidden Monokuma figure is hiding there, grinning. ${player} spots it. Mention it.`);
     return lines.join("\n");
 }
@@ -188,11 +194,71 @@ export function buildDailyNarrationPrompt(look, { player = "", roomLabel = "", p
 export function describeDailyExamine(record, { roomLabel = (id) => id } = {}) {
     const lines = [`Chapter ${record.chapter} · Monocoins found: ${record.coinsFound}`];
     for (const [roomId, room] of Object.entries(record.rooms)) {
-        const spots = room.spots.map((sp) => `${sp.examined ? "✓" : "·"}${sp.label}${sp.coins ? ` (${sp.coins} coins${sp.coinsTaken ? ", taken" : ""})` : ""}${sp.monokuma ? " [MONOKUMA]" : ""}`);
+        const spots = room.spots.map((sp) => `${sp.examined ? "✓" : "·"}${sp.label}${sp.coins ? ` (${sp.coins} coins${sp.coinsTaken ? ", taken" : ""})` : ""}${sp.item ? ` [ITEM: ${sp.item}${sp.itemTaken ? ", taken" : ""}]` : ""}${sp.monokuma ? " [MONOKUMA]" : ""}`);
         lines.push(`${roomLabel(roomId)}: ${spots.join(", ")}`);
     }
     for (const [floor, m] of Object.entries(record.monokumas)) {
         lines.push(`Hidden Monokuma on ${floor}: ${roomLabel(m.roomId)}${m.spotId ? "" : " (spots not made yet)"}${m.found ? " · found" : ""}`);
     }
     return lines.join("\n");
+}
+
+// ── Items to find (Gameplay › Find items while examining) ───────────────────
+// A room may hide one gift that fits it (food in the kitchen, a book in the
+// library); the AI picks which, and where, from the gift list.
+
+export const ROOM_ITEM_CHANCE = 0.5;
+
+export function buildRoomItemPrompt({ roomLabel = "", owner = null, spots = [], gifts = [] } = {}) {
+    const labels = spots.map((sp) => text(sp?.label ?? sp, 40)).filter(Boolean);
+    const names = gifts.map((g) => text(g?.name ?? g, 60)).filter(Boolean);
+    return `A Danganronpa school life. The player is searching a room during free time. Pick ONE item from the list that would plausibly be found in this room, and the spot it's in.
+
+ROOM: ${roomLabel || "a room"}
+${owner?.name ? `${describeRoomOwner(owner)}\n` : ""}SPOTS: ${labels.join(", ")}
+
+ITEMS:
+${names.join("; ")}
+
+Rules:
+- Something that belongs here and could be lying around: food or drink in a kitchen or dining hall, a book in a library, sports gear in a gym, something fitting the owner in a dorm room.
+- Ordinary, everyday things over rare treasures.
+- If nothing on the list fits this room, pick nothing.
+
+Reply with one JSON object and nothing else:
+{ "spot": "one of the spots, exactly as written", "item": "the item's name, exactly as written" }
+or, when nothing fits:
+{ "item": "" }`;
+}
+
+function looseJson(raw) {
+    const str = String(raw ?? "").replace(/```(?:json)?/gi, "");
+    const start = str.indexOf("{");
+    const end = str.lastIndexOf("}");
+    if (start < 0 || end <= start) return null;
+    try { return JSON.parse(str.slice(start, end + 1)); } catch { return null; }
+}
+
+// -> { spotId, giftId } | null. Unknown spots or items are refused.
+export function parseRoomItem(raw, { spots = [], gifts = [] } = {}) {
+    const obj = looseJson(raw);
+    if (!obj) return null;
+    const norm = (v) => String(v ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+    const itemName = norm(obj.item);
+    if (!itemName) return null;
+    const gift = gifts.find((g) => norm(g.name) === itemName);
+    if (!gift) return null;
+    const spotName = norm(obj.spot);
+    const spot = spots.find((sp) => norm(sp.label) === spotName)
+        || spots.find((sp) => spotName && (norm(sp.label).includes(spotName) || spotName.includes(norm(sp.label))));
+    if (!spot) return null;
+    return { spotId: spot.id, giftId: gift.id };
+}
+
+// Marks the room planned, with the item hidden in its spot (plan null: none).
+export function setRoomItem(record, roomId, plan = null) {
+    const room = record.rooms[roomId];
+    if (!room) return record;
+    const spots = plan ? room.spots.map((sp) => (sp.id === plan.spotId ? { ...sp, item: plan.giftId, itemTaken: false } : sp)) : room.spots;
+    return { ...record, rooms: { ...record.rooms, [roomId]: { ...room, spots, itemsPlanned: true } } };
 }

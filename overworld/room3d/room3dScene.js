@@ -146,6 +146,7 @@ export function createRoom3d(deps) {
     const hallwayMemory = new Map();    // hub pin id -> { pos: [x,y,z], yaw }
     let pendingSpawnFrom = null;        // room pin id we exited from
     let examining = false;              // a spot's narration is under way
+    let asideHold = false;              // a VN aside is up: the mouse stays, M1 moves it on
     let spotsBusy = false;              // the room's spots are being made again
     // Examining or rebuilding spots: the room takes no clicks and its view
     // holds still (no edge or key panning, the cursor stays put).
@@ -1421,6 +1422,22 @@ export function createRoom3d(deps) {
             || isTyping(document.activeElement);
     }
 
+    // A one-off line in the VN box (Monokuma's package, a gift's reply, the
+    // room closing at night...): as while examining, the room keeps the
+    // mouse and a left click moves the box on; walking waits. Not while
+    // talking (the typing bar needs the mouse) or editing.
+    function setAsideHold(on) {
+        const next = !!on && !!current && !talk && !editing;
+        if (next === asideHold) return;
+        asideHold = next;
+        keys.clear();
+        // Without a recent click the browser may refuse; the next click on
+        // the room then takes the mouse and moves the line on (onAnyPointerDown).
+        if (asideHold && !isLocked()) capture(null);
+        updateReticle();
+        wake();
+    }
+
     // Time passing (Pass Time, Sleep): the screen is black and the room
     // takes no input until it fades back in.
     let frozen = false;
@@ -1472,6 +1489,8 @@ export function createRoom3d(deps) {
         if (!isSceneTarget(e.target)) return;
         if (isTyping(document.activeElement)) document.activeElement.blur();
         capture({ x: e.clientX, y: e.clientY });
+        // A line in the VN box: this click also moves it on.
+        if (asideHold) deps.advanceAside?.();
     }
 
     // No autoscroll or paste on the middle button while exploring.
@@ -1517,7 +1536,7 @@ export function createRoom3d(deps) {
         if (!isLocked()) return;
         // Examining: a click moves the VN box on (the narration); nothing
         // else in the room takes clicks until it's done.
-        if (examining) { deps.advanceAside?.(); return; }
+        if (examining || asideHold) { deps.advanceAside?.(); return; }
         // The Talk menu is open: a click picks (hallway: the selected one;
         // room: whatever the cursor is on, or closes it when that's not
         // the menu).
@@ -1636,7 +1655,7 @@ export function createRoom3d(deps) {
     function updateReticle() {
         if (!reticle) return;
         const locked = isLocked();
-        if (!current || editing || entering || build || talkLock || examining || spotsBusy) { reticle.update({ visible: false }); return; }
+        if (!current || editing || entering || build || talkLock || examining || asideHold || spotsBusy) { reticle.update({ visible: false }); return; }
         if (current.hallway) {
             const w = window.innerWidth, h = window.innerHeight;
             let target = null;
@@ -1774,6 +1793,9 @@ export function createRoom3d(deps) {
         // Don't steal keys from an open dialog, the Monopad or examine mode.
         if (document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, #dangan-examine, .dangan-grab-modal, #dangan-diorama')) return;
         const k = e.key.toLowerCase();
+        // A line in the VN box: no walking or room keys until it's read
+        // (Enter and Space still move the box on).
+        if (asideHold && !talk && (WALK_KEYS.has(k) || k === 'tab')) { e.preventDefault(); e.stopImmediatePropagation(); return; }
         // The Talk / Gift menu takes the keys while it's open; R backs out
         // of it as Esc does.
         if (document.getElementById('dangan-r3d-talkmenu')) {
@@ -3248,6 +3270,7 @@ export function createRoom3d(deps) {
         activePinId: () => current?.pin?.id || null,
         setActors,
         setFrozen,
+        setAsideHold,
         sinkActors,
         reappear,
         findTrialDoor,

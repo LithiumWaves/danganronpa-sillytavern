@@ -1028,6 +1028,32 @@ export function createItemsPanelController({ extensionName, extension_settings, 
         };
     }
 
+    // Every gift there is (owned or not), for finding one while examining.
+    function getGiftCatalog() {
+        return getGiftPool().map(item => ({
+            id: item.id,
+            name: item.name,
+            rarity: item.rarity,
+            imageSrc: resolveItemImageSrc(item.id),
+        }));
+    }
+
+    // Adds `amount` of a gift (found, given...).
+    function addGift(itemId, amount = 1) {
+        loadInventoryState();
+        // Custom gifts aren't in the catalog.
+        const item = getItemById(itemId) || getGiftPool().find(g => g.id === itemId) || null;
+        if (!item) return false;
+        const bucket = getInventoryBucket(item.category);
+        const inv = extension_settings[extensionName].inventory;
+        inv[bucket] ||= {};
+        const qty = Number(inv[bucket][itemId] || 0);
+        inv[bucket][itemId] = Math.max(0, qty + Number(amount || 0));
+        saveSettingsDebounced();
+        renderSkillsItemsPanel();
+        return true;
+    }
+
     function getOwnedGifts() {
         return getGiftPoolWithCounts()
             .filter(item => item.owned > 0)
@@ -2242,6 +2268,8 @@ export function createItemsPanelController({ extensionName, extension_settings, 
         resetSkillOwnership,
         getGiftPoolWithCounts,
         getOwnedGifts,
+        getGiftCatalog,
+        addGift,
         consumeOwnedGift,
         createCustomGift,
         removeCustomGift,

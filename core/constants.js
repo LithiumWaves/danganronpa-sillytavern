@@ -410,6 +410,8 @@ export const defaultSettings = {
     // Looking at a spot again shows what was written the first time, unless
     // there's something new to find there (evidence, coins, a Monokuma).
     examineReuseNarration: true,
+    // Daily life: some rooms hide a gift that fits them (food in the kitchen).
+    examineFindItems: true,
 };
 
 export const DEFAULT_TRIAL_PROMPT_TEMPLATES = {

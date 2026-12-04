@@ -1613,6 +1613,14 @@
 
                     <div class="settings-item">
                         <div class="settings-text">
+                            <span class="settings-label">Find items while examining</span>
+                            <div class="settings-note">In daily life, some rooms hide a gift that fits them (food in the kitchen, a book in the library) along with the Monocoins. Turning it off only stops new finds.</div>
+                        </div>
+                        <button type="button" class="settings-toggle on" data-setting="examineFindItems"></button>
+                    </div>
+
+                    <div class="settings-item">
+                        <div class="settings-text">
                             <span class="settings-label">Trial minigames use the case</span>
                             <div class="settings-note">Hangman's Gambit, Question Time, Question Truth, Mind Mine, Logic Dive, Psyche Taxi and Argument Armament are built from what really happened, and the vote's right answer is the real killer. Debates (Non-Stop, Mass Panic, Scrum, Rebuttal) never are, so you can still steer them wrong.</div>
                         </div>
@@ -1957,7 +1965,7 @@
                                 <div class="settings-prompt-actions">
                                     <button type="button" class="settings-small-button settings-prompt-reset" data-setting="examineNarrationPromptTemplate" data-template-key="examineNarration">RESET TO DEFAULT</button>
                                 </div>
-                                <div class="settings-prompt-help">EXAMINE IN DAILY LIFE (what you notice outside investigations; never posted to the chat, never evidence). Placeholders: <code>{{player}}</code>, <code>{{thing}}</code>, <code>{{room}}</code>, <code>{{present}}</code>, <code>{{recentChat}}</code>, <code>{{owner}}</code>, <code>{{found}}</code> (Monocoins found there; the last two are added at the end if you leave them out)</div>
+                                <div class="settings-prompt-help">EXAMINE IN DAILY LIFE (what you notice outside investigations; never posted to the chat, never evidence). Placeholders: <code>{{player}}</code>, <code>{{thing}}</code>, <code>{{room}}</code>, <code>{{present}}</code>, <code>{{recentChat}}</code>, <code>{{owner}}</code>, <code>{{found}}</code> (Monocoins or an item found there; the last two are added at the end if you leave them out)</div>
                                 <textarea class="settings-prompt-textarea" data-setting="examineDailyNarrationPromptTemplate" data-template-key="examineDailyNarration" rows="8" spellcheck="false"></textarea>
                                 <div class="settings-prompt-actions">
                                     <button type="button" class="settings-small-button settings-prompt-reset" data-setting="examineDailyNarrationPromptTemplate" data-template-key="examineDailyNarration">RESET TO DEFAULT</button>
