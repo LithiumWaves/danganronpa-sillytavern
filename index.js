@@ -4414,10 +4414,17 @@ function createVnModeController() {
     }
 
 
+    // The 3D talk view lights up whoever's line this is (by card name, so
+    // it works for characters still shown as ???).
+    function spotlightSpeaker(rawName) {
+        if (rawName) room3dLayer?.setTalkSpeaker?.(String(rawName));
+    }
+
     function renderCurrent() {
         const messages = getMessageEntries();
         if (aside) {
             nameEl.textContent = aside.name;
+            spotlightSpeaker(aside.speaker || aside.name);
             const changed = renderDialogueText(aside.chunks[aside.index]);
             updateNavigationState(messages);
             if (changed) pulseText();
@@ -4442,6 +4449,7 @@ function createVnModeController() {
         // /introduce'd — same global toggle that drives the overworld /
         // minimap / trial sticker labels.
         const maskedName = entry.name ? getCharacterDisplayName(entry.name) : 'UNKNOWN';
+        spotlightSpeaker(entry.name);
 
         if (!chunks.length) {
             nameEl.textContent = maskedName;
@@ -5343,14 +5351,16 @@ function createVnModeController() {
         // once the player reads past it; null when the VN box isn't showing.
         // auto: advance on its own after the reading time (clicks still skip).
         // whole: show the text as one bit instead of splitting it by sentence.
-        showAside({ name = '', text = '', auto = false, whole = false } = {}) {
+        // speaker: the card's name, when `name` is a character's (the 3D talk
+        // view lights them up).
+        showAside({ name = '', text = '', auto = false, whole = false, speaker = '' } = {}) {
             if (!vnEnabled || !host.classList.contains('active')) return null;
             const clean = String(text).replace(/\s+/g, ' ').trim();
             const chunks = whole ? (clean ? [clean] : []) : splitIntoChunks(clean);
             if (!chunks.length) return Promise.resolve();
             aside?.resolve();
             return new Promise((resolve) => {
-                aside = { name: name || '', chunks, index: 0, resolve, auto: !!auto };
+                aside = { name: name || '', speaker: speaker || '', chunks, index: 0, resolve, auto: !!auto };
                 armAsideAuto();
                 // Exploration hides the box; an aside brings it back (style.css).
                 document.body.classList.add('dangan-vn-aside');
@@ -7765,7 +7775,7 @@ async function showTemporaryPartnerReaction(speaker) {
     const spoken = /^\*[^*]+\*$/.test(clean) ? clean.slice(1, -1).trim() : clean;
     if (!spoken) return;
     const name = getCharacterDisplayName?.(speaker) || speaker;
-    const shown = vnModeController?.showAside?.({ name, text: spoken })
+    const shown = vnModeController?.showAside?.({ name, speaker, text: spoken })
         || (examineController?.isOpen?.() ? examineController.showNarration({ name, text: spoken }) : null);
     if (shown) await shown;
     else notify({ title: name, message: spoken, durationMs: 10000 });
@@ -7948,7 +7958,16 @@ function getExamineController() {
     examineController ||= createExamineMode({
         onExamine: examineSpot,
         onMove: moveExamineSpot,
-        playSfx: (name) => playSfx(name === "hover" ? sfx.character_hover : name === "spot" ? sfx.character_click : sfx.click),
+        playSfx: (name) => {
+            // Tab: the rings come up, as in a 3D room.
+            if (name === "observe") {
+                try { playSfx(new Audio(`${extensionFolderPath}/assets/sfx/ui/observing.wav`)); } catch { /* sfx is non-critical */ }
+                return;
+            }
+            playSfx(name === "hover" ? sfx.character_hover : name === "spot" ? sfx.character_click : sfx.click);
+        },
+        roomLabel: () => getCurrentRoomLabel(),
+        onLeave: () => leaveRoom2d(),
         // Escape or right-click while a line is up ends it.
         onDismiss: () => {
             vnModeController?.dismissAside?.();
@@ -8020,6 +8039,17 @@ async function syncRoom2dExamine({ is3d = room3dLayer?.isActive?.() } = {}) {
     }
     if (!result || token !== room2dSpotsToken || room2dExamineKey() !== key || room3dLayer?.isActive?.()) return;
     getExamineController().open(result.spots || [], key);
+}
+
+// R in a flat room, then YES: out to the floor's hallway (or its hub), as a
+// 3D room's R does; with neither, the map to pick where to go.
+function leaveRoom2d() {
+    if (isMovementBlocked()) return;
+    const pin = mapPanelController?.getPinByLocationId?.(getCurrentLocationId());
+    if (!pin) return;
+    const out = mapPanelController.getHallwayFor?.(pin) || mapPanelController.getFloorHubFor?.(pin);
+    if (out && out.id !== pin.id) performPinArrivalWithFade(out, { door: true });
+    else setActiveMonopadTab("map");
 }
 
 // /examine regenerate in a flat room: the spots made again, behind the cover.
@@ -10324,7 +10354,7 @@ async function giveGiftToCharacter(gift, characterName) {
             try { if (busyToast) toastr.clear(busyToast); } catch (_) {}
         }
 
-        const shown = vnModeController?.showAside?.({ name: displayName, text: result.reply });
+        const shown = vnModeController?.showAside?.({ name: displayName, speaker: name, text: result.reply });
         if (shown) {
             await shown;
         } else {

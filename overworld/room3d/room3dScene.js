@@ -209,7 +209,7 @@ export function createRoom3d(deps) {
     let vHover = null;                  // element under it
     let reticle = null;                 // the gear cursor (both modes)
     let talkLock = false;               // a conversation holds the view still
-    let talk = null;                    // { key, onEnd, el, observer } while talking
+    let talk = null;                    // { key, onEnd, el, heard, cast, sides } while talking
     let aim = null;                     // hallways: what the centre cursor is on
     let blockMeshes = null;             // the player's walls and floor patches
     let unlockedAt = 0;
@@ -2032,7 +2032,8 @@ export function createRoom3d(deps) {
         });
     }
 
-    // Start talking to `key`. cast: [{ key, name, url }] for the sprites.
+    // Start talking to `key`. cast: [{ key, name, raw, url }] for the
+    // sprites (name as shown, raw the card's name).
     // Returns the keys of everyone in earshot (the target first).
     function beginTalk(key, { cast = [], onEnd = null } = {}) {
         if (talk) endTalk({ silent: true });
@@ -2052,26 +2053,14 @@ export function createRoom3d(deps) {
         el.id = 'dangan-r3d-talk';
         const main = byKey.get(key);
         const side = heard.filter(k => k !== key).map(k => byKey.get(k)).filter(c => c?.url);
+        const img = (c, cls) => `<img class="${cls}" data-key="${escapeHtml(c.key)}" data-raw="${escapeHtml(c.raw || '')}" src="${escapeHtml(c.url)}" alt="${escapeHtml(c.name)}">`;
         el.innerHTML = `<div class="dangan-r3d-talk-cast">
-                ${side.filter((_, i) => i % 2 === 0).map(c => `<img class="is-side is-left" data-key="${escapeHtml(c.key)}" src="${escapeHtml(c.url)}" alt="${escapeHtml(c.name)}">`).join('')}
-                ${main?.url ? `<img class="is-main is-speaking" data-key="${escapeHtml(key)}" src="${escapeHtml(main.url)}" alt="${escapeHtml(main.name)}">` : ''}
-                ${side.filter((_, i) => i % 2 === 1).map(c => `<img class="is-side is-right" data-key="${escapeHtml(c.key)}" src="${escapeHtml(c.url)}" alt="${escapeHtml(c.name)}">`).join('')}
+                ${side.filter((_, i) => i % 2 === 0).map(c => img(c, 'is-side is-left')).join('')}
+                ${main?.url ? img(main, 'is-main is-speaking') : ''}
+                ${side.filter((_, i) => i % 2 === 1).map(c => img(c, 'is-side is-right')).join('')}
             </div>`;
         document.body.appendChild(el);
-        // Whoever the dialogue box names steps forward.
-        const nameEl = document.getElementById('dangan-vn-name');
-        const norm = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
-        const spotlight = () => {
-            const who = norm(nameEl?.textContent);
-            if (!who || who === '—') return;
-            const imgs = [...el.querySelectorAll('img')];
-            const hit = imgs.find(i => norm(i.alt) === who) || imgs.find(i => who.includes(norm(i.alt).split(' ')[0]) && norm(i.alt));
-            if (!hit) return;
-            for (const i of imgs) i.classList.toggle('is-speaking', i === hit);
-        };
-        const observer = nameEl ? new MutationObserver(spotlight) : null;
-        observer?.observe(nameEl, { childList: true, characterData: true, subtree: true });
-        talk = { key, onEnd, el, observer, heard };
+        talk = { key, onEnd, el, heard, cast: byKey, sides: side.length };
         talkLock = true;
         layoutActors();
         document.body.classList.add('dangan-r3d-talk');
@@ -2080,12 +2069,42 @@ export function createRoom3d(deps) {
         return heard;
     }
 
+    // Whoever's line the dialogue box shows steps forward (index.js calls
+    // this with the speaker's card name). Someone out of earshot who speaks
+    // joins at the side. Nobody in the cast (the player, a narrator): the
+    // spotlight stays where it is.
+    function setTalkSpeaker(rawName) {
+        if (!talk || !rawName) return false;
+        const norm = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const who = norm(rawName);
+        const cast = [...talk.cast.values()];
+        const c = cast.find(x => norm(x.raw) === who)
+            || cast.find(x => norm(x.name) === who && who !== '???')
+            || cast.find(x => x.raw && norm(x.raw).split(' ')[0] === who.split(' ')[0]);
+        if (!c) return false;
+        const row = talk.el.querySelector('.dangan-r3d-talk-cast');
+        let hit = [...row.querySelectorAll('img')].find(i => i.dataset.key === c.key);
+        if (!hit && c.url && row) {
+            hit = document.createElement('img');
+            const left = talk.sides % 2 === 0;
+            talk.sides += 1;
+            hit.className = `is-side ${left ? 'is-left' : 'is-right'}`;
+            hit.dataset.key = c.key;
+            hit.dataset.raw = c.raw || '';
+            hit.src = c.url;
+            hit.alt = c.name || '';
+            if (left) row.prepend(hit); else row.appendChild(hit);
+        }
+        if (!hit) return false;
+        for (const i of row.querySelectorAll('img')) i.classList.toggle('is-speaking', i === hit);
+        return true;
+    }
+
     function endTalk({ silent = false } = {}) {
         if (!talk) return;
         const t = talk;
         talk = null;
         talkLock = false;
-        t.observer?.disconnect();
         t.el.remove();
         layoutActors();
         document.body.classList.remove('dangan-r3d-talk');
@@ -3199,6 +3218,7 @@ export function createRoom3d(deps) {
         spawnAtDoor,
         afterArrival,
         beginTalk,
+        setTalkSpeaker,
         endTalk,
         isTalking: () => !!talk,
         earshot,

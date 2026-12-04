@@ -2556,7 +2556,7 @@ export function createOverworldSceneController({
             return;
         }
         const display = (n) => (typeof getCharacterDisplayName === "function" ? getCharacterDisplayName(n) : n) || n;
-        const cast = [...lastMembersByKey.values()].map(x => ({ key: x.key, name: display(x.char.name), url: x.spriteUrl }));
+        const cast = [...lastMembersByKey.values()].map(x => ({ key: x.key, name: display(x.char.name), raw: x.char.name, url: x.spriteUrl }));
         const heard = room3d.beginTalk(member.key, { cast, onEnd: () => setTalkPresence(null) }) || [member.key];
         const names = heard.map(k => lastMembersByKey.get(k)?.char?.name).filter(Boolean);
         setTalkPresence(names.length ? names : [member.char.name]);

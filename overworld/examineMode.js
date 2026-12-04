@@ -62,7 +62,9 @@ function splitSentences(text) {
 // deps: {
 //   onExamine(spot): Promise — examine it (the narration plays meanwhile),
 //   onMove(spot, x, y) — a spot was dragged (in %, arrange only),
-//   playSfx?(name) — "hover" | "spot",
+//   playSfx?(name) — "hover" | "spot" | "observe" (Tab),
+//   roomLabel?() — the room's name, over "Leave the area?",
+//   onLeave?() — R, then YES: leave the room,
 //   onDismiss?() — Escape or right-click while a line is being read (ends it)
 // }
 export function createExamineMode(deps) {
@@ -83,6 +85,8 @@ export function createExamineMode(deps) {
         if (!root) return;
         document.body.classList.remove("dangan-examine-ambient");
         endNarration?.();
+        closeChoice();
+        clearRings();
         root.remove();
         top?.remove();
         root = null;
@@ -97,11 +101,110 @@ export function createExamineMode(deps) {
         document.removeEventListener("pointermove", onPointerMove, true);
     }
 
-    // Escape is only taken while it means something here.
+    const isTyping = (el) => Boolean(el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable));
+    const BLOCKING = ".popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, .dangan-grab-modal, #dangan-diorama, #dangan-gift-pick-modal";
+    const take = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+
+    // Keys, as in a 3D room: Tab rings everything you can look at or talk
+    // to, R asks to leave. Escape is only taken while it means something here.
     function onKey(e) {
-        if (e.key !== "Escape" || !isOpen()) return;
-        if (busy) { e.preventDefault(); e.stopPropagation(); deps.onDismiss?.(); return; }
-        if (arranging) { e.preventDefault(); e.stopPropagation(); toggleArrange(); }
+        if (!isOpen()) return;
+        const k = String(e.key || "").toLowerCase();
+        // Leave the area? Y / Enter = yes, N / R / Esc = no, arrows move.
+        if (choice) {
+            if (["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d"].includes(k)) {
+                take(e);
+                selectChoice(choice.sel === "yes" ? "no" : "yes");
+                return;
+            }
+            if (["y", "enter", "n", "r", "escape"].includes(k)) {
+                take(e);
+                if (!e.repeat) answerChoice(k === "y" || (k === "enter" && choice.sel === "yes"));
+            }
+            return;
+        }
+        if (k === "escape") {
+            if (busy) { take(e); deps.onDismiss?.(); return; }
+            if (arranging) { take(e); toggleArrange(); }
+            return;
+        }
+        if (k !== "tab" && k !== "r") return;
+        if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || isTyping(document.activeElement)) return;
+        const body = document.body.classList;
+        if (!body.contains("dangan-ow-scene-active") || body.contains("dangan-ow-conversation-view")) return;
+        if (busy || arranging || document.querySelector(BLOCKING)) return;
+        take(e);
+        if (e.repeat) return;
+        if (k === "tab") notice();
+        else askLeave();
+    }
+
+    // ── Tab: NOTICE ──
+    let ringsTimer = 0;
+    function clearRings() {
+        clearTimeout(ringsTimer);
+        top?.querySelector(".dangan-r3d-rings")?.remove();
+    }
+    function notice() {
+        if (!top) return;
+        clearRings();
+        deps.playSfx?.("observe");
+        const rings = document.createElement("div");
+        rings.className = "dangan-r3d-rings is-on";
+        const add = (kind, x, y) => {
+            const r = document.createElement("div");
+            r.className = `dangan-r3d-ring${kind === "person" ? " is-person" : ""}`;
+            r.style.left = `${x}px`;
+            r.style.top = `${y}px`;
+            rings.appendChild(r);
+        };
+        for (const el of document.querySelectorAll("#dangan-overworld .dangan-ow-sprite[data-key]")) {
+            if (el.style.visibility === "hidden") continue;
+            const r = el.getBoundingClientRect();
+            if (r.width) add("person", r.left + r.width / 2, r.top + r.height * 0.3);
+        }
+        for (const sp of spots) add("thing", (sp.x / 100) * window.innerWidth, (sp.y / 100) * window.innerHeight);
+        top.appendChild(rings);
+        ringsTimer = setTimeout(clearRings, 2000);
+    }
+
+    // ── R: Leave the area? ──
+    let choice = null;   // { el, sel }
+    const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    function askLeave() {
+        if (!top || choice) return;
+        const el = document.createElement("div");
+        el.className = "dangan-r3d-leave";
+        el.setAttribute("role", "dialog");
+        el.setAttribute("aria-label", "Leave the area?");
+        const opt = (a, key, label, i) => `<button type="button" data-a="${a}" style="--i:${i}"${a === "yes" ? ' class="is-sel"' : ""}><span class="dangan-r3d-leave-key">${key}</span><span class="dangan-r3d-leave-label">${label}</span></button>`;
+        el.innerHTML = `<div class="dangan-r3d-leave-q"><span class="dangan-r3d-leave-kicker">${esc(deps.roomLabel?.() || "Exit")}</span><span class="dangan-r3d-leave-title">Leave the area?</span></div>`
+            + `<div class="dangan-r3d-leave-opts">${opt("yes", "Y", "YES", 1)}${opt("no", "N", "NO", 2)}</div>`;
+        el.addEventListener("pointerover", (e) => { const b = e.target.closest("button[data-a]"); if (b) selectChoice(b.dataset.a); });
+        el.addEventListener("click", (e) => {
+            const a = e.target.closest("[data-a]")?.dataset.a;
+            if (!a) return;
+            e.stopPropagation();
+            answerChoice(a === "yes");
+        });
+        top.appendChild(el);
+        choice = { el, sel: "yes" };
+        updateReticle();
+        el.querySelector('[data-a="yes"]')?.focus({ preventScroll: true });
+    }
+    function selectChoice(a) {
+        if (!choice) return;
+        choice.sel = a;
+        for (const b of choice.el.querySelectorAll("button[data-a]")) b.classList.toggle("is-sel", b.dataset.a === a);
+    }
+    function closeChoice() {
+        choice?.el.remove();
+        choice = null;
+    }
+    function answerChoice(yes) {
+        closeChoice();
+        updateReticle();
+        if (yes) deps.onLeave?.();
     }
 
     // The spot nearest the pointer, if it's close enough.
@@ -133,7 +236,7 @@ export function createExamineMode(deps) {
 
     function updateReticle() {
         if (!reticle) return;
-        if (!pointer?.over || busy || arranging) { reticle.update({ visible: false }); return; }
+        if (!pointer?.over || busy || arranging || choice) { reticle.update({ visible: false }); return; }
         let target = null;
         if (hovered) target = { kind: "thing", id: hovered.id, label: hovered.examined ? `${hovered.label} ✓` : hovered.label };
         else if (pointer.sprite) target = { kind: "person", id: pointer.sprite.dataset.key, label: personLabel(pointer.sprite) };
@@ -141,7 +244,7 @@ export function createExamineMode(deps) {
     }
 
     async function onClick(e) {
-        if (busy || e.button !== 0 || arranging) return;
+        if (busy || e.button !== 0 || arranging || choice) return;
         const spot = spotAt(e.clientX, e.clientY);
         if (!spot) return;
         deps.playSfx?.("spot");
