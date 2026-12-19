@@ -19,8 +19,9 @@ export function extractUltimateFromNotes(notes) {
     return value !== "unknown" ? value : null;
 }
 
+// Missing names (a case with no second victim, a blank field) come out "".
 export function normalizeName(name) {
-    return name
+    return String(name ?? "")
         .toLowerCase()
         .replace(/\s+/g, " ")
         .trim();

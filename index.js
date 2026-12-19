@@ -5179,6 +5179,9 @@ function createVnModeController() {
         // belong to the room (notice, go through a door).
         const bc = document.body.classList;
         if ((bc.contains('dangan-r3d-hallway') || bc.contains('dangan-r3d-room')) && !bc.contains('dangan-r3d-talk') && !transcriptOpen) return;
+        // Exploring a flat room, the same: R leaves (it isn't regenerate) and
+        // "Leave the area?" takes Enter and the arrows.
+        if (!transcriptOpen && examineController?.ownsKeys?.()) return;
         // The 3D Talk / Gift / Tag Along menu takes arrows and Enter.
         if (document.getElementById('dangan-r3d-talkmenu')) return;
         if (transcriptOpen) {
@@ -6801,6 +6804,7 @@ function getCaseSpeakerName() {
 }
 
 function findRosterCharacter(name) {
+    if (!name) return null;
     return characters.get(normalizeName(name)) || null;
 }
 

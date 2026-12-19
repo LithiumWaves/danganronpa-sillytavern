@@ -388,6 +388,17 @@ export function createExamineMode(deps) {
         roomKey: () => roomKey,
         isBusy: () => busy,
         isArranging: () => arranging,
+        // Exploring the room (or answering "Leave the area?"): Tab, R and the
+        // prompt's keys are this layer's. The VN box (index.js) stands aside
+        // for them, as it does while exploring in 3D. While a line is being
+        // read, its keys stay the VN box's (they move the line on).
+        ownsKeys: () => {
+            if (!isOpen()) return false;
+            const body = document.body.classList;
+            if (!body.contains("dangan-ow-scene-active") || body.contains("dangan-ow-conversation-view")) return false;
+            if (choice) return true;
+            return !busy && !body.contains("dangan-vn-aside");
+        },
         toggleArrange,
         setSpots,
         showNarration,
