@@ -3,7 +3,7 @@
 import { DEFAULT_TRIAL_PROMPT_TEMPLATES } from "../core/constants.js";
 import { attachCursorSway } from "../vfx/cursorSway.js";
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
-import { beginMinigame } from "../core/skip/skipRegistry.js";
+import { beginMinigame, pushSkippable } from "../core/skip/skipRegistry.js";
 import { layoutStatement, renderStatementHtml, splitStatementIntoPhrases } from "../vfx/nsdStatementLayout.js";
 import { playRefuteSequence, preloadRefuteAssets, playVStamp, playShatterWord } from "../vfx/nsdRefute.js";
 import { playMpdTitle } from "../vfx/mpdTitle.js";
@@ -353,6 +353,11 @@ export function createTrialManager(deps) {
     let lieScanningAudio  = null;
     let lieGenerationPromise = null; // kicked off at scan start, awaited at completion
     let nsdLieLoading = false;       // true while awaiting the generated lie
+    // "In Session" is playing: the trial BGM waits for it.
+    let holdTrialBgm = false;
+    // After the trial opening, the camera keeps panning (2D: this timer)
+    // until someone speaks.
+    let idlePanTimer = 0;
     let nsdIntroPlaying = false;     // true during pre-intro + bullet intro — blocks fires
     let nsdAsidePlaying = false;     // loop-end protagonist aside: debate clock stopped
     let nsdText3d = null;            // 3D debate text layer (trial/nsdText3d.js)
@@ -2456,7 +2461,7 @@ ${historyText}
                 if (trialActive && isGroupChat()) {
                     // Resume general trial BGM after debates end; delay to let stopDebatesTrack fade out first.
                     // Re-check both guards inside the callback — chat may change before the timer fires.
-                    setTimeout(() => { if (trialActive && isGroupChat()) playTrialGeneralTrack?.(); }, 750);
+                    setTimeout(() => { if (trialActive && isGroupChat() && !holdTrialBgm) playTrialGeneralTrack?.(); }, 750);
                 }
                 if (isGroupChat() && trialActive) showPreDebateNotification();
                 if (isGroupChat() && trialActive) showContextPanel();
@@ -2467,7 +2472,7 @@ ${historyText}
                 // Only play in a group chat — trials never occur outside one.
                 // Re-check both guards inside the callback: chat may change before the timer fires.
                 if (trialActive && isGroupChat()) {
-                    setTimeout(() => { if (trialActive && isGroupChat()) playTrialGeneralTrack?.(); }, 750);
+                    setTimeout(() => { if (trialActive && isGroupChat() && !holdTrialBgm) playTrialGeneralTrack?.(); }, 750);
                 }
                 if (isGroupChat()) showPreDebateNotification();
                 if (isGroupChat()) showContextPanel();
@@ -9744,6 +9749,7 @@ RULES:
     }
 
     function endTrial() {
+        stopIdlePan();
         console.log('[Dangan][Trial] Ending trial and clearing persistent state.');
         applyStanding(false);
         persistentDebateHistory = [];
@@ -11589,6 +11595,7 @@ RULES:
     }
 
     function updateGroupChatSpeaker(speakerName) {
+        stopIdlePan();
         // Mid-debate the camera and cast belong to the debate. The VN box
         // re-rendering after an aside used to cut to the last chat speaker and,
         // for an unseated speaker, tear down and rebuild the whole 3D court
@@ -11794,12 +11801,97 @@ RULES:
     ];
     let trialOpeningToken = 0;
     let trialOpeningActive = false;
+    function stopIdlePan() {
+        clearTimeout(idlePanTimer);
+        idlePanTimer = 0;
+    }
 
-    async function playTrialOpening() {
+    // "Class Trial — In Session": the video (muted) and its sound together,
+    // full screen, before Monokuma speaks. Esc or a click skips it.
+    function playInSession(live) {
+        return new Promise((resolve) => {
+            if (!live()) return resolve();
+            holdTrialBgm = true;
+            try { stopDebatesTrack?.(); } catch { /* ignore */ }
+            const el = document.createElement('div');
+            el.id = 'dangan-insession';
+            const video = document.createElement('video');
+            video.src = getAssetUrl('InSession.mp4');
+            video.muted = true;
+            video.playsInline = true;
+            video.preload = 'auto';
+            el.appendChild(video);
+            document.body.appendChild(el);
+            const audio = new Audio(getAssetUrl('InSession.mp3'));
+            let videoDone = false, audioDone = false, finished = false;
+            let safety = 0;
+            const finish = () => {
+                if (finished) return;
+                finished = true;
+                clearTimeout(safety);
+                release();
+                try { audio.pause(); } catch { /* ignore */ }
+                el.classList.add('is-out');
+                setTimeout(() => { try { video.pause(); } catch { /* ignore */ } el.remove(); }, 320);
+                holdTrialBgm = false;
+                if (trialActive && isGroupChat()) playTrialGeneralTrack?.();
+                resolve();
+            };
+            const release = pushSkippable({ kind: 'sequence', skip: finish });
+            el.addEventListener('click', finish);
+            const check = () => { if (videoDone && audioDone) finish(); };
+            const armSafety = (sec) => {
+                clearTimeout(safety);
+                safety = setTimeout(finish, Number.isFinite(sec) && sec > 0 ? sec * 1000 + 1000 : 15000);
+            };
+            armSafety(NaN);
+            video.addEventListener('loadedmetadata', () => armSafety(Math.max(video.duration || 0, audio.duration || 0)));
+            video.addEventListener('ended', () => { videoDone = true; check(); });
+            video.addEventListener('error', () => { videoDone = true; check(); });
+            audio.addEventListener('ended', () => { audioDone = true; check(); });
+            audio.addEventListener('error', () => { audioDone = true; check(); });
+            // Start both on the same frame.
+            requestAnimationFrame(() => {
+                el.classList.add('is-in');
+                video.play().catch(() => { videoDone = true; check(); });
+                if (typeof playSfx === 'function') playSfx(audio);
+                else audio.play().catch(() => { audioDone = true; check(); });
+                // Sound off (volume 0): playSfx doesn't start it, so don't wait on it.
+                setTimeout(() => { if (audio.paused && !audioDone && audio.currentTime === 0) { audioDone = true; check(); } }, 400);
+            });
+        });
+    }
+
+    // The opening's over: the box stays empty and the camera keeps moving
+    // round the room until the first line comes in.
+    function startIdlePan(live) {
+        stopIdlePan();
+        document.body.classList.remove('dangan-mono-speaker');
+        if (gcp3d) {
+            gcp3d.orbit({ degPerSec: 12, startTarget: THRONE_ACTOR });
+            return;
+        }
+        hideMonokumaOverlay();
+        const n = gcpSlots.length;
+        if (!n) return;
+        let at = Math.round(gcpCurrentFloat);
+        const step = () => {
+            if (!live() || !trialActive) return stopIdlePan();
+            at = ((at + 1) % n + n) % n;
+            gcpScrollTo(at, { force: true });
+            idlePanTimer = setTimeout(step, 2500);
+        };
+        idlePanTimer = setTimeout(step, 1200);
+    }
+
+    async function playTrialOpening({ inSession = true } = {}) {
         const token = ++trialOpeningToken;
         const live = () => token === trialOpeningToken && trialActive;
         trialOpeningActive = true;
-        try { await runTrialOpening(live); }
+        try {
+            if (inSession) await playInSession(live);
+            await runTrialOpening(live);
+        }
         finally { if (token === trialOpeningToken) trialOpeningActive = false; }
     }
 
@@ -11854,6 +11946,7 @@ RULES:
         };
 
         beginCutscene();
+        let spoke = false;
         try {
             onBear();
             for (let i = 0; i < TRIAL_OPENING_LINES.length && live(); i++) {
@@ -11861,10 +11954,14 @@ RULES:
                 if (i === TRIAL_OPENING_LINES.length - 1) backToBear();
                 await sayLine(name, TRIAL_OPENING_LINES[i], { whole: true });
             }
+            spoke = live();
         } finally {
             clearTimeout(sweepTimer);
+            // Nobody's said anything yet: an empty box, not the last chat line.
+            if (spoke) { try { vnModeController?.blankUntilNextLine?.(); } catch { /* ignore */ } }
             endCutscene();
         }
+        if (spoke) startIdlePan(live);
     }
 
     return {

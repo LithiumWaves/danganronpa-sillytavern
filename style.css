@@ -2905,3 +2905,23 @@ body.dangan-ow-fading #dangan-minimap {
 }
 .dangan-examine-cover.on { opacity: 1; }
 .dangan-examine-cover.instant { transition: none; }
+
+/* Class Trial: "In Session" plays full screen before Monokuma's opening
+   (over the trial's loading screen). Click or Esc skips it. */
+#dangan-insession {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483647;
+    background: #000;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    cursor: pointer;
+}
+#dangan-insession.is-in { opacity: 1; }
+#dangan-insession.is-out { opacity: 0; transition-duration: 0.3s; }
+#dangan-insession video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}

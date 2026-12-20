@@ -3130,6 +3130,9 @@ function createVnModeController() {
     // The box follows the newest line (new lines show as they come in) until
     // the player reads back on purpose (◀, ArrowLeft, a transcript line).
     let followingLatest = true;
+    // An empty box until the next chat line (after the Class Trial opening):
+    // { count, sig } of the chat when it was blanked, or null.
+    let blanked = null;
     // /dgwatch on: say whenever the box's position moves back on its own.
     const vnTrace = (what, extra = {}) => {
         if (!extension_settings[extensionName]?.chatWatchEnabled) return;
@@ -4455,6 +4458,17 @@ function createVnModeController() {
             if (changed) pulseText();
             return;
         }
+        if (blanked) {
+            nameEl.textContent = '';
+            if (shownText !== '') {
+                stopTextStreaming();
+                shownText = '';
+                shownRevealed = Infinity;
+                if (textEl) { textEl.textContent = ''; textEl.classList.remove('has-action'); }
+            }
+            updateNavigationState(messages);
+            return;
+        }
         if (!messages.length) {
             nameEl.textContent = 'SYSTEM';
             renderDialogueText('No character replies available yet. Send a message and wait for a character response.');
@@ -4525,6 +4539,7 @@ function createVnModeController() {
 
     // Returns true when it moved to another bit.
     function advance() {
+        if (!aside && blanked) return false;
         if (aside) {
             if (aside.index + 1 < aside.chunks.length) { aside.index += 1; armAsideAuto(); }
             else endAside();
@@ -4565,6 +4580,7 @@ function createVnModeController() {
 
     // Returns true when it moved to another bit.
     function retreat() {
+        if (!aside && blanked) { blanked = null; renderCurrent(); return true; }
         if (aside) {
             if (aside.index === 0) return false;
             aside.index -= 1;
@@ -4644,6 +4660,7 @@ function createVnModeController() {
 
     // Opening a chat (or the box): what's there counts as read.
     function jumpToLatest() {
+        blanked = null;
         const messages = getMessageEntries();
         const latest = messages[Math.max(0, messages.length - 1)];
         // The newest reply hasn't been read through: stay where the player
@@ -4668,6 +4685,7 @@ function createVnModeController() {
 
     // A new line came in: everything before it counts as read.
     function jumpToLatestFromStart() {
+        blanked = null;
         const messages = getMessageEntries();
         messageIndex = Math.max(0, messages.length - 1);
         chunkIndex = 0;
@@ -4908,6 +4926,7 @@ function createVnModeController() {
 
         const position = Number(row.dataset.entryIndex);
         if (!Number.isInteger(position)) return;
+        blanked = null;
         messageIndex = position;
         chunkIndex = 0;
         followingLatest = position >= getMessageEntries().length - 1;
@@ -5326,6 +5345,12 @@ function createVnModeController() {
             lastObservedMessageCount = messages.length;
             lastObservedLastSignature = currentLastSignature;
             lastObservedChatScope = currentChatScope;
+            // A new line (or another chat) ends the empty box; it opens on
+            // that line from its start.
+            if (blanked && (chatScopeChanged || messages.length !== blanked.count || currentLastSignature !== blanked.sig)) {
+                blanked = null;
+                if (!chatScopeChanged && messages.length) { jumpToLatestFromStart(); return; }
+            }
             if (!messages.length) {
                 if (previousCount > 0 && !chatScopeChanged) {
                     beforeReload = { count: previousCount, onLast: messageIndex >= previousCount - 1 };
@@ -5449,6 +5474,14 @@ function createVnModeController() {
         // True once the player is on the last bit of the newest message (or
         // the box isn't showing), so a scene can follow without cutting the
         // reply short (AI-started minigames).
+        // Shows an empty box until the next chat line comes in (or the player
+        // reads back), e.g. after the Class Trial opening.
+        blankUntilNextLine() {
+            const messages = getMessageEntries();
+            blanked = { count: messages.length, sig: getMessageSignature(messages[messages.length - 1]) };
+            stopTextStreaming();
+            renderCurrent();
+        },
         // The player just sent a line: show it, and follow the reply.
         followLatest() {
             if (!vnEnabled || !host.classList.contains('active')) return;
