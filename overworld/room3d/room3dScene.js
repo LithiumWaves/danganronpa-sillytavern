@@ -90,6 +90,8 @@ const PITCH_LIMIT = 35 * Math.PI / 180;
 const DOOR_REACH_M = 4.5;
 const AIM_PERSON_M = 6;          // hallways: how far away you can point at someone
 const MEMBER_GAP_M = 0.7;
+const CROWD_MIN = 4;             // groups this big stand bunched up, not in a line
+const CROWD_GAP_M = 0.75;        // how close people in a bunch stand
 // Rooms pan a short way around their fixed view, like the game.
 // Most a room pans from its fixed view; each room's own limits are tighter
 // where panning further would show past the edge of the model.
@@ -996,6 +998,13 @@ export function createRoom3d(deps) {
                 }).catch(() => {});
             }
         }
+        // The class gathering by the red door (or the elevator): everyone
+        // without a saved spot stands in one bunch, whoever they came with.
+        const doorsHere = current.cfg.doors || [];
+        const gathering = deps.isTrialGathering?.() && doorsHere.some(d => d.kind === 'trial' || d.kind === 'elevator');
+        if (gathering) {
+            for (const a of actors.values()) if (!a.pos3d && !a.isHost) a.gid = '__gather';
+        }
         // Group spots: a saved pos3d wins, else a stable spot for this room.
         const groups = new Map();
         for (const a of actors.values()) {
@@ -1008,7 +1017,9 @@ export function createRoom3d(deps) {
         const fresh = placeGroups(current.grid, [...groups.values()], { seed: current.pin.id, view, u: current.u, mask: current.mask });
         const before = groupSpots;
         groupSpots = new Map();
-        const gatherDoor = deps.isTrialGathering?.() ? (current.cfg.doors || []).find(d => d.kind === 'trial') : null;
+        // The investigation is over: by the red door, then (through it) by the elevator.
+        const doors = current.cfg.doors || [];
+        const gatherDoor = deps.isTrialGathering?.() ? (doors.find(d => d.kind === 'trial') || doors.find(d => d.kind === 'elevator')) : null;
         const gatherTaken = [];
         for (const g of groups.values()) {
             // The investigation is over: everyone waits by the red door.
@@ -1261,12 +1272,17 @@ export function createRoom3d(deps) {
         for (const [gid, members] of byGroup) {
             const spot = groupSpots.get(gid);
             if (!spot) { members.forEach(m => { m.mesh.visible = false; }); continue; }
-            // Members stand side by side across the line of sight.
+            // Members stand side by side across the line of sight; a big
+            // group (the class gathering) stands bunched up on the floor
+            // around the spot instead, so nobody ends up inside a wall.
             const toCam = Math.atan2(camera.position.x - spot[0], camera.position.z - spot[2]);
             const rx = Math.cos(toCam), rz = -Math.sin(toCam);
+            const bunch = members.length >= CROWD_MIN ? crowdSpots(gid, spot, members.length) : null;
+            if (bunch) members.sort((a, b) => String(a.key).localeCompare(String(b.key)));
             members.forEach((m, i) => {
                 const off = (i - (members.length - 1) / 2) * MEMBER_GAP_M * current.u;
-                const x = spot[0] + rx * off, z = spot[2] + rz * off;
+                const x = bunch?.[i] ? bunch[i][0] : spot[0] + rx * off;
+                const z = bunch?.[i] ? bunch[i][2] : spot[2] + rz * off;
                 const c = nearestCell(current.grid, x, z);
                 const y = c && Math.hypot(c[0] - x, c[2] - z) < current.grid.cell * 1.5 ? c[1] : spot[1];
                 // The figure is the character's height, feet on the floor
@@ -1295,6 +1311,40 @@ export function createRoom3d(deps) {
                 if (m.mesh.material.map) m.mesh.visible = !build && m.key !== talk?.key && !m.sunk;
             });
         }
+    }
+
+    // `n` free floor cells bunched around `spot`, nearest first, each a
+    // step apart (cached: the layout runs every animated frame).
+    const crowdCache = new Map();
+    function crowdSpots(gid, spot, n) {
+        const grid = current?.grid;
+        if (!grid) return null;
+        const key = `${current.pin.id}|${gid}|${spot.map(v => v.toFixed(2)).join(',')}|${n}`;
+        if (crowdCache.has(key)) return crowdCache.get(key);
+        const u = current.u;
+        const gap = CROWD_GAP_M * u;
+        const ok = current.mask || grid.standable;
+        const near = [];
+        grid.cells.forEach((c, i) => {
+            if (ok && !ok[i]) return;
+            const d = Math.hypot(c[0] - spot[0], c[2] - spot[2]);
+            if (d <= 4 * u) near.push([d, c]);
+        });
+        near.sort((a, b) => a[0] - b[0]);
+        const picked = [];
+        for (const [, c] of near) {
+            if (picked.length >= n) break;
+            if (picked.every(p => Math.hypot(p[0] - c[0], p[2] - c[2]) >= gap)) picked.push(c);
+        }
+        // Not enough room: the rest squeeze in on the closest cells.
+        for (const [, c] of near) {
+            if (picked.length >= n) break;
+            if (!picked.includes(c)) picked.push(c);
+        }
+        const out = picked.length ? picked.map(c => [c[0], c[1], c[2]]) : null;
+        if (crowdCache.size > 64) crowdCache.clear();
+        crowdCache.set(key, out);
+        return out;
     }
 
     function faceCamera() {
