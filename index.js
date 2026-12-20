@@ -4485,6 +4485,8 @@ function createVnModeController() {
         }
 
         chunkIndex = Math.max(0, Math.min(chunkIndex, chunks.length - 1));
+        // Markers wait for the bit they're in (Truth Bullets): look again.
+        queueMicrotask(() => { try { onMessagesRead?.(readThroughChatIndex); } catch (e) { console.warn('[Dangan][VN] read hook failed:', e); } });
         // Reached the new reply's last bit by reading: it's read now.
         if (unreadReplyIdentity && chunkIndex >= chunks.length - 1 && replyIdentity(entry) === unreadReplyIdentity) unreadReplyIdentity = null;
         nameEl.textContent = maskedName;
@@ -5472,12 +5474,34 @@ function createVnModeController() {
         isMessageRead(chatIdx) {
             if (!vnEnabled || !host.classList.contains('active')) return true;
             const body = document.body.classList;
-            if (body.contains('dangan-ow-scene-active') && !body.contains('dangan-legacy-explore-composer')) return true;
+            // Exploring hides the box, except while talking to someone in 3D.
+            if (body.contains('dangan-ow-scene-active') && !body.contains('dangan-legacy-explore-composer') && !body.contains('dangan-r3d-talk')) return true;
             if (!getContextMessages().length) return true;
             if (!Number.isInteger(chatIdx)) return true;
             return chatIdx <= readThroughChatIndex;
         },
-        // Called with the read-through chat index whenever it moves forward.
+        // True once the box has shown the part of chat message `chatIdx` that
+        // `rawPrefix` (its text up to some point, e.g. a marker) ends in: the
+        // player is on that bit or past it. Also true when the message is
+        // read through or the box isn't showing chat lines.
+        reachedInMessage(chatIdx, rawPrefix) {
+            if (this.isMessageRead(chatIdx)) return true;
+            const messages = getMessageEntries();
+            if (!messages.length) return false;
+            const entry = messages[Math.min(messageIndex, messages.length - 1)];
+            if (chatIndexOfEntry(entry) !== chatIdx) return false;
+            const clean = stripV3CMarkersFromText(entry.text).replace(/\s+/g, ' ').trim();
+            const chunks = splitIntoChunks(clean);
+            let cursor = 0;
+            for (let k = 0; k <= Math.min(chunkIndex, chunks.length - 1); k++) {
+                const at = clean.indexOf(chunks[k], cursor);
+                cursor = (at < 0 ? cursor : at) + chunks[k].length;
+            }
+            const target = stripV3CMarkersFromText(toPlainText(rawPrefix)).replace(/\s+/g, ' ').trim().length;
+            return target <= cursor;
+        },
+        // Called with the read-through chat index whenever it moves forward,
+        // and as the box moves through a message's bits.
         setOnMessagesRead(fn) {
             onMessagesRead = typeof fn === 'function' ? fn : null;
         },
@@ -6272,7 +6296,31 @@ function checkInvestigationEvidence(before, after) {
     if (!investigationUnderway || investigationClock?.mode !== "bullets") return;
     if (!after?.discovered || !isCaseOpen(after)) return;
     if (!allPlanCluesFound(after) || (before && allPlanCluesFound(before))) return;
+    // The last piece is in: the music turns dramatic until Monokuma calls time.
+    playLastEvidenceMood();
     queueInvestigationConclusion("bullets");
+}
+
+function playLastEvidenceMood() {
+    if (!(getMonopadSetting("dramaticTracks") || []).length) return;
+    playTrackFromSetting("dramaticTracks");
+    try { dynamicSongsController?.holdManual?.(); } catch { /* ignore */ }
+}
+
+// The player has read the newest chat line through and clicked past it (or
+// the box isn't showing chat lines), and no Truth Bullet pop-up is up.
+function isLatestLineReadThrough() {
+    if (document.querySelector("#truth-obtained-overlay.show")) return false;
+    const chat = window.SillyTavern?.getContext?.()?.chat;
+    if (!Array.isArray(chat)) return true;
+    for (let i = chat.length - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (!m || m.is_system || !String(m.mes || "").trim()) continue;
+        // The player's own line needs no reading.
+        if (m.is_user) return true;
+        return vnModeController?.isMessageRead?.(i) ?? true;
+    }
+    return true;
 }
 
 function queueInvestigationConclusion(reason) {
@@ -6280,7 +6328,9 @@ function queueInvestigationConclusion(reason) {
     const poll = () => {
         investigationConclusionTimer = null;
         if (!investigationUnderway || isClassTrialActive()) return;
-        if (isGameBusyForInvestigation()) {
+        // Monokuma waits until what was just said (the reply, or the line in
+        // the box) has been read and clicked past.
+        if (isGameBusyForInvestigation() || !isLatestLineReadThrough()) {
             investigationConclusionTimer = setTimeout(poll, 500);
             return;
         }
@@ -12412,6 +12462,17 @@ const deferredReadMarkers = new Map(); // `${chatId}:${mesId}` → { chatId, mes
 // Set by the V3C observer: applies one deferred message's markers.
 let flushReadGatedMarkers = null;
 
+// Where the Truth Bullet marker titled `title` starts in a message's raw
+// text, or -1.
+const TRUTH_MARKER_REGEX = /V3C\|\s*TB\s*:/;
+function truthMarkerIndexIn(mes, title) {
+    const want = String(title || "").trim().toLowerCase();
+    for (const m of String(mes || "").matchAll(/V3C\|\s*TB\s*:\s*([^|\n\r]+)/g)) {
+        if (String(m[1] || "").replace(/[*_`~]+$/g, "").trim().toLowerCase() === want) return m.index;
+    }
+    return -1;
+}
+
 function hasReadGatedMarkers(rawText) {
     return READ_GATED_MARKER_REGEX.test(String(rawText || ""));
 }
@@ -12448,7 +12509,22 @@ function flushDeferredReadMarkers() {
             continue;
         }
         const pending = generationInProgress && item.mesId === chat.length - 1;
-        if (pending || !(vnModeController?.isMessageRead?.(item.mesId) ?? true)) continue;
+        if (pending) continue;
+        if (!(vnModeController?.isMessageRead?.(item.mesId) ?? true)) {
+            // Not read through yet: the Truth Bullets whose bit the box has
+            // shown come up now; the rest (and trust changes) keep waiting.
+            const reached = (title) => {
+                const at = truthMarkerIndexIn(mes, title);
+                return at >= 0 && (vnModeController?.reachedInMessage?.(item.mesId, mes.slice(0, at)) ?? true);
+            };
+            if (!TRUTH_MARKER_REGEX.test(mes)) continue;
+            try {
+                flushReadGatedMarkers({ chatId, mesId: item.mesId, message, pending: false, rawText: item.rawText, options: { truthOnly: true, isTruthReached: reached } });
+            } catch (e) {
+                console.warn("[Dangan] applying reached Truth Bullets failed:", e);
+            }
+            continue;
+        }
         deferredReadMarkers.delete(key);
         try {
             flushReadGatedMarkers({ chatId, mesId: item.mesId, message, pending: false, rawText: item.rawText });
@@ -12464,7 +12540,11 @@ function onGenerationFinished() {
     try { onAiMinigameReplyFinished(); } catch (e) { console.warn("[Dangan][AI minigame] finish failed:", e); }
     try { onGiftNoteGenerationFinished(); } catch (e) { console.warn("[Dangan][Gift note] finish failed:", e); }
     // Markers held back while the message streamed (School Regulations) apply now.
-    setTimeout(() => { try { rescanV3CMessages?.(); } catch (e) { console.warn("[Dangan] rescan failed:", e); } }, 0);
+    setTimeout(() => {
+        try { rescanV3CMessages?.(); } catch (e) { console.warn("[Dangan] rescan failed:", e); }
+        // Truth Bullets in bits the player already reached while it streamed.
+        try { flushDeferredReadMarkers(); } catch (e) { console.warn("[Dangan] read markers flush failed:", e); }
+    }, 0);
     const ctx = window.SillyTavern?.getContext?.();
     const chatId = String(ctx?.getCurrentChatId?.() ?? ctx?.chatId ?? "");
     if (!chatId || !Array.isArray(ctx?.chat)) return;
@@ -12484,12 +12564,15 @@ function startV3CObserver() {
 
     // Truth Bullets and Social trust markers: these wait until the player
     // has read the message through in the VN box (see flushDeferredReadMarkers).
-    function applyReadGatedMarkers(rawText, ledgerRef, fx, skipApplied) {
+    // truthOnly: just the Truth Bullets the player has reached
+    // (isTruthReached(title)); trust markers wait for the whole message.
+    function applyReadGatedMarkers(rawText, ledgerRef, fx, skipApplied, { truthOnly = false, isTruthReached = null } = {}) {
         // ---- Truth Bullets ----
         for (const match of rawText.matchAll(TB_REGEX)) {
             const title = match[1]?.trim();
             const description = match[2]?.trim() || "";
             if (!title) continue;
+            if (isTruthReached && !isTruthReached(title)) continue;
 
             const signature = `${title}||${description}`;
             if (processedTruthSignatures.has(signature)) continue;
@@ -12502,6 +12585,7 @@ function startV3CObserver() {
                 if (bullet) pinBulletToRoom(bullet);
             }
         }
+        if (truthOnly) return;
 
 // ---- Social Trust UP ----
 for (const regex of [SOCIAL_REGEX, SOCIAL_UP_REGEX]) {
@@ -12800,7 +12884,7 @@ function processAllMessages() {
         const skipApplied = (kind, key) => alreadyApplied.has(`${kind}|${key}`);
         const fx = emptyEffects();
         const totalsBefore = rewards?.getRewardTotals?.();
-        applyReadGatedMarkers(ref.rawText, ledgerRef, fx, skipApplied);
+        applyReadGatedMarkers(ref.rawText, ledgerRef, fx, skipApplied, ref.options || {});
         recordMessageEffects(ledgerRef, fx, totalsBefore);
     };
 
