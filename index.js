@@ -74,6 +74,7 @@ import { AI_MINIGAME_PROMPT_KEY, MINIGAME_RESULT_PROMPT_KEY, AI_MINIGAMES, parse
 import { TRUST_LEVELS_PROMPT_KEY, buildTrustLevelsPrompt } from "./core/prompts/trustLevelsPrompt.js";
 import { createEffectLedger, emptyEffects, hasEffects, messageIdentity } from "./core/ledger/effectLedger.js";
 import { createMonokumaAnnouncementController, parseMonokumaAnnouncementMarkers } from "./monokuma/announcementController.js";
+import { parseVoteReply } from "./trial/voteParse.js";
 import { createClassTrialMenuController } from "./trial/menu/classTrialMenu.js";
 import { createTrialManager, TrialPhases } from "./trial/trialManager.js";
 import { normalizeCourtroom3dSettings } from "./trial/courtroom3d.js";
@@ -20786,28 +20787,14 @@ STATEMENT: <third statement>${aiMinigameFocusBlock(focus)}`;
             const prompt = `[Class Trial – Voting Time]${contextBlock}\nStudents casting votes: ${npcs.join(', ')}\nCandidates for blackened: ${candidates}\n\nBased on the evidence, each student casts exactly one vote. List every student's vote:\n${npcs.map(n => `${n}:`).join('\n')}\n`;
 
             try {
-                const raw = await generateTrialDialogue(prompt, {
-                    maxTokens: 400,
-                    temperature: 0.8,
-                    stop: ['\n\n\n', '---'],
-                });
-                const tally = {};
-                for (const line of raw.split('\n')) {
-                    const m = line.match(/^([^:]+):\s*(.+)/);
-                    if (!m) continue;
-                    const voter    = m[1].trim();
-                    const votedRaw = m[2].trim().replace(/["""'']/g, '').split(/[,.(]/)[0].trim();
-                    // Only count lines where the voter is an NPC
-                    const isNpc = npcs.some(n =>
-                        n.toLowerCase() === voter.toLowerCase() ||
-                        voter.toLowerCase().includes(n.toLowerCase()));
-                    if (!isNpc) continue;
-                    const found = livingNames.find(n =>
-                        n.toLowerCase() === votedRaw.toLowerCase() ||
-                        votedRaw.toLowerCase().includes(n.toLowerCase()) ||
-                        n.toLowerCase().includes(votedRaw.toLowerCase()));
-                    if (found) tally[found] = (tally[found] || 0) + 1;
-                }
+                // The main API's generateRaw takes the reply length as
+                // responseLength (max_tokens alone falls back to the preset's,
+                // which can cut the list short).
+                const raw = isOpenRouterGenerationEnabled()
+                    ? await generateTrialDialogue(prompt, { maxTokens: 800, temperature: 0.8, stop: ['\n\n\n', '---'] })
+                    : await generateTrialDialogueWithMainApi(prompt, { maxTokens: 800, responseLength: 800, temperature: 0.8, stop: ['\n\n\n', '---'] });
+                const { tally, voted } = parseVoteReply(raw, npcs, livingNames);
+                console.log(`[VotingScreen] ${voted.size}/${npcs.length} votes read from the reply.`, voted.size < npcs.length ? { raw } : '');
                 return tally;
             } catch (e) {
                 console.warn('[VotingScreen] generateVotes failed:', e);

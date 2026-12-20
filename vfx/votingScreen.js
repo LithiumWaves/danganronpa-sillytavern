@@ -546,8 +546,26 @@ export function createVotingScreenController({
         const votes    = Object.assign({}, npcVotes);
         if (playerVote) votes[playerVote] = (votes[playerVote] || 0) + 1;
 
+        // Classmates whose vote couldn't be read from the AI's reply (or the
+        // whole reply failed) go with the room: the most-voted so far, else
+        // your pick. The vote always happens.
+        const npcCount  = livingNames.filter(n => n !== playerName).length;
+        const npcCast   = Object.values(npcVotes || {}).reduce((a, b) => a + b, 0);
+        const missing   = Math.max(0, npcCount - npcCast);
+        if (missing > 0) {
+            let lead = playerVote || null, leadCount = 0;
+            for (const [name, cnt] of Object.entries(votes)) {
+                if (cnt > leadCount || (cnt === leadCount && name === playerVote)) { lead = name; leadCount = cnt; }
+            }
+            lead = lead || livingNames[0] || null;
+            if (lead) {
+                votes[lead] = (votes[lead] || 0) + missing;
+                console.warn(`[VotingScreen] ${missing} vote(s) missing from the AI's reply; they go to ${lead}.`);
+            }
+        }
+
         const totalVotes = Object.values(votes).reduce((a, b) => a + b, 0);
-        if (totalVotes <= 1) {
+        if (totalVotes < 1) {
             await showVoteErrorScreen();
             destroy();
             return { guess: null, votes: {}, error: true };
