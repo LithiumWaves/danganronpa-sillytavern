@@ -3126,6 +3126,14 @@ function createVnModeController() {
     // The chat was emptied while it reloads: how many lines it had, and
     // whether the box was on the last one, so the reload can pick up there.
     let beforeReload = null;
+    // The box follows the newest line (new lines show as they come in) until
+    // the player reads back on purpose (◀, ArrowLeft, a transcript line).
+    let followingLatest = true;
+    // /dgwatch on: say whenever the box's position moves back on its own.
+    const vnTrace = (what, extra = {}) => {
+        if (!extension_settings[extensionName]?.chatWatchEnabled) return;
+        console.log(`[Dangan][VN] ${what}`, { messageIndex, chunkIndex, followingLatest, ...extra });
+    };
     let streamingEnabled = true;
     let streamTimerId = null;
     let streamToken = 0;
@@ -4453,7 +4461,9 @@ function createVnModeController() {
             return;
         }
 
-        messageIndex = Math.max(0, Math.min(messageIndex, messages.length - 1));
+        const clamped = Math.max(0, Math.min(messageIndex, messages.length - 1));
+        if (clamped < messageIndex) vnTrace('clamped back', { from: messageIndex, to: clamped, count: messages.length });
+        messageIndex = clamped;
 
         const entry = messages[messageIndex];
         shownEntryIdentity = `${entry?.name || ''}::${entry?.text || ''}`;
@@ -4544,6 +4554,7 @@ function createVnModeController() {
             messageIndex = Math.min(messages.length - 1, messageIndex + 1);
             chunkIndex = 0;
         }
+        if (messageIndex >= messages.length - 1) followingLatest = true;
 
         renderCurrent();
         return true;
@@ -4571,6 +4582,7 @@ function createVnModeController() {
             chunkIndex -= 1;
         } else if (messageIndex > 0) {
             messageIndex -= 1;
+            followingLatest = false;
             const previousEntry = messages[messageIndex];
             const previousChunks = splitIntoChunks(stripV3CMarkersFromText(previousEntry.text));
             chunkIndex = Math.max(0, previousChunks.length - 1);
@@ -4600,6 +4612,7 @@ function createVnModeController() {
         const identity = (m) => `${m?.name || ''}::${m?.text || ''}`;
         for (let i = Math.min(messageIndex, messages.length - 1); i >= 0; i--) {
             if (identity(messages[i]) === shownEntryIdentity) {
+                if (i < messageIndex) vnTrace('followed the shown line back', { from: messageIndex, to: i, count: messages.length });
                 messageIndex = i;
                 return;
             }
@@ -4632,6 +4645,7 @@ function createVnModeController() {
         const latest = messages[Math.max(0, messages.length - 1)];
         // The newest reply hasn't been read through: stay where the player
         // is in it (its first bit if they were elsewhere), never its end.
+        followingLatest = true;
         if (latest && unreadReplyIdentity && replyIdentity(latest) === unreadReplyIdentity) {
             const wasOnIt = replyIdentity(messages[messageIndex]) === unreadReplyIdentity
                 || shownEntryIdentity.startsWith(unreadReplyIdentity);
@@ -4654,6 +4668,7 @@ function createVnModeController() {
         const messages = getMessageEntries();
         messageIndex = Math.max(0, messages.length - 1);
         chunkIndex = 0;
+        followingLatest = true;
         unreadReplyIdentity = replyIdentity(messages[messageIndex]) || null;
         const idx = chatIndexOfEntry(messages[messageIndex]);
         if (Number.isInteger(idx)) markReadThrough(idx - 1);
@@ -4892,6 +4907,7 @@ function createVnModeController() {
         if (!Number.isInteger(position)) return;
         messageIndex = position;
         chunkIndex = 0;
+        followingLatest = position >= getMessageEntries().length - 1;
         setTranscriptOpen(false);
         renderCurrent();
         playSfx(sfx.message_move);
@@ -5235,7 +5251,9 @@ function createVnModeController() {
 
         if (event.key === 'ArrowRight' || event.key === ' ' || event.key === 'Enter') {
             stepForward();
-        } else if (event.key === 'ArrowLeft' || event.key === 'Backspace') {
+        } else if (event.key === 'ArrowLeft') {
+            // Not Backspace: it's a typing key, and with the typing bar
+            // unfocused it walked the box back a line per press.
             stepBack();
         } else if ((event.key === 'r' || event.key === 'R') && !event.ctrlKey && !event.metaKey && !event.altKey) {
             // Talking in a 3D room, R ends the conversation (the room's own
@@ -5330,7 +5348,10 @@ function createVnModeController() {
                 }
                 return;
             }
-            const wasOnLastMessage = messageIndex >= Math.max(0, previousCount - 1);
+            const wasOnLastMessage = followingLatest || messageIndex >= Math.max(0, previousCount - 1);
+            if (hadMessageCountChange && messages.length > previousCount && !wasOnLastMessage) {
+                vnTrace('new line not followed (reading back)', { previousCount, count: messages.length });
+            }
             const previousLastText = previousLastSignature.split('::').slice(2).join('::');
             const lastText = messages[maxIndex]?.text || '';
 
@@ -5425,6 +5446,17 @@ function createVnModeController() {
         // True once the player is on the last bit of the newest message (or
         // the box isn't showing), so a scene can follow without cutting the
         // reply short (AI-started minigames).
+        // The player just sent a line: show it, and follow the reply.
+        followLatest() {
+            if (!vnEnabled || !host.classList.contains('active')) return;
+            const messages = getMessageEntries();
+            if (!messages.length) return;
+            if (messageIndex < messages.length - 1 || !followingLatest) vnTrace('send brought the box back', { count: messages.length });
+            jumpToLatestFromStart();
+            lastObservedMessageCount = messages.length;
+            lastObservedLastSignature = getMessageSignature(messages[messages.length - 1]);
+            lastObservedChatScope = getChatScopeSignature();
+        },
         isReadToEnd() {
             if (!vnEnabled || !host.classList.contains('active')) return true;
             if (aside) return false;
@@ -17214,6 +17246,11 @@ jQuery(async () => {
             const chat = window.SillyTavern?.getContext?.()?.chat;
             const msg = Array.isArray(chat) ? (chat[mesId] ?? chat[chat.length - 1]) : null;
             if (msg?.is_user) playerInsetController?.onUserMessage(msg.mes);
+            // Whatever the box was showing, the player's own line comes up
+            // and the reply follows it.
+            if (msg?.is_user && getMonopadSetting("vnModeEnabled")) {
+                try { vnModeController?.followLatest?.(); } catch (e) { console.warn("[Dangan][VN] follow latest failed:", e); }
+            }
         });
         eventSource.on(event_types.CHAT_CHANGED, () => {
             // Prome's settings may have changed (or loaded) since.
