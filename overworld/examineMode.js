@@ -147,6 +147,8 @@ export function createExamineMode(deps) {
     }
     function notice() {
         if (!top) return;
+        // Once per showing: Tab again only once the rings have gone.
+        if (top.querySelector(".dangan-r3d-rings")) return;
         clearRings();
         deps.playSfx?.("observe");
         const rings = document.createElement("div");

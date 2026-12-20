@@ -35,6 +35,7 @@ const LABEL_OVERRIDES = {
     scrumleft: "Scrum Debate Left",
     scrumright: "Scrum Debate Right",
     argumentarmament: "Argument Armament",
+    corpse: "Corpse (lies where they died)",
 };
 
 const OVERLAY_ID = "monopad-sprite-overlay";

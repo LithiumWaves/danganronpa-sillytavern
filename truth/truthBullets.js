@@ -667,9 +667,24 @@ function queueTruthBulletAnimation(title) {
 }
 
 
+let truthBulletWaitTimer = null;
+
 function runTruthBulletQueue() {
     if (truthBulletAnimating) return;
     if (!truthBulletQueue.length) return;
+    // Another full-screen banner is up (Investigation Start): wait for it to
+    // go instead of playing on top of it.
+    let held = false;
+    try { held = Boolean(deps.isTruthBulletPopupHeld?.()); } catch { held = false; }
+    if (held) {
+        if (!truthBulletWaitTimer) {
+            truthBulletWaitTimer = setTimeout(() => {
+                truthBulletWaitTimer = null;
+                runTruthBulletQueue();
+            }, 200);
+        }
+        return;
+    }
 
     truthBulletAnimating = true;
 

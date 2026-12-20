@@ -83,7 +83,8 @@ const SHADOW_LEN = 0.45;          // shadow length, as a share of their height
 const SHADOW_SKEW = 0.55;         // rad off straight away from the camera
 const HOST_SINK_MS = 380;
 const ARRIVE_NEAR_M = 2.4;       // called-in people stand this far in front of you
-const ROOM_ARRIVE_M = 5;         // in a room, this far in front of its camera
+const ROOM_ARRIVE_M = 5;
+const CORPSE_LEN_M = 1.8;        // a corpse sprite's width in the room         // in a room, this far in front of its camera
 const ROOM_PITCH = -0.08;        // and nearly level
 const PITCH_LIMIT = 35 * Math.PI / 180;
 const DOOR_REACH_M = 4.5;
@@ -228,6 +229,10 @@ export function createRoom3d(deps) {
     const actors = new Map();
     let groupSpots = new Map();         // gid -> [x, y, z]
     let lastActorSig = '';
+    // Bodies lying in the room (a victim's corpse sprite): key -> { mesh,
+    // url, aspect, spot }. Scenery: no click proxy, never in a talk.
+    const corpses = new Map();
+    const corpseSpots = new Map();      // `${pinId}|${key}` -> [x, y, z], so a body stays put
     const viewListeners = new Set();     // examine mode, while open
     // Examine spots (rooms): [{ id, label, examined, point: [x, y, z] }],
     // pinned to the model; hovered and clicked with the room's cursor.
@@ -310,6 +315,8 @@ export function createRoom3d(deps) {
         document.removeEventListener('visibilitychange', wake);
         for (const a of actors.values()) { a.mesh?.material?.dispose(); a.shadow?.material?.dispose(); }
         actors.clear();
+        for (const c of corpses.values()) c.mesh?.material?.dispose();
+        corpses.clear();
         disposeBlockMeshes(blockMeshes);
         blockMeshes = null;
         lastActorSig = '';
@@ -1018,6 +1025,69 @@ export function createRoom3d(deps) {
         wake();
     }
 
+    // list: [{ key, url }]: the bodies lying in this room.
+    function setCorpses(list) {
+        if (!isActive() || !castGroup) return;
+        const want = new Map((Array.isArray(list) ? list : []).filter(c => c?.key && c.url).map(c => [c.key, c]));
+        for (const [k, c] of corpses) {
+            if (want.has(k) && c.pinId === current.pin.id) continue;
+            castGroup.remove(c.mesh);
+            c.mesh.material.dispose();
+            corpses.delete(k);
+        }
+        for (const [k, w] of want) {
+            let c = corpses.get(k);
+            if (!c) {
+                const mat = new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.5, depthWrite: true, side: THREE.DoubleSide });
+                const mesh = new THREE.Mesh(planeGeo, mat);
+                mesh.visible = false;
+                castGroup.add(mesh);
+                c = { key: k, mesh, aspect: 2, pinId: current.pin.id, url: null };
+                corpses.set(k, c);
+            }
+            if (c.url !== w.url) {
+                c.url = w.url;
+                const url = w.url;
+                loadTexture(THREE, renderer, url).then((tex) => {
+                    if (disposed || c.url !== url || !corpses.has(k)) return;
+                    c.mesh.material.map = tex;
+                    c.mesh.material.needsUpdate = true;
+                    const img = tex.image;
+                    if (img?.width && img?.height) c.aspect = img.width / img.height;
+                    layoutCorpses();
+                    wake();
+                }).catch(() => {});
+            }
+        }
+        layoutCorpses();
+        wake();
+    }
+
+    function layoutCorpses() {
+        if (!current?.grid) return;
+        const u = current.u;
+        let i = 0;
+        for (const c of corpses.values()) {
+            const memo = `${current.pin.id}|${c.key}`;
+            let spot = corpseSpots.get(memo);
+            if (!spot) {
+                const view = current.hallway ? null : { pos: camera.position.toArray(), yaw: baseYaw, fovDeg: FOV, aspect: camera.aspect || 16 / 9 };
+                const taken = [...groupSpots.values()].map(p => ({ gid: `taken:${p.join(',')}`, size: 1, fixed: [p[0], p[2]] }));
+                const placed = placeGroups(current.grid, [...taken, { gid: c.key, size: 1, fixed: null }], { seed: `${current.pin.id}|corpse|${i}`, view, u, mask: current.mask });
+                spot = placed.get(c.key) || null;
+                if (spot) corpseSpots.set(memo, spot);
+            }
+            i += 1;
+            if (!spot || !c.mesh.material.map) { c.mesh.visible = false; continue; }
+            // About a body's length across, lying on the floor.
+            const w = CORPSE_LEN_M * u * store().charScale;
+            const h = w / Math.max(0.2, c.aspect || 2);
+            c.mesh.scale.set(w, h, 1);
+            c.mesh.position.set(spot[0], spot[1] + 0.01 * u, spot[2]);
+            c.mesh.visible = !build;
+        }
+    }
+
     function dropActor(k, a) {
         castGroup.remove(a.mesh); a.mesh.material.dispose();
         if (a.shadow) { castGroup.remove(a.shadow); a.shadow.material.dispose(); }
@@ -1228,6 +1298,9 @@ export function createRoom3d(deps) {
     }
 
     function faceCamera() {
+        for (const c of corpses.values()) {
+            c.mesh.rotation.set(0, Math.atan2(camera.position.x - c.mesh.position.x, camera.position.z - c.mesh.position.z), 0);
+        }
         for (const a of actors.values()) {
             a.mesh.rotation.set(0, Math.atan2(camera.position.x - a.mesh.position.x, camera.position.z - a.mesh.position.z), 0);
             layShadow(a);
@@ -1347,6 +1420,7 @@ export function createRoom3d(deps) {
         stepBuild(now);
         if (actorsAnimating()) layoutActors(now);
         if (reapActors()) layoutActors(now);
+        if (corpses.size) layoutCorpses();
         applyCamera();
         faceCamera();
         if (!perf?.skipDraw) renderer.render(scene, camera);
@@ -2592,6 +2666,8 @@ export function createRoom3d(deps) {
     // ── NOTICE: rings on everything you can look at ──────────────────────
     function notice() {
         if (!current || current.hallway) return;
+        // Once per showing: Tab again only once the rings have gone.
+        if (performance.now() < noticeUntil) return;
         deps.playSfx?.('observe');
         noticeUntil = performance.now() + NOTICE_MS;
         wake();
@@ -3287,6 +3363,7 @@ export function createRoom3d(deps) {
         isHallway: () => !!current?.hallway,
         activePinId: () => current?.pin?.id || null,
         setActors,
+        setCorpses,
         setFrozen,
         setAsideHold,
         sinkActors,

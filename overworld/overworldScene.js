@@ -143,6 +143,7 @@ export function createOverworldSceneController({
     onRoomShown, // optional — ({ roomId, is3d }) => void; after each render settles the room (2D examine follows it)
     getRoutines, // optional — () => { [name]: { day: [roomId], night: [roomId] } }; weights the shuffle
     getTimeOfDay, // optional — () => "day" | "night"
+    getCorpsesInRoom, // optional — async (roomId) => [{ key, name, url }]; bodies lying in this room
 }) {
     function playOwSfx(key) {
         if (!playSfx) return;
@@ -1576,7 +1577,7 @@ export function createOverworldSceneController({
         // it. getSpriteUrl falls back to neutral if the label has no sprite.
         // Class-trial-only poses are excluded from the random pool (and any
         // previously-saved expression matching them is re-picked).
-        const OW_EXCLUDED_EXPRESSIONS = new Set(["mugshot", "interjection", "argumentarmament"]);
+        const OW_EXCLUDED_EXPRESSIONS = new Set(["mugshot", "interjection", "argumentarmament", "corpse"]);
         let expressionDirty = false;
         const resolved = await Promise.all(groupList.map(async ([gid, members]) => {
             const sprites = await Promise.all(members.map(async (m) => {
@@ -1818,6 +1819,28 @@ export function createOverworldSceneController({
             }
         }
 
+        // The bodies lying here (a victim's corpse sprite): scenery, never
+        // something to click or talk to.
+        const corpses = await Promise.resolve(getCorpsesInRoom?.(playerRoom)).catch(() => []) || [];
+        if (myToken !== renderToken) return;
+        if (!is3d && corpses.length) {
+            const layer = document.createElement("div");
+            layer.className = "dangan-ow-corpses";
+            corpses.forEach((c, i) => {
+                const img = document.createElement("img");
+                img.className = "dangan-ow-corpse";
+                img.src = c.url;
+                img.alt = "";
+                img.draggable = false;
+                img.style.setProperty("--corpse-i", String(i));
+                img.addEventListener("error", () => img.remove());
+                layer.appendChild(img);
+            });
+            // In front of the people (lower on screen, drawn over their feet).
+            if (groupStrip?.parentNode === root) groupStrip.after(layer);
+            else root.prepend(layer);
+        }
+
         const liveRoot = getDomRoot();
         if (liveRoot) liveRoot.replaceWith(root);
         else document.body.appendChild(root);
@@ -1836,6 +1859,8 @@ export function createOverworldSceneController({
                 // How far into rising on stage a host is (null: already up).
                 enterMs: m.isHost ? getHostEntranceElapsed?.(m.char.name) ?? null : null,
             }))));
+            // After the people, so a body's spot keeps clear of where they stand.
+            try { room3d.setCorpses?.(corpses); } catch (e) { console.warn("[Dangan][Overworld] corpses failed:", e); }
         }
         if (editMode) mountEditOverlay();
         if (groupStrip && !is3d) {

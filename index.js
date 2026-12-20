@@ -6453,13 +6453,16 @@ function getCaseFile() {
 function setCaseFile(caseFile) {
     const before = getCaseFile();
     const wasExaminable = Boolean(before?.discovered);
+    const corpseSig = (cf) => (cf?.status === CASE_STATUS.COMMITTED ? `${cf.body?.roomId}|${cf.secondVictim?.body?.roomId || ""}|${cf.discovered}` : "");
+    const corpsesBefore = corpseSig(before);
     extension_settings[extensionName] ||= {};
     extension_settings[extensionName].caseFile = caseFile ? normalizeCaseFile(caseFile) : null;
     saveSettingsDebounced();
     refreshPhaseHud();
     try { checkInvestigationEvidence(before, getCaseFile()); } catch (e) { console.warn("[Dangan][Investigation] evidence check failed:", e); }
     // The overworld's EXAMINE button comes and goes with the found body.
-    if (wasExaminable !== Boolean(caseFile?.discovered)) {
+    // So do the bodies lying in their rooms.
+    if (wasExaminable !== Boolean(caseFile?.discovered) || corpsesBefore !== corpseSig(getCaseFile())) {
         try { overworldSceneController?.render?.(); } catch { /* not built yet */ }
     }
 }
@@ -6498,6 +6501,23 @@ function listCaseCast() {
         .filter((c) => c?.name && !c.dead && !c.missing && !c.isPlayer && !isHostCharacter(c.name))
         .filter((c) => normalizeName(c.name) !== player)
         .map((c) => ({ name: c.name, ultimate: c.ultimate || "" }));
+}
+
+// The cast the case editor offers and checks against: the living, plus the
+// current case's victims once the murder has happened (they're dead by then,
+// but the case still names them).
+function listCaseEditCast() {
+    const cast = listCaseCast();
+    const caseFile = getCaseFile();
+    if (!caseFile || caseFile.status !== CASE_STATUS.COMMITTED) return cast;
+    const have = new Set(cast.map((c) => normalizeName(c.name)));
+    for (const name of [caseFile.victim, getSecondVictim(caseFile)?.name]) {
+        if (!name || have.has(normalizeName(name))) continue;
+        const c = findRosterCharacter(name);
+        cast.push({ name: c?.name || name, ultimate: c?.ultimate || "" });
+        have.add(normalizeName(name));
+    }
+    return cast;
 }
 
 // Rooms on this save's map that are open right now.
@@ -8216,7 +8236,7 @@ function openCaseFileEditorFromMonopad() {
         getCaseFile,
         isRevealed: () => Boolean(root().caseFileRevealed),
         setRevealed: (on) => { root().caseFileRevealed = Boolean(on); saveSettingsDebounced(); },
-        getCast: listCaseCast,
+        getCast: listCaseEditCast,
         getRooms: listCaseRooms,
         confirm: (opts) => confirmOutsideMonopad({ cancelLabel: "CANCEL", ...opts }),
         createBlank: () => createBlankCaseFile({
@@ -8225,7 +8245,7 @@ function openCaseFileEditorFromMonopad() {
         }),
         save: async (draft) => {
             const next = normalizeCaseFile(withRoomLabels(draft));
-            const error = validateCaseFile(next, { cast: listCaseCast(), rooms: listCaseRooms(), player: getCasePlayerName() });
+            const error = validateCaseFile(next, { cast: listCaseEditCast(), rooms: listCaseRooms(), player: getCasePlayerName() });
             if (error) return error;
             await applyCaseEdit(next);
             caseDebug("EDITED", "The Case File was saved from the editor.");
@@ -12937,6 +12957,37 @@ async function getSpriteUrl(charName, label = "neutral") {
     }
 }
 
+// A character's corpse sprite (corpse.png, from the Emotion Sprite Manager),
+// or null: never falls back to another sprite.
+async function getCorpseSpriteUrl(charName) {
+    try {
+        const resp = await fetch(`/api/sprites/get?name=${encodeURIComponent(spriteFolderForName(charName))}`);
+        if (!resp.ok) return null;
+        const sprites = await resp.json();
+        return (Array.isArray(sprites) ? sprites : []).find((s) => spriteFileStem(s) === 'corpse')?.path || null;
+    } catch {
+        return null;
+    }
+}
+
+// The bodies lying in `roomId` right now: [{ key, name, url }] for each
+// victim of the open case whose corpse sprite exists, from the murder until
+// the case is closed. The second body of a double only once it's been found
+// (or the first one has).
+async function getCorpsesInRoom(roomId) {
+    const caseFile = getCaseFile();
+    if (!roomId || caseFile?.status !== CASE_STATUS.COMMITTED) return [];
+    const out = [];
+    for (const index of [0, 1]) {
+        const b = getCaseBody(caseFile, index);
+        if (!b?.victim || b.body?.roomId !== roomId) continue;
+        if (index === 1 && !caseFile.discovered) continue;
+        const url = await getCorpseSpriteUrl(b.victim);
+        if (url) out.push({ key: `corpse:${normalizeName(b.victim)}`, name: b.victim, url });
+    }
+    return out;
+}
+
 // Chat-only sprite resolver. When half-sprite mode is on, prefers the -half
 // variant (pre-cropped upper-body art) over the full sprite. Used by the GCP
 // slot resolver (trial / group-chat sprite stage) so chat sprites can be
@@ -17484,6 +17535,7 @@ jQuery(async () => {
                     isRoom3dEnabled: () => !!getMonopadSetting("room3dEnabled"),
                     getRoutines: getCharacterRoutines,
                     getTimeOfDay: getRoutineTimeOfDay,
+                    getCorpsesInRoom,
                     // 3D rooms have no EXAMINE button: their spots are always there.
                     onRoomShown: ({ is3d }) => { void syncRoom2dExamine({ is3d }); },
                     onPresenceSynced: () => {
@@ -19052,6 +19104,8 @@ debugSTGlobals();
         playSfx,
         extensionName,
         getSetting: getMonopadSetting,
+        // A new bullet's pop-up waits for the Investigation Start banner.
+        isTruthBulletPopupHeld: () => Boolean(document.getElementById("dangan-investigation-overlay")?.classList.contains("show")),
         navigateToMapPin: (locationId) => {
             setActiveMonopadTab("map");
             mapPanelController?.highlightPinByLocationId?.(locationId);
