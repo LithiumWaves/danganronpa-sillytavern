@@ -3123,6 +3123,9 @@ function createVnModeController() {
     let lastObservedMessageCount = 0;
     let lastObservedLastSignature = '';
     let lastObservedChatScope = '';
+    // The chat was emptied while it reloads: how many lines it had, and
+    // whether the box was on the last one, so the reload can pick up there.
+    let beforeReload = null;
     let streamingEnabled = true;
     let streamTimerId = null;
     let streamToken = 0;
@@ -4047,6 +4050,12 @@ function createVnModeController() {
     function getMessageEntries() {
         const byContext = getContextMessages();
         if (byContext.length) return byContext;
+        // SillyTavern empties the chat array while it reloads a chat (group
+        // chats after a reply, greeting clean-up...). The page still shows the
+        // old messages then, but only the last few of them, so reading those
+        // would move the box to a far older line and keep it there once the
+        // chat is back. While the chat array exists, an empty one means empty.
+        if (Array.isArray(window.SillyTavern?.getContext?.()?.chat)) return [];
         const byDom = getDomMessages();
         if (byDom.length) return byDom;
         return [];
@@ -5297,11 +5306,30 @@ function createVnModeController() {
             lastObservedLastSignature = currentLastSignature;
             lastObservedChatScope = currentChatScope;
             if (!messages.length) {
+                if (previousCount > 0 && !chatScopeChanged) {
+                    beforeReload = { count: previousCount, onLast: messageIndex >= previousCount - 1 };
+                } else if (chatScopeChanged) {
+                    beforeReload = null;
+                }
                 renderCurrent();
                 return;
             }
 
             const maxIndex = messages.length - 1;
+            const reloaded = beforeReload;
+            beforeReload = null;
+            if (reloaded && previousCount === 0 && !chatScopeChanged) {
+                // The same chat came back after a reload: keep reading where
+                // the box was, or start a line that came in meanwhile.
+                if (messages.length > reloaded.count && reloaded.onLast) {
+                    jumpToLatestFromStart();
+                } else {
+                    messageIndex = Math.min(messageIndex, maxIndex);
+                    followShownEntry(messages);
+                    renderCurrent();
+                }
+                return;
+            }
             const wasOnLastMessage = messageIndex >= Math.max(0, previousCount - 1);
             const previousLastText = previousLastSignature.split('::').slice(2).join('::');
             const lastText = messages[maxIndex]?.text || '';
@@ -7043,7 +7071,19 @@ async function bodySeen(index, names, { cutIn = true } = {}) {
         refreshPhaseHud();
         if (cutIn) await monokumaAnnouncementController?.triggerAsync("BODY_DISCOVERY");
     }
-    await maybeAnnounceBody(index);
+    const announced = await maybeAnnounceBody(index);
+    // While the player rounds up more witnesses, the music turns tense (the
+    // cut-in paused the BGM). Dynamic Songs is held so it stays tense.
+    if (first && !announced && !isBodyAnnounced(getCaseFile(), index)) playBodyFoundMood();
+}
+
+function playBodyFoundMood() {
+    if (!(getMonopadSetting("tenseTracks") || []).length) {
+        playCurrentPhaseTrack();
+        return;
+    }
+    playTrackFromSetting("tenseTracks");
+    try { dynamicSongsController?.holdManual?.(); } catch { /* ignore */ }
 }
 
 // Plays the announcement for body `index` once enough people have seen it

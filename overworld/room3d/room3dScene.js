@@ -83,6 +83,7 @@ const SHADOW_LEN = 0.45;          // shadow length, as a share of their height
 const SHADOW_SKEW = 0.55;         // rad off straight away from the camera
 const HOST_SINK_MS = 380;
 const ARRIVE_NEAR_M = 2.4;       // called-in people stand this far in front of you
+const ROOM_ARRIVE_M = 5;         // in a room, this far in front of its camera
 const ROOM_PITCH = -0.08;        // and nearly level
 const PITCH_LIMIT = 35 * Math.PI / 180;
 const DOOR_REACH_M = 4.5;
@@ -1008,8 +1009,9 @@ export function createRoom3d(deps) {
             if (atDoor) { gatherTaken.push(atDoor); groupSpots.set(g.gid, atDoor); continue; }
             // Everyone already standing somewhere stays put.
             if (!g.fixed && before.has(g.gid)) { groupSpots.set(g.gid, before.get(g.gid)); continue; }
-            // New arrivals in a hallway: just in front of you.
-            const near = !g.fixed && settled && current.hallway ? spotNearPlayer([...groupSpots.values(), ...fresh.values()]) : null;
+            // New arrivals (called in, walking in): just in front of you,
+            // not wherever the room's layout would have had them.
+            const near = !g.fixed && settled ? spotNearPlayer([...groupSpots.values(), ...fresh.values()]) : null;
             groupSpots.set(g.gid, near || fresh.get(g.gid));
         }
         layoutActors();
@@ -1071,23 +1073,32 @@ export function createRoom3d(deps) {
 
     // A free spot a couple of metres in front of you, in sight, clear of
     // the others: where someone you called in walks up to.
+    // In a room (fixed camera) it's in front of the camera, a little further
+    // out so they're seen whole, near the middle of what you're looking at.
     function spotNearPlayer(taken) {
-        if (!player.pos || !probe) return null;
+        if (!probe || !current) return null;
+        const inRoom = !current.hallway;
+        if (!inRoom && !player.pos) return null;
         const u = current.u;
-        const eyeY = player.pos.y + eyeM() * u;
-        for (const dist of [ARRIVE_NEAR_M, ARRIVE_NEAR_M * 0.75, ARRIVE_NEAR_M * 1.4, ARRIVE_NEAR_M * 0.55]) {
-            for (const off of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
+        const from = inRoom ? camera.position : player.pos;
+        const eyeY = inRoom ? camera.position.y : player.pos.y + eyeM() * u;
+        const dists = inRoom
+            ? [ROOM_ARRIVE_M, ROOM_ARRIVE_M * 0.85, ROOM_ARRIVE_M * 1.25, ROOM_ARRIVE_M * 1.5, ROOM_ARRIVE_M * 0.7]
+            : [ARRIVE_NEAR_M, ARRIVE_NEAR_M * 0.75, ARRIVE_NEAR_M * 1.4, ARRIVE_NEAR_M * 0.55];
+        const offs = inRoom ? [0, 0.18, -0.18, 0.32, -0.32, 0.45, -0.45] : [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05];
+        for (const dist of dists) {
+            for (const off of offs) {
                 const a = yaw + off;
-                const x = player.pos.x - Math.sin(a) * dist * u, z = player.pos.z - Math.cos(a) * dist * u;
+                const x = from.x - Math.sin(a) * dist * u, z = from.z - Math.cos(a) * dist * u;
                 const c = nearestCell(current.grid, x, z);
                 if (!c || Math.hypot(c[0] - x, c[2] - z) > 0.6 * u) continue;
                 const idx = current.grid.cells.indexOf(c);
                 if (current.mask && idx >= 0 && !current.mask[idx]) continue;
                 if (taken.some(t => Math.hypot(t[0] - c[0], t[2] - c[2]) < 1.1 * u)) continue;
                 // In sight: nothing between your eyes and their chest.
-                const dx = c[0] - player.pos.x, dy = c[1] + 1.2 * u - eyeY, dz = c[2] - player.pos.z;
+                const dx = c[0] - from.x, dy = c[1] + 1.2 * u - eyeY, dz = c[2] - from.z;
                 const len = Math.hypot(dx, dy, dz);
-                const hit = probe.cast(player.pos.x, eyeY, player.pos.z, dx / len, dy / len, dz / len, len);
+                const hit = probe.cast(from.x, eyeY, from.z, dx / len, dy / len, dz / len, len);
                 if (hit && hit.distance < len - 0.3 * u) continue;
                 return [c[0], c[1], c[2]];
             }

@@ -975,6 +975,8 @@ body.dangan-r3d-talk .dangan-r3d-free,
 body.dangan-r3d-talk .dangan-r3d-edit-btn,
 body.dangan-r3d-talk .dangan-r3d-notice-btn,
 body.dangan-r3d-talk .dangan-r3d-chev { display: none !important; }
+/* The people behind the talk can't be clicked (or hovered) mid-conversation. */
+body.dangan-r3d-talk .dangan-ow-sprite { pointer-events: none !important; }
 
 /* Under SillyTavern's #sheld (z-index 30), so the dialogue box and the
    typing bar stay on top of the big sprites; above the room UI (26-27). */

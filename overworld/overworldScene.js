@@ -1720,6 +1720,9 @@ export function createOverworldSceneController({
                     // In edit mode, clicks are reserved for drag interaction.
                     if (editMode) { e.stopPropagation(); return; }
                     e.stopPropagation();
+                    // Mid-conversation, the people in the background are
+                    // scenery: end the talk (Esc / R) to pick someone else.
+                    if (getRoom3d?.()?.isTalking?.() || document.body.classList.contains("dangan-r3d-talk")) return;
                     playOwSfx("character_click");
                     // Drop the cursor instantly — once a click is committed it
                     // shouldn't linger over the bouncing sprite.
