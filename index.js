@@ -3091,6 +3091,13 @@ function createVnModeController() {
     let chunkIndex = 0;
     // Name and text of the line on screen (see followShownEntry).
     let shownEntryIdentity = '';
+    // A reply that came in and is being read from its first bit (name and
+    // opening words, steady while it streams). Until the player reaches its
+    // last bit, nothing may jump it to its end: a chat re-render, a settings
+    // refresh or the box switching back on all go through jumpToLatest(),
+    // and each of those has sent new replies to their last bit before.
+    let unreadReplyIdentity = null;
+    const replyIdentity = (m) => (m ? `${m.name || ''}::${String(m.text || '').slice(0, 80)}` : '');
     // A line shown in the box without being a chat message (e.g. what the
     // player finds when examining something): { name, chunks, index, resolve }.
     let aside = null;
@@ -4459,6 +4466,8 @@ function createVnModeController() {
         }
 
         chunkIndex = Math.max(0, Math.min(chunkIndex, chunks.length - 1));
+        // Reached the new reply's last bit by reading: it's read now.
+        if (unreadReplyIdentity && chunkIndex >= chunks.length - 1 && replyIdentity(entry) === unreadReplyIdentity) unreadReplyIdentity = null;
         nameEl.textContent = maskedName;
         const changed = renderDialogueText(chunks[chunkIndex]);
         updateNavigationState(messages);
@@ -4611,8 +4620,18 @@ function createVnModeController() {
     // Opening a chat (or the box): what's there counts as read.
     function jumpToLatest() {
         const messages = getMessageEntries();
+        const latest = messages[Math.max(0, messages.length - 1)];
+        // The newest reply hasn't been read through: stay where the player
+        // is in it (its first bit if they were elsewhere), never its end.
+        if (latest && unreadReplyIdentity && replyIdentity(latest) === unreadReplyIdentity) {
+            const wasOnIt = replyIdentity(messages[messageIndex]) === unreadReplyIdentity
+                || shownEntryIdentity.startsWith(unreadReplyIdentity);
+            messageIndex = messages.length - 1;
+            if (!wasOnIt) chunkIndex = 0;
+            renderCurrent();
+            return;
+        }
         messageIndex = Math.max(0, messages.length - 1);
-        const latest = messages[messageIndex];
         const latestChunks = splitIntoChunks(stripV3CMarkersFromText(latest?.text || ''));
         chunkIndex = Math.max(0, latestChunks.length - 1);
         const idx = chatIndexOfEntry(latest);
@@ -4626,6 +4645,7 @@ function createVnModeController() {
         const messages = getMessageEntries();
         messageIndex = Math.max(0, messages.length - 1);
         chunkIndex = 0;
+        unreadReplyIdentity = replyIdentity(messages[messageIndex]) || null;
         const idx = chatIndexOfEntry(messages[messageIndex]);
         if (Number.isInteger(idx)) markReadThrough(idx - 1);
         renderCurrent();
@@ -5297,6 +5317,7 @@ function createVnModeController() {
                 && !lastText.startsWith(previousLastText)) {
                 // Swiped or regenerated: the reply was replaced, so start it over.
                 chunkIndex = 0;
+                unreadReplyIdentity = replyIdentity(messages[maxIndex]) || null;
                 const idx = chatIndexOfEntry(messages[maxIndex]);
                 if (Number.isInteger(idx) && readThroughChatIndex >= idx) readThroughChatIndex = idx - 1;
                 renderCurrent();

@@ -46,6 +46,7 @@ import { createReticle } from './reticle.js';
 import { createPauseMenu } from './pauseMenu.js';
 import { buildBlockMeshes, disposeBlockMeshes } from './blocks.js';
 import { keysWithinEarshot } from '../roomPresence.js';
+import { getTopSkippable, skipTopSequence } from '../../core/skip/skipRegistry.js';
 
 const LAYER_ID = 'dangan-room3d';
 const UI_ID = 'dangan-room3d-ui';
@@ -1585,6 +1586,9 @@ export function createRoom3d(deps) {
     // (the Talk menu, the Leave prompt) and otherwise opens the pause menu.
     function onEscFree() {
         if (!current || disposed) return;
+        // The browser kept that Escape to free the cursor: it still skips
+        // an announcement that's playing, instead of pausing.
+        if (skipTopSequence()) return;
         if (document.getElementById('dangan-r3d-talkmenu')) { menuKey('Escape'); return; }
         if (ui?.querySelector('.dangan-r3d-leave')) { closeLeave(); return; }
         if (talk || editing || perf || entering) return;
@@ -1776,6 +1780,9 @@ export function createRoom3d(deps) {
 
     const WALK_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'r', 'f']);
     function onKeyDown(e) {
+        // An announcement (or any skippable sequence) is playing: Escape
+        // skips it (core/skip), even while time passes; no pause menu.
+        if (e.key === 'Escape' && getTopSkippable()?.kind === 'sequence') return;
         // Talking with the typing bar focused: R types, Esc still ends it.
         if (talk && e.key === 'Escape' && isTyping(e.target) && !pause?.isOpen()
             && !document.querySelector('.popup:not([hidden]), dialog[open], #dangan_monopad_panel.open, .dangan-grab-modal')) {

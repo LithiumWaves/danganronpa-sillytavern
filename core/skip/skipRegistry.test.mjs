@@ -8,6 +8,7 @@ import {
     getTopSkippable,
     pushSkippable,
     runSkippableSequence,
+    skipTopSequence,
 } from "./skipRegistry.js";
 
 function assert(cond, msg) {
@@ -53,8 +54,14 @@ async function run() {
     assert(handler.onKeyDown(keyEvent("keydown")) === false, "nothing to skip leaves Escape alone");
 
     // Ignored targets, owners, inactive entries
+    const r3m = pushSkippable({ kind: "minigame", skip: () => calls.push("m") });
+    assert(handler.onKeyDown(keyEvent("keydown", { target: { tagName: "INPUT" } })) === false, "a minigame's typed answer keeps Escape");
+    r3m();
     const r3 = pushSkippable({ skip: () => calls.push("c") });
-    assert(handler.onKeyDown(keyEvent("keydown", { target: { tagName: "INPUT" } })) === false, "typing in an input is ignored");
+    // SillyTavern keeps the typing bar focused: an announcement still skips.
+    assert(handler.onKeyDown(keyEvent("keydown", { target: { tagName: "TEXTAREA" } })) === true, "a sequence skips from the typing bar");
+    await tick();
+    assert(calls.join() === "b,a,c", "the sequence was skipped");
     const owned = createSkipKeyHandler({ isEscapeOwned: () => true });
     assert(owned.onKeyDown(keyEvent("keydown")) === false, "a dialog owning Escape wins");
     assert(handler.onKeyDown(keyEvent("keydown", { key: "Enter" })) === false, "other keys are ignored");
@@ -62,6 +69,17 @@ async function run() {
     const r4 = pushSkippable({ skip: () => calls.push("d"), isActive: () => false });
     assert(handler.onKeyDown(keyEvent("keydown")) === false, "inactive entries are skipped over");
     r4();
+
+    // skipTopSequence: the Escape a 3D room's captured cursor keeps
+    assert(skipTopSequence() === false, "nothing up");
+    const r6m = pushSkippable({ kind: "minigame", skip: () => calls.push("mg") });
+    assert(skipTopSequence() === false, "never backs out of a minigame");
+    r6m();
+    const r6 = pushSkippable({ skip: () => calls.push("s") });
+    assert(skipTopSequence() === true, "skips a sequence");
+    await tick();
+    assert(calls.at(-1) === "s", "the sequence's skip ran");
+    r6();
 
     // Tap vs hold for holdEscape entries
     const holds = [];

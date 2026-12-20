@@ -151,6 +151,17 @@ async function act(entry) {
     }
 }
 
+// Skips the sequence on top (an announcement...), if that's what is up.
+// For keys that never reach the page: in a 3D room the browser keeps the
+// Escape that frees the captured cursor. Returns true when it skipped.
+export function skipTopSequence() {
+    const top = getTopSkippable();
+    if (!top || top.kind !== "sequence") return false;
+    if (typeof top.isActive === "function" && !top.isActive()) return false;
+    void act(top);
+    return true;
+}
+
 // Key handling, separate from the DOM so it can be tested.
 // `isEscapeOwned()` says another dialog is handling Escape right now.
 export function createSkipKeyHandler({ isEscapeOwned = () => false, now = () => Date.now() } = {}) {
@@ -160,7 +171,10 @@ export function createSkipKeyHandler({ isEscapeOwned = () => false, now = () => 
         onKeyDown(ev) {
             if (ev.key !== "Escape") return false;
             const top = getTopSkippable();
-            if (!top || isEditable(ev.target) || isEscapeOwned()) return false;
+            // A sequence (an announcement...) skips even with the typing bar
+            // focused (SillyTavern keeps it focused after sending); a
+            // minigame's typed answers keep their Escape.
+            if (!top || (top.kind !== "sequence" && isEditable(ev.target)) || isEscapeOwned()) return false;
             if (typeof top.isActive === "function" && !top.isActive()) return false;
             if (top.holdEscape) {
                 if (!ev.repeat && !held) held = { entry: top, downAt: now() };
