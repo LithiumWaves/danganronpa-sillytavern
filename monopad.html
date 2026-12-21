@@ -397,6 +397,7 @@
             <button type="button" class="settings-subtab" role="tab" data-settings-tab="display">DISPLAY</button>
             <button type="button" class="settings-subtab" role="tab" data-settings-tab="customize">CUSTOMIZE</button>
             <button type="button" class="settings-subtab" role="tab" data-settings-tab="gameplay">GAMEPLAY</button>
+            <button type="button" class="settings-subtab" role="tab" data-settings-tab="threed">3D</button>
             <button type="button" class="settings-subtab" role="tab" data-settings-tab="fx">TOOLS</button>
             <button type="button" class="settings-subtab" role="tab" data-settings-tab="saves">SAVES</button>
             <button type="button" class="settings-subtab" role="tab" data-settings-tab="ai">AI</button>
@@ -1388,22 +1389,6 @@
 
                 </div>
                 <div class="settings-group">
-                    <div class="settings-group-title">3D rooms</div>
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <span class="settings-label">3D rooms while exploring</span>
-                            <div class="settings-note">Rooms with a 3D model are shown in 3D: look around by dragging, characters stand in the room. Floor hallways are walkable with WASD; click a door to go in. Rooms without a model keep their 2D background.</div>
-                        </div>
-                        <button type="button" class="settings-toggle" data-setting="room3dEnabled"></button>
-                    </div>
-                    <div class="settings-item settings-item-stack">
-                        <details class="settings-more settings-fold dangan-r3d-fold">
-                            <summary>Models, camera and sliders</summary>
-                            <div id="dangan-room3d-settings"></div>
-                        </details>
-                    </div>
-                </div>
-                <div class="settings-group">
                     <div class="settings-group-title">Chat</div>
                     <div class="settings-item">
                         <div class="settings-text">
@@ -1676,6 +1661,40 @@
             </section>
 
             <!-- TOOLS -->
+            <section data-settings-tab="threed" class="settings-section">
+                <div class="settings-group">
+                    <div class="settings-group-title">3D rooms</div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">3D rooms while exploring</span>
+                            <div class="settings-note">Rooms with a 3D model are shown in 3D: look around by dragging, characters stand in the room. Floor hallways are walkable with WASD; click a door to go in. Rooms without a model keep their 2D background.</div>
+                        </div>
+                        <button type="button" class="settings-toggle" data-setting="room3dEnabled"></button>
+                    </div>
+                    <div class="settings-item settings-item-stack">
+                        <div id="dangan-room3d-settings"></div>
+                    </div>
+                </div>
+                <div class="settings-group">
+                    <div class="settings-group-title">3D courtroom</div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">3D Class Trials</span>
+                            <div class="settings-note">Trials take place in a 3D courtroom instead of the 2D panorama. The courtroom model is chosen in a trial's Controls Panel (or on NEW GAME).</div>
+                        </div>
+                        <button type="button" class="settings-toggle" id="dangan_trial3d_toggle"></button>
+                    </div>
+                    <div class="settings-item">
+                        <div class="settings-text">
+                            <span class="settings-label">Camera moves</span>
+                            <div class="settings-note">Your own 3D courtroom camera moves: debate intros, Nonstop Debate shots and talk-phase framings, made with keyframes and previewed live. Import / export as JSON.</div>
+                        </div>
+                        <button type="button" class="settings-small-button" id="dangan_configure_camera_moves">CONFIGURE</button>
+                    </div>
+
+                </div>
+            </section>
+
             <section data-settings-tab="fx" class="settings-section">
                 <div class="settings-group">
                     <div class="settings-group-title">Setup</div>
@@ -1739,14 +1758,6 @@
                             <div class="settings-note">Named cinematics for <code>/body-discovered name=…</code>: backgrounds, camera pins, shake and static.</div>
                         </div>
                         <button type="button" class="settings-small-button" id="dangan_configure_deaths">CONFIGURE</button>
-                    </div>
-
-                    <div class="settings-item">
-                        <div class="settings-text">
-                            <span class="settings-label">Camera moves</span>
-                            <div class="settings-note">Your own 3D courtroom camera moves: debate intros, Nonstop Debate shots and talk-phase framings, made with keyframes and previewed live. Import / export as JSON.</div>
-                        </div>
-                        <button type="button" class="settings-small-button" id="dangan_configure_camera_moves">CONFIGURE</button>
                     </div>
 
                     <div class="settings-item">

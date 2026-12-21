@@ -1,7 +1,8 @@
 // overworld/room3d/gameRip/gamePicker.js
 //
-// "Import from game…": the player picks dr1_data.wad or dr2_data.wad from
-// their own Steam install, this dialog lists the rooms inside, and the
+// "Import from game…": the player picks dr1_data.wad or dr2_data.wad
+// (Trigger Happy Havoc, Goodbye Despair) or partition_data_win.cpk
+// (Killing Harmony) from their own Steam install, this dialog lists the rooms inside, and the
 // chosen ones go through the usual importer. Nothing leaves the browser.
 // Reuses the map's modal styling (as the diorama share dialogs do).
 
@@ -86,7 +87,7 @@ export async function openGamePicker(deps) {
         scan = await scanGameArchive(file);
     } catch (err) {
         delete el.dataset.busy;
-        el.querySelector('.dangan-grip-status').innerHTML = `Couldn't read ${esc(file.name)}: ${esc(err?.message || err)}<br><br>Pick <b>dr1_data.wad</b> (Trigger Happy Havoc) or <b>dr2_data.wad</b> (Goodbye Despair) from the game's folder in <code>steamapps/common</code>.`;
+        el.querySelector('.dangan-grip-status').innerHTML = `Couldn't read ${esc(file.name)}: ${esc(err?.message || err)}<br><br>Pick <b>dr1_data.wad</b> (Trigger Happy Havoc) or <b>dr2_data.wad</b> (Goodbye Despair) from the game's folder in <code>steamapps/common</code>, or <b>data/win/partition_data_win.cpk</b> (Killing Harmony).`;
         el.querySelector('.dangan-grip-box').insertAdjacentHTML('beforeend', `<div class="map-create-area-actions"><button class="map-create-area-cancel" type="button" data-grip="cancel">CLOSE</button></div>`);
         el.addEventListener('click', (e) => { if (e.target.closest('[data-grip="cancel"]')) close(el); });
         return;
@@ -155,7 +156,7 @@ export async function openGamePicker(deps) {
     const load = async (room) => {
         if (!loaded.has(room.pak)) loaded.set(room.pak, await loadRoom(file, scan, room));
         // Keep a handful in memory; paks are a few MB each.
-        if (loaded.size > 12) loaded.delete(loaded.keys().next().value);
+        if (loaded.size > (scan.cacheRooms || 12)) loaded.delete(loaded.keys().next().value);
         return loaded.get(room.pak);
     };
     const chosenParts = (row, data) => {
@@ -206,7 +207,7 @@ export async function openGamePicker(deps) {
                     $parts.innerHTML = data.parts.map(p => `
                         <label title="${esc(p.error || '')}"><input type="checkbox" class="dangan-grip-part" value="${p.index}"${p.base && p.model ? ' checked' : ''}${p.model ? '' : ' disabled data-locked="1"'}>
                         ${esc(p.fileName)}${p.model ? ` <small>${p.model.stats.triangles} tris</small>` : ' <small>(unreadable)</small>'}</label>`).join('')
-                        + `<div class="settings-note">Parts with letters after the number are usually later states of the room (a broken door, an event); they start unticked.</div>`;
+                        + `<div class="settings-note">${esc(scan.partsNote || 'Parts with letters after the number are usually later states of the room (a broken door, an event); they start unticked.')}</div>`;
                 }
                 $parts.hidden = false;
                 say('');
@@ -255,7 +256,7 @@ export async function openGamePicker(deps) {
                     const group = await roomToGroup(THREE, assembled);
                     const rec = await importRoomGroup(THREE, group, {
                         name,
-                        fileName: `${scan.game}/${room.pak}.pak`,
+                        fileName: room.fileName || `${scan.game}/${room.pak}.pak`,
                         source: 'game',
                         gain: 1,
                         warnings: assembled.warnings.slice(0, 4),

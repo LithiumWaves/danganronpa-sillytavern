@@ -14270,7 +14270,17 @@ function setActiveMonopadTab(tab) {
     if (tab === "settings") refreshSavesPanel();
 }
 
-const SETTINGS_SUBTABS = ["audio", "display", "customize", "gameplay", "fx", "saves", "ai", "trials"];
+const SETTINGS_SUBTABS = ["audio", "display", "customize", "gameplay", "threed", "fx", "saves", "ai", "trials"];
+
+// The Monopad's 3D Class Trials switch shows trial3d.enabled.
+function syncTrial3dToggle() {
+    const el = document.getElementById("dangan_trial3d_toggle");
+    if (!el) return;
+    const on = !!normalizeCourtroom3dSettings(extension_settings[extensionName]?.trial3d).enabled;
+    el.classList.toggle("on", on);
+    el.setAttribute("role", "switch");
+    el.setAttribute("aria-checked", String(on));
+}
 
 // Monopad Settings shows one section at a time; the last one picked is
 // remembered. PROGRESSION was folded into SAVES.
@@ -15531,6 +15541,7 @@ function applySettingsTabUI() {
     tab.rewardDifficulty = activeDifficulty;
     refreshSettingsChapterSelect();
 
+    syncTrial3dToggle();
     $(".settings-toggle").each((_, el) => {
         const key = el.dataset.setting;
         if (!key) return;
@@ -18131,6 +18142,16 @@ $(".monopad-icon").on("mouseenter", function () {
             }
             mapPanelController?.handleSettingsChanged?.();
         };
+
+        // 3D Class Trials lives in trial3d (shared with the title screen and the
+        // trial Controls Panel), not in the Monopad's own settings.
+        $("#dangan_trial3d_toggle").on("click", function () {
+            const root = (extension_settings[extensionName] ??= {});
+            const cur = normalizeCourtroom3dSettings(root.trial3d);
+            root.trial3d = normalizeCourtroom3dSettings({ ...cur, enabled: !cur.enabled });
+            saveSettingsDebounced();
+            syncTrial3dToggle();
+        });
 
         $(".settings-toggle").on("click", function () {
             const key = this.dataset.setting;
@@ -21712,7 +21733,7 @@ async function applyTitleScreen3d(threeD, map) {
         }
         try { await room3dSettingsView?.render?.(); } catch { /* not mounted */ }
         if (unmatched.length) {
-            toastr.info(`${unmatched.join(", ")}: no room with a matching name. Assign ${unmatched.length === 1 ? "it" : "them"} in Monopad › Settings › 3D rooms.`, "3D rooms", { timeOut: 10000 });
+            toastr.info(`${unmatched.join(", ")}: no room with a matching name. Assign ${unmatched.length === 1 ? "it" : "them"} in Monopad › Settings › 3D.`, "3D rooms", { timeOut: 10000 });
         } else if (ok) {
             toastr.success(`${ok} room model${ok === 1 ? "" : "s"} imported.`, "3D rooms");
         }
@@ -21722,7 +21743,7 @@ async function applyTitleScreen3d(threeD, map) {
         const pins = (mapPanelController?.getEveryPin?.() || []).filter((p) => inMap(p) && p.model);
         const at = (start && pins.some((p) => p.areaKey === start.areaKey && p.floorKey === start.floorKey)) ? start : pins[0];
         if (at) void openFloorDiorama(at.areaKey, at.floorKey);
-        else toastr.info("No room has a 3D model yet. Import one in Monopad › Settings › 3D rooms, then open the diorama from the MAP tab.", "3D diorama", { timeOut: 9000 });
+        else toastr.info("No room has a 3D model yet. Import one in Monopad › Settings › 3D, then open the diorama from the MAP tab.", "3D diorama", { timeOut: 9000 });
     } : null;
     if (!threeD.gameArchive) return openDiorama;
     // Rooms from the player's own game: pick them once the title screen has
@@ -21747,7 +21768,7 @@ async function applyTitleScreen3d(threeD, map) {
             });
         }).catch((e) => {
             console.warn("[Dangan][Title] game rooms:", e);
-            toastr.warning(`Couldn't open the game's rooms (${e?.message || e}). Try Monopad › Settings › 3D rooms › Import from game…`, "3D rooms", { timeOut: 9000 });
+            toastr.warning(`Couldn't open the game's rooms (${e?.message || e}). Try Monopad › Settings › 3D › Import from game…`, "3D rooms", { timeOut: 9000 });
             openDiorama?.();
         });
     };

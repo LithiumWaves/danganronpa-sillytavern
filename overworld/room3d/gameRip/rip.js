@@ -11,6 +11,11 @@ import { parsePak, sniff } from './pak.js';
 import { parseGmo } from './gmo.js';
 import { decodeTga, decodeGim } from './textures.js';
 import { GAMES, detectGame, hintFromNames, roomInfo, isBasePart } from './games.js';
+import { isCpk } from './v3/cpk.js';
+
+// Danganronpa V3 comes as a .cpk; its reader loads only when one is picked.
+let v3Module = null;
+const v3 = async () => (v3Module ||= await import('./v3/v3rip.js'));
 
 const baseKey = (name) => String(name || '').split(/[\\/]/).pop().replace(/\.[a-z0-9]+$/i, '').toLowerCase();
 
@@ -22,6 +27,7 @@ async function namesFor(game, pak) {
 
 // -> { game, title, wad, rooms: [{ pak, entry, size, name, known, hallway, hint }] }
 export async function scanGameArchive(blob) {
+    if (await isCpk(blob)) return (await v3()).scanV3Archive(blob);
     const wad = await openWad(blob);
     const game = detectGame(wad.files.map(f => f.path));
     if (!game) throw new Error("this .wad doesn't look like Trigger Happy Havoc or Goodbye Despair data");
@@ -45,6 +51,7 @@ export async function scanGameArchive(blob) {
 // Read one room's pak. -> { parts: [{ index, fileName, base, model, error }],
 //   textures: Map(baseKey -> { fileName, kind, bytes }), names, warnings }
 export async function loadRoom(blob, scan, room) {
+    if (scan.game === 'v3') return (await v3()).loadV3Room(blob, scan, room);
     const warnings = [];
     const bytes = await readWadEntry(blob, room.entry);
     const blobs = parsePak(bytes);
@@ -87,6 +94,10 @@ function decodeTexture(tex) {
 // -> { meshes: [{ name, positions, uvs, colors, indices, textureKey, color }],
 //      textures: Map(key -> { width, height, data } | { png }), warnings, stats }
 export function assembleRoom(loaded, partIndexes = null) {
+    if (loaded.v3) {
+        if (!v3Module?.assembleV3Room) throw new Error('the V3 reader is not loaded');
+        return v3Module.assembleV3Room(loaded, partIndexes);
+    }
     const want = partIndexes ? new Set(partIndexes) : null;
     const meshes = [];
     const textures = new Map();
@@ -128,6 +139,7 @@ export function assembleRoom(loaded, partIndexes = null) {
 // parts and what the reader made of them. For sending back when a room
 // comes out wrong; it lists file names and counts only.
 export async function describeArchive(blob, { onProgress, limit = Infinity } = {}) {
+    if (await isCpk(blob)) return (await v3()).describeV3Archive(blob, { onProgress, limit });
     const scan = await scanGameArchive(blob);
     const lines = [`${scan.title} — ${blob.name || 'archive'} (${(blob.size / 1048576).toFixed(0)} MB), wad ${scan.wad.version}, ${scan.wad.files.length} files, ${scan.rooms.length} room paks`, ''];
     const rooms = scan.rooms.slice(0, limit);

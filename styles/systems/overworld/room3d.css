@@ -2,7 +2,6 @@
 
 /* Settings: model list */
 #dangan-room3d-settings { width: 100%; display: flex; flex-direction: column; gap: 8px; }
-.dangan-r3d-fold > #dangan-room3d-settings { margin-top: 10px; }
 
 /* Settings: sliders. Label left, value right, track under, note last. */
 .dangan-r3d-slider {

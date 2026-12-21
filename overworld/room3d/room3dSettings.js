@@ -23,8 +23,8 @@ export function mountRoom3dSettings(container, deps) {
         <div class="dangan-r3d-actions">
             <button type="button" class="settings-small-button dangan-r3d-import">Import room models…</button>
             <input type="file" class="dangan-r3d-file" accept=".zip,.glb" multiple hidden />
-            <button type="button" class="settings-small-button dangan-r3d-game" title="Read rooms straight from your own copy of Trigger Happy Havoc or Goodbye Despair (pick dr1_data.wad or dr2_data.wad from the game's Steam folder)">Import from game…</button>
-            <input type="file" class="dangan-r3d-game-file" accept=".wad" hidden />
+            <button type="button" class="settings-small-button dangan-r3d-game" title="Read rooms straight from your own copy of Trigger Happy Havoc, Goodbye Despair or Killing Harmony (pick dr1_data.wad, dr2_data.wad or data/win/partition_data_win.cpk from the game's Steam folder)">Import from game…</button>
+            <input type="file" class="dangan-r3d-game-file" accept=".wad,.cpk" hidden />
             <button type="button" class="settings-small-button dangan-r3d-share-import" title="Add a room, floor or map someone else exported (.diorama.zip)">Import shared diorama…</button>
             <button type="button" class="settings-small-button dangan-r3d-share-export" title="Pack a room, floor or map with its models and doors into one file to share">Export diorama…</button>
         </div>
@@ -64,7 +64,7 @@ export function mountRoom3dSettings(container, deps) {
             <input type="range" class="dangan-r3d-char" min="0.5" max="1.6" step="0.05" />
         </label>
         <div class="dangan-r3d-list"></div>
-        <div class="settings-note">Each .zip holds one room's .obj, .mtl and textures (a .glb works too). <b>Import from game…</b> reads rooms straight from your own Steam copy of Trigger Happy Havoc or Goodbye Despair: pick <code>dr1_data.wad</code> or <code>dr2_data.wad</code> in the game's folder. Models are stored in this browser only; they don't follow you to another browser or device.</div>`;
+        <div class="settings-note">Each .zip holds one room's .obj, .mtl and textures (a .glb works too). <b>Import from game…</b> reads rooms straight from your own Steam copy of Trigger Happy Havoc, Goodbye Despair or Killing Harmony: pick <code>dr1_data.wad</code>, <code>dr2_data.wad</code> or <code>data/win/partition_data_win.cpk</code> in the game's folder. Models are stored in this browser only; they don't follow you to another browser or device.</div>`;
     const $list = container.querySelector('.dangan-r3d-list');
     const $progress = container.querySelector('.dangan-r3d-progress');
     const $file = container.querySelector('.dangan-r3d-file');

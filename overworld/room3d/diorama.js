@@ -88,7 +88,7 @@ export async function openDiorama(opts) {
     document.getElementById(ROOT_ID)?.remove();
     const modelPins = (opts.modelPins || []).filter(p => p?.model);
     if (!modelPins.length) {
-        opts.toast?.('info', 'No 3D model on this floor yet. Import one in Monopad › Settings › 3D rooms and assign it to a pin.');
+        opts.toast?.('info', 'No 3D model on this floor yet. Import one in Monopad › Settings › 3D and assign it to a pin.');
         return null;
     }
     const { THREE } = await loadThree();

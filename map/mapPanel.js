@@ -2052,7 +2052,7 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                         <div class="map-pin-edit-field">
                             <div class="map-pin-edit-label">3D MODEL</div>
                             <input type="text" class="map-pin-edit-input map-pin-edit-model" value="${escapeHtml(pin.model || '')}" maxlength="300" placeholder="none (2D background)" autocomplete="off" spellcheck="false" />
-                            <div class="map-pin-edit-hint">Used when 3D rooms are on. Assign imported models in <b>Monopad › Gameplay › 3D rooms</b>, or type a .glb URL or a path inside the extension folder.</div>
+                            <div class="map-pin-edit-hint">Used when 3D rooms are on. Assign imported models in <b>Monopad › Settings › 3D</b>, or type a .glb URL or a path inside the extension folder.</div>
                         </div>
                         <div class="map-pin-edit-field">
                             <div class="map-pin-edit-label">FORCED OUTFIT</div>

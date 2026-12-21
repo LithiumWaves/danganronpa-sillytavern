@@ -67,7 +67,7 @@ const STEP_HELP = Object.freeze({
     threed: [
         "<strong>3D exploration</strong> shows rooms that have a 3D model in 3D: hallways you walk with WASD, rooms you look around from one spot. Rooms without a model keep their 2D background, so it's safe to turn on before you have any models.",
         "<strong>3D class trials</strong> stage the trials in a 3D courtroom with the camera swooping between podiums. It's separate from exploring: you can have one, both or neither.",
-        "<strong>Room models</strong> are .zip files (a room's .obj, .mtl and textures) or .glb files. When you press BEGIN they're matched to your map's rooms by name. Anything left over can be assigned in the Monopad under <em>Settings → Gameplay → 3D rooms</em>.",
+        "<strong>Room models</strong> are .zip files (a room's .obj, .mtl and textures) or .glb files. When you press BEGIN they're matched to your map's rooms by name. Anything left over can be assigned in the Monopad under <em>Settings → 3D</em>.",
         "<strong>The diorama</strong> is where a floor's doors, start point, walls and ceiling are set up. Tick <em>Open the 3D diorama</em> to go straight there after BEGIN. A <em>shared map</em> (picked on the map step) already has all of that done.",
         "<strong>Your own courtroom</strong> must be one self-contained .glb file. Everything here can be changed later: 3D rooms in the Monopad's settings, the courtroom in a trial's Controls Panel.",
     ],
@@ -237,7 +237,7 @@ export function mountNewGamePanel(container, api) {
         explore3d: !!setting("room3dEnabled"),
         trial3d: (() => { try { return !!services.get3dTrialEnabled?.(); } catch { return false; } })(),
         roomModelFiles: [],
-        // dr1_data.wad / dr2_data.wad from the player's own install.
+        // dr1_data.wad / dr2_data.wad / partition_data_win.cpk from the player's own install.
         gameArchive: null,
         openDiorama: false,
         courtroomChoice: "builtin",
@@ -495,10 +495,10 @@ export function mountNewGamePanel(container, api) {
                         <span>ROOMS FROM YOUR GAME (OPTIONAL)</span>
                         <label class="dgn-title-btn is-small dgn-title-floor-upload">
                             ${state.gameArchive ? "CHANGE GAME FILE…" : "PICK GAME FILE…"}
-                            <input type="file" class="dgn-title-3d-game" accept=".wad" hidden>
+                            <input type="file" class="dgn-title-3d-game" accept=".wad,.cpk" hidden>
                         </label>
                         ${state.gameArchive ? `<ol class="dgn-title-rooms"><li class="dgn-title-room"><span class="dgn-title-room-num">★</span><span class="dgn-title-3d-file">${escapeHtml(state.gameArchive.name)}</span><button type="button" class="dgn-title-btn is-small" data-game-remove aria-label="Don't use ${escapeHtml(state.gameArchive.name)}">✕</button></li></ol>` : ""}
-                        <p class="dgn-title-note">Own Trigger Happy Havoc or Goodbye Despair on Steam? Pick <b>dr1_data.wad</b> or <b>dr2_data.wad</b> from the game's folder. After BEGIN you choose which of its rooms to bring in. It's all read here, from your own copy.</p>
+                        <p class="dgn-title-note">Own Trigger Happy Havoc, Goodbye Despair or Killing Harmony on Steam? Pick <b>dr1_data.wad</b>, <b>dr2_data.wad</b> or <b>data/win/partition_data_win.cpk</b> from the game's folder. After BEGIN you choose which of its rooms to bring in. It's all read here, from your own copy.</p>
                     </div>
                     <label class="dgn-title-3d-check"><input type="checkbox" class="dgn-title-3d-diorama"${state.openDiorama ? " checked" : ""}> Open the 3D diorama after BEGIN, to place doors, the start point and walls</label>` : ""}
             </div>
@@ -1021,8 +1021,8 @@ export function mountNewGamePanel(container, api) {
             const file = t.files?.[0];
             t.value = "";
             if (!file) return;
-            if (!/\.wad$/i.test(file.name)) {
-                state.error = `${file.name} isn't a .wad file. Pick dr1_data.wad or dr2_data.wad from the game's folder.`;
+            if (!/\.(wad|cpk)$/i.test(file.name)) {
+                state.error = `${file.name} isn't a .wad or .cpk file. Pick dr1_data.wad, dr2_data.wad or data/win/partition_data_win.cpk from the game's folder.`;
             } else {
                 state.gameArchive = file;
                 state.error = "";
