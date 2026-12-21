@@ -2898,6 +2898,29 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         return matches.find(p => pinInScope(p, scope)) || matches[0] || null;
     }
 
+    // New Game picked a built-in map: bring back its area, floors and shipped
+    // rooms if they were deleted from the map earlier. Without them the start
+    // room isn't found and the player is left nowhere (or on the old map).
+    // Rooms the player edited stay as edited.
+    function restoreBuiltInAreas(areaKeys) {
+        const keys = areaKeys.filter(k => MAP_AREAS[k]);
+        if (!keys.length) return;
+        let overridesChanged = false;
+        for (const key of keys) {
+            const ov = state.areaOverrides[key];
+            if (!ov) continue;
+            if (ov.deleted) { delete ov.deleted; overridesChanged = true; }
+            if (ov.deletedFloors?.length) { delete ov.deletedFloors; overridesChanged = true; }
+        }
+        if (overridesChanged) saveAreaOverrides();
+        const present = new Set(state.customPins.map(p => p.id));
+        const missing = DEFAULT_PINS.filter(d => keys.includes(d.areaKey) && !present.has(d.id) && !redundantDefaultHubIds.has(d.id));
+        if (missing.length) {
+            state.customPins.push(...missing.map(d => ({ ...clone(d), _default: true })));
+            saveCustomPins();
+        }
+    }
+
     // New Game map step: limit this save to the chosen map. An uploaded map is
     // stored like one made with CREATE AREA, with its rooms as room pins.
     // Returns where the player should start.
@@ -2917,8 +2940,14 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
             startFloorKey = built.startFloorKey;
         }
         if (!areas.length) return null;
+        if (map.choice !== "custom") restoreBuiltInAreas(areas);
         setScope({ areas });
-        const startPin = startLocationId ? getPinByLocationId(startLocationId) : null;
+        // The map's start room, or (if it was moved or renamed) its first room:
+        // never leave the player without a room on the map they picked.
+        const roomsInMap = state.customPins.filter(p => p.type === "room" && !p._generated && !p.hidden && areas.includes(p.areaKey));
+        let startPin = startLocationId ? getPinByLocationId(startLocationId) : null;
+        if (!startPin || !areas.includes(startPin.areaKey)) startPin = roomsInMap.find(p => p.areaKey === areas[0]) || roomsInMap[0] || null;
+        if (startPin) startLocationId = startPin.locationId;
         state.area = startPin?.areaKey || areas[0];
         state.floor = startPin?.floorKey || startFloorKey || getAllAreas()[state.area]?.floors?.[0]?.key || "floor_1";
         ensureValidFloorSelection();
