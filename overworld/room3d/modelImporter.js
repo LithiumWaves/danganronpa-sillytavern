@@ -20,6 +20,7 @@
 //     see-through silhouettes, as the game draws them, instead of a second
 //     copy of the sign (dropShadows.js)
 
+import { imageAlphaKind } from './alphaKind.js';
 import { loadThreeImport, loadThree } from '../../vfx/threeLoader.js';
 import { openZip, baseName } from './zipReader.js';
 import { detectUpAxis, estimateScale, estimateUnitsPerMeter, guessIsHallway, modelNameFromFile } from './modelMeta.js';
@@ -34,22 +35,7 @@ const extOf = (n) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] || '').toLowerCase();
 // convention, washes the game's deep shading out. Kept as a knob.
 export const COLOR_GAIN = 1.0;
 // Bump when processing changes, so the settings can offer to re-process.
-export const PROCESS_VERSION = 6;
-
-// Does this image have any meaningfully transparent pixels? Sampled small.
-function hasAlpha(image) {
-    try {
-        if (!image || !image.width) return false;
-        const s = 64;
-        const c = document.createElement('canvas');
-        c.width = s; c.height = s;
-        const g = c.getContext('2d', { willReadFrequently: true });
-        g.drawImage(image, 0, 0, s, s);
-        const d = g.getImageData(0, 0, s, s).data;
-        for (let i = 3; i < d.length; i += 4) if (d[i] < 200) return true;
-    } catch { /* tainted or odd image: assume opaque */ }
-    return false;
-}
+export const PROCESS_VERSION = 7;
 
 function collectTriangles(THREE, root) {
     root.updateMatrixWorld(true);
@@ -252,13 +238,33 @@ function unlitMaterial(THREE, m, alphaCache) {
         return shadowMaterial(THREE, m.name, map);
     }
     let cut = !!m?.alphaMap || (m?.opacity ?? 1) < 1 || !!m?.transparent || (m?.alphaTest || 0) > 0;
+    let kind = 'opaque';
     if (map?.image) {
-        if (!alphaCache.has(map.image)) alphaCache.set(map.image, hasAlpha(map.image));
-        cut = cut || alphaCache.get(map.image);
+        if (!alphaCache.has(map.image)) alphaCache.set(map.image, imageAlphaKind(map.image));
+        kind = alphaCache.get(map.image);
+        cut = cut || kind !== 'opaque';
     }
     if (map) {
         map.colorSpace = THREE.SRGBColorSpace;
         map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    }
+    // Soft see-through textures (decals, grime, light pools, light shafts,
+    // shadows) are blended over what's behind and pulled a hair towards the
+    // camera, so one lying on a floor shows on it instead of fighting it.
+    if (kind === 'blend') {
+        return new THREE.MeshBasicMaterial({
+            name: m?.name || '',
+            map,
+            color: 0xffffff,
+            vertexColors: true,
+            transparent: true,
+            depthWrite: false,
+            alphaTest: 0.01,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -4,
+            side: THREE.DoubleSide,
+        });
     }
     return new THREE.MeshBasicMaterial({
         name: m?.name || '',

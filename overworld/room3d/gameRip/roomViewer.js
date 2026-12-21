@@ -9,6 +9,8 @@
 // (quick, smaller copies, see assembleRoom's previewSize), so a big room is
 // never a long blank wait. The ceiling is cut away like the diorama's.
 
+import { alphaKind, imageAlphaKind } from '../alphaKind.js';
+
 const ROOT_CLASS = 'dangan-gview';
 export const PREVIEW_TEXTURE_SIZE = 512;
 
@@ -126,12 +128,14 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
             if (closed) return;
             try {
                 const d = src.lazy ? src.lazy() : src;
-                let t;
+                let t, kind;
                 if (d.png) {
                     const bmp = await createImageBitmap(new Blob([d.png], { type: 'image/png' }));
                     t = new THREE.Texture(bmp);
+                    kind = imageAlphaKind(bmp);
                 } else {
                     t = new THREE.DataTexture(new Uint8Array(d.data.buffer, d.data.byteOffset, d.data.byteLength), d.width, d.height, THREE.RGBAFormat);
+                    kind = alphaKind(d.data, { step: Math.max(1, Math.floor(d.width * d.height / 4096)) });
                 }
                 if (closed) { t.dispose(); return; }
                 t.flipY = false;
@@ -146,7 +150,16 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
                 for (const mat of byTexture.get(key) || []) {
                     mat.map = t;
                     mat.color.copy(mat.userData.tint);
-                    mat.alphaTest = 0.3;
+                    // As the importer draws it (modelImporter.js unlitMaterial):
+                    // soft see-through blends, hard-edged cuts out.
+                    if (kind === 'blend') {
+                        mat.transparent = true;
+                        mat.depthWrite = false;
+                        mat.alphaTest = 0.01;
+                        mat.polygonOffset = true;
+                        mat.polygonOffsetFactor = -1;
+                        mat.polygonOffsetUnits = -4;
+                    } else if (kind === 'cutout') mat.alphaTest = 0.5;
                     mat.needsUpdate = true;
                 }
                 done++;

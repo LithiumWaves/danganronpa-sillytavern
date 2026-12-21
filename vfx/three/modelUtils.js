@@ -51,6 +51,13 @@ export function makeUnlit(THREE, root) {
                 opacity: m.opacity ?? 1,
                 alphaTest: m.alphaTest || 0,
                 side: m.side ?? THREE.FrontSide,
+                // Blended pieces (decals, light pools, shadows) don't hide
+                // what's behind them, and sit just in front of the surface
+                // they lie on instead of flickering against it.
+                depthWrite: m.transparent ? false : (m.depthWrite ?? true),
+                polygonOffset: !!m.transparent,
+                polygonOffsetFactor: m.transparent ? -1 : 0,
+                polygonOffsetUnits: m.transparent ? -4 : 0,
             });
             m.dispose?.();
             return basic;
