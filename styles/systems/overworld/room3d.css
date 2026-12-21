@@ -2000,6 +2000,67 @@ body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff
 .dangan-grip-parts[hidden], .dangan-grip-preview[hidden] { display: none; }
 .dangan-grip-preview { width: 100%; max-width: 320px; aspect-ratio: 16 / 10; border-radius: 6px; border: 1px solid rgba(138, 197, 255, 0.25); }
 .dangan-grip-status { font-size: 11px; color: rgba(255, 210, 120, 0.95); overflow-wrap: anywhere; }
+/* Map pictures from the player's game (imagePicker.js) */
+.dangan-gimg-box { width: 760px; }
+.dangan-gimg-filter { flex: 1 1 160px; min-width: 0; box-sizing: border-box; }
+.dangan-gimg-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 6px;
+    overflow-y: auto;
+    min-height: 120px;
+    max-height: 40vh;
+    padding-right: 4px;
+}
+.dangan-gimg-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 6px;
+    min-width: 0;
+    border: 1px solid rgba(138, 197, 255, 0.2);
+    border-radius: 6px;
+    background: rgba(8, 18, 40, 0.6);
+    color: rgba(213, 238, 255, 0.9);
+    font-size: 10px;
+    cursor: pointer;
+}
+.dangan-gimg-tile[hidden] { display: none; }
+.dangan-gimg-tile:hover, .dangan-gimg-tile:focus-visible { border-color: rgba(138, 197, 255, 0.6); }
+.dangan-gimg-tile.is-chosen { border-color: rgba(138, 197, 255, 0.95); background: rgba(138, 197, 255, 0.15); }
+.dangan-gimg-tile canvas {
+    max-width: 120px;
+    max-height: 90px;
+    background: repeating-conic-gradient(rgba(255, 255, 255, 0.08) 0 25%, transparent 0 50%) 0 0 / 12px 12px;
+}
+.dangan-gimg-tile small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(170, 210, 255, 0.7); }
+.dangan-gimg-chosen { display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.dangan-gimg-chosen[hidden] { display: none; }
+.dangan-gimg-view { font-size: 11px; color: rgba(213, 238, 255, 0.85); }
+.dangan-gimg-view canvas {
+    display: block;
+    max-width: 100%;
+    max-height: 26vh;
+    border: 1px solid rgba(138, 197, 255, 0.25);
+    background: repeating-conic-gradient(rgba(255, 255, 255, 0.08) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+}
+.dangan-gimg-name { font-size: 10px; color: rgba(170, 210, 255, 0.7); overflow-wrap: anywhere; text-align: center; }
+.map-create-area-upload-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.map-create-area-game-btn {
+    border: 1px solid rgba(138, 197, 255, 0.4);
+    border-radius: 999px;
+    background: rgba(14, 40, 80, 0.7);
+    color: rgba(213, 238, 255, 0.85);
+    padding: 6px 14px;
+    font: inherit;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+.map-create-area-game-btn:hover, .map-create-area-game-btn:focus-visible { border-color: rgba(170, 226, 255, 0.9); color: #f3fbff; }
+
 @media (max-width: 560px) {
     .dangan-grip-box { padding: 16px; }
     .dangan-grip-row { grid-template-columns: auto minmax(0, 1fr); }

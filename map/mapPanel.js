@@ -323,6 +323,14 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
             const path = await uploadImage(floor.image, { prefix: "floor" });
             if (path) { floor.image = path; changed = true; }
         }
+        // New pictures for built-in floors (Edit floor).
+        for (const ov of Object.values(layout.areaOverrides || {})) {
+            for (const [key, image] of Object.entries(ov?.floorImages || {})) {
+                if (!String(image).startsWith("data:")) continue;
+                const path = await uploadImage(image, { prefix: "floor" });
+                if (path) { ov.floorImages[key] = path; changed = true; }
+            }
+        }
         if (!changed) return;
         saveSettings?.();
         state.customAreas = loadCustomAreas();
@@ -335,7 +343,9 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
     let floorUploadAgain = false;
     function uploadNewFloorImages() {
         const layout = getSettingsRoot?.()?.mapLayout;
-        if (!listCustomFloors(layout).some((f) => f?.image?.startsWith?.("data:"))) return;
+        const pending = listCustomFloors(layout).some((f) => f?.image?.startsWith?.("data:"))
+            || Object.values(layout?.areaOverrides || {}).some((ov) => Object.values(ov?.floorImages || {}).some((v) => String(v).startsWith("data:")));
+        if (!pending) return;
         if (floorUpload) {
             floorUploadAgain = true;
             return;
@@ -401,6 +411,7 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                     label: ov.floorRenames?.[f.key] ?? f.label,
                     description: ov.floorDescs?.[f.key] ?? f.description,
                     id: ov.floorIds?.[f.key] ?? f.id ?? "",
+                    image: ov.floorImages?.[f.key] ?? f.image,
                 }));
             combined[key] = {
                 ...area,
@@ -1131,6 +1142,21 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         }
     }
 
+    // "FROM GAME…" beside a floor's UPLOAD IMAGE: a picture from the player's
+    // own game archive (gameRip/imagePicker.js, loaded on first use).
+    const GAME_PICTURE_BUTTON = `<button type="button" class="map-create-area-game-btn" title="Use a picture from your own copy of Trigger Happy Havoc, Goodbye Despair or Killing Harmony">FROM GAME…</button>`;
+    function wireGamePicture($modal, onPick) {
+        $modal.find(".map-create-area-game-btn").on("click", async (e) => {
+            e.preventDefault();
+            try {
+                const { pickGamePicture } = await import("../overworld/room3d/gameRip/imagePicker.js");
+                pickGamePicture({ onPick });
+            } catch (err) {
+                console.warn("[Dangan][Map] game pictures unavailable:", err);
+            }
+        });
+    }
+
     function openRenameAreaModal(areaKey) {
         $(".map-create-area-modal").remove();
         const area = getAllAreas()[areaKey];
@@ -1233,6 +1259,7 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         const floor = getAreaFloor(areaKey, floorKey);
         if (!floor) return;
         const unlockAt = getFloorUnlockChapter(layoutStore(), areaKey, floorKey);
+        const builtInImageChanged = isBuiltInArea(areaKey) && !!state.areaOverrides[areaKey]?.floorImages?.[floorKey];
 
         const $modal = $(`
             <div class="map-create-area-modal">
@@ -1251,6 +1278,18 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                         <input type="text" class="map-create-area-input" id="mrf-desc" maxlength="120" value="${escapeHtml(floor.description || '')}" />
                     </div>
                     <div class="map-create-area-field">
+                        <div class="map-create-area-label">MAP IMAGE</div>
+                        <div class="map-create-area-upload-row">
+                            <label class="map-create-area-upload-label">
+                                <span class="map-create-area-upload-text">${floor.image ? "CHANGE IMAGE" : "UPLOAD IMAGE"}</span>
+                                <input type="file" class="map-create-area-file" accept="image/*" style="display:none" />
+                            </label>
+                            ${GAME_PICTURE_BUTTON}
+                            ${builtInImageChanged ? `<button type="button" class="map-create-area-game-btn" data-floor-image-reset title="Go back to this floor's original picture">ORIGINAL</button>` : ""}
+                        </div>
+                        <div class="map-create-area-filename"></div>
+                    </div>
+                    <div class="map-create-area-field">
                         <div class="map-create-area-label">OPENS IN</div>
                         <select class="map-create-area-input" id="mrf-unlock">${[0,1,2,3,4,5,6,7,8,9,10].map(i => `<option value="${i}"${i === unlockAt ? " selected" : ""}>${i === 0 ? "Always open" : chapterName(i)}</option>`).join("")}</select>
                         <div class="map-create-area-hint">Until then nobody spawns here and Move To won't lead here.</div>
@@ -1264,6 +1303,26 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
         `);
         $("body").append($modal);
         $modal.find("#mrf-name").trigger("focus").trigger("select");
+
+        // undefined = keep the picture, "" = back to the original, else a new one.
+        let newImage;
+        const showImage = (name) => {
+            $modal.find(".map-create-area-filename").text(name);
+            $modal.find(".map-create-area-upload-text").text("CHANGE IMAGE");
+        };
+        $modal.find(".map-create-area-file").on("change", function () {
+            const file = this.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => { newImage = e.target.result; showImage(file.name); };
+            reader.readAsDataURL(file);
+        });
+        wireGamePicture($modal, (dataUrl, label) => { newImage = dataUrl; showImage(label); });
+        $modal.find("[data-floor-image-reset]").on("click", function () {
+            newImage = "";
+            $modal.find(".map-create-area-filename").text("Original picture");
+            $(this).remove();
+        });
 
         $modal.find("#mrf-id").on("input", function () {
             const el = this;
@@ -1291,7 +1350,10 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                     extra.label = newLabel.toUpperCase();
                     extra.description = newDesc;
                     extra.id = newId;
+                    if (newImage) extra.image = newImage;
                 } else {
+                    if (newImage) (ov.floorImages ??= {})[floorKey] = newImage;
+                    else if (newImage === "" && ov.floorImages) delete ov.floorImages[floorKey];
                     if (!ov.floorRenames) ov.floorRenames = {};
                     if (!ov.floorDescs)   ov.floorDescs   = {};
                     if (!ov.floorIds)     ov.floorIds     = {};
@@ -1304,7 +1366,11 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
             } else {
                 const ca = state.customAreas.find(a => a.key === areaKey);
                 const f = ca?.floors.find(f => f.key === floorKey);
-                if (f) { f.label = newLabel.toUpperCase(); f.description = newDesc; f.id = newId; saveCustomAreas(); }
+                if (f) {
+                    f.label = newLabel.toUpperCase(); f.description = newDesc; f.id = newId;
+                    if (newImage) f.image = newImage;
+                    saveCustomAreas();
+                }
             }
             $modal.remove();
             renderMapPanel();
@@ -1382,10 +1448,13 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                     </div>
                     <div class="map-create-area-field">
                         <div class="map-create-area-label">MAP IMAGE <span class="map-create-area-optional">(optional)</span></div>
-                        <label class="map-create-area-upload-label">
-                            <span class="map-create-area-upload-text">UPLOAD IMAGE</span>
-                            <input type="file" class="map-create-area-file" accept="image/*" style="display:none" />
-                        </label>
+                        <div class="map-create-area-upload-row">
+                            <label class="map-create-area-upload-label">
+                                <span class="map-create-area-upload-text">UPLOAD IMAGE</span>
+                                <input type="file" class="map-create-area-file" accept="image/*" style="display:none" />
+                            </label>
+                            ${GAME_PICTURE_BUTTON}
+                        </div>
                         <div class="map-create-area-filename"></div>
                     </div>
                     <div class="map-create-area-actions">
@@ -1423,6 +1492,11 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                 $modal.find(".map-create-area-upload-text").text("CHANGE IMAGE");
             };
             reader.readAsDataURL(file);
+        });
+        wireGamePicture($modal, (dataUrl, label) => {
+            pendingImageDataUrl = dataUrl;
+            $modal.find(".map-create-area-filename").text(label);
+            $modal.find(".map-create-area-upload-text").text("CHANGE IMAGE");
         });
 
         $modal.find(".map-create-area-save").on("click", () => {
@@ -1519,10 +1593,13 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                     </div>
                     <div class="map-create-area-field">
                         <div class="map-create-area-label">MAP IMAGE <span class="map-create-area-optional">(optional)</span></div>
-                        <label class="map-create-area-upload-label">
-                            <span class="map-create-area-upload-text">UPLOAD IMAGE</span>
-                            <input type="file" class="map-create-area-file" accept="image/*" style="display:none" />
-                        </label>
+                        <div class="map-create-area-upload-row">
+                            <label class="map-create-area-upload-label">
+                                <span class="map-create-area-upload-text">UPLOAD IMAGE</span>
+                                <input type="file" class="map-create-area-file" accept="image/*" style="display:none" />
+                            </label>
+                            ${GAME_PICTURE_BUTTON}
+                        </div>
                         <div class="map-create-area-filename"></div>
                     </div>
                     <div class="map-create-area-actions">
@@ -1567,6 +1644,11 @@ export function createMapPanelController({ extensionFolderPath, getItemsPanelCon
                 $modal.find(".map-create-area-upload-text").text("CHANGE IMAGE");
             };
             reader.readAsDataURL(file);
+        });
+        wireGamePicture($modal, (dataUrl, label) => {
+            pendingImageDataUrl = dataUrl;
+            $modal.find(".map-create-area-filename").text(label);
+            $modal.find(".map-create-area-upload-text").text("CHANGE IMAGE");
         });
 
         $modal.find(".map-create-area-save").on("click", () => {
