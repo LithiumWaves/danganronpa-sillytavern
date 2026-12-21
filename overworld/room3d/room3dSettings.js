@@ -23,6 +23,8 @@ export function mountRoom3dSettings(container, deps) {
         <div class="dangan-r3d-actions">
             <button type="button" class="settings-small-button dangan-r3d-import">Import room models…</button>
             <input type="file" class="dangan-r3d-file" accept=".zip,.glb" multiple hidden />
+            <button type="button" class="settings-small-button dangan-r3d-game" title="Read rooms straight from your own copy of Trigger Happy Havoc or Goodbye Despair (pick dr1_data.wad or dr2_data.wad from the game's Steam folder)">Import from game…</button>
+            <input type="file" class="dangan-r3d-game-file" accept=".wad" hidden />
             <button type="button" class="settings-small-button dangan-r3d-share-import" title="Add a room, floor or map someone else exported (.diorama.zip)">Import shared diorama…</button>
             <button type="button" class="settings-small-button dangan-r3d-share-export" title="Pack a room, floor or map with its models and doors into one file to share">Export diorama…</button>
         </div>
@@ -62,7 +64,7 @@ export function mountRoom3dSettings(container, deps) {
             <input type="range" class="dangan-r3d-char" min="0.5" max="1.6" step="0.05" />
         </label>
         <div class="dangan-r3d-list"></div>
-        <div class="settings-note">Each .zip holds one room's .obj, .mtl and textures (a .glb works too). Models are stored in this browser only; they don't follow you to another browser or device.</div>`;
+        <div class="settings-note">Each .zip holds one room's .obj, .mtl and textures (a .glb works too). <b>Import from game…</b> reads rooms straight from your own Steam copy of Trigger Happy Havoc or Goodbye Despair: pick <code>dr1_data.wad</code> or <code>dr2_data.wad</code> in the game's folder. Models are stored in this browser only; they don't follow you to another browser or device.</div>`;
     const $list = container.querySelector('.dangan-r3d-list');
     const $progress = container.querySelector('.dangan-r3d-progress');
     const $file = container.querySelector('.dangan-r3d-file');
@@ -165,6 +167,22 @@ export function mountRoom3dSettings(container, deps) {
     }
 
     container.querySelector('.dangan-r3d-import').addEventListener('click', () => $file.click());
+    const $gameFile = container.querySelector('.dangan-r3d-game-file');
+    container.querySelector('.dangan-r3d-game').addEventListener('click', () => $gameFile.click());
+    $gameFile.addEventListener('change', async () => {
+        const file = $gameFile.files?.[0];
+        $gameFile.value = '';
+        if (!file) return;
+        const { openGamePicker } = await import('./gameRip/gamePicker.js');
+        openGamePicker({
+            file,
+            pins: roomPins,
+            describeArea: deps.describeArea,
+            assign,
+            toast: deps.toast,
+            onDone: render,
+        });
+    });
     container.querySelector('.dangan-r3d-share-import').addEventListener('click', () => deps.importShared?.());
     container.querySelector('.dangan-r3d-share-export').addEventListener('click', () => deps.exportShared?.());
     $file.addEventListener('change', async () => {

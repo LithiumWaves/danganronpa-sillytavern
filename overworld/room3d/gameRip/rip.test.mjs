@@ -1,0 +1,74 @@
+// node overworld/room3d/gameRip/rip.test.mjs
+// Listing rooms and assembling one, from a .wad built in memory.
+import { buildWad } from './wad.js';
+import { buildPak } from './pak.js';
+import { buildGmo } from './gmo.js';
+import { pakEntryNames } from './pakNames.js';
+import { scanGameArchive, loadRoom, assembleRoom, describeArchive } from './rip.js';
+import { isBasePart, hintFromNames, detectGame } from './games.js';
+
+function assert(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); }
+
+function tga(r, g, b) {
+    const t = new Uint8Array(18 + 4 * 4);
+    t[2] = 2; t[12] = 2; t[14] = 2; t[16] = 32; t[17] = 8;
+    for (let i = 0; i < 4; i++) t.set([b, g, r, 255], 18 + i * 4);
+    return t;
+}
+const quad = (texture, y = 0) => buildGmo({
+    texture,
+    vertices: [{ p: [0, y, 0], uv: [0, 0] }, { p: [4, y, 0], uv: [1, 0] }, { p: [4, y, 4], uv: [1, 1] }, { p: [0, y, 4], uv: [0, 1] }],
+    triangles: [[0, 1, 2], [0, 2, 3]],
+});
+
+// bg_000 in the real game: 3 .dat, bg_000_p00.gmo, dummy_floor_00.tga, dummy_wall_00.tga
+const names = pakEntryNames('dr1', 'bg_000');
+assert(names.length === 6 && names[3] === 'bg_000_p00.gmo', 'name table for bg_000');
+const pak0 = buildPak([new Uint8Array(4), new Uint8Array(4), new Uint8Array(4), quad('dummy_floor_00.png'), tga(255, 0, 0), tga(0, 0, 255)]);
+// bg_016 with an unexpected number of files: names fall back.
+const pak16 = buildPak([quad('bg_016_benki.tga'), quad('bg_016_other.tga', 2), tga(0, 255, 0)]);
+const wad = buildWad([
+    { path: 'Dr1/data/all/modelbg/bg_000.pak', data: pak0 },
+    { path: 'Dr1/data/all/modelbg/bg_016.pak', data: pak16 },
+    { path: 'Dr1/data/all/bgm/dr1_bgm.ogg', data: new Uint8Array(10) },
+]);
+const blob = new Blob([wad]);
+blob.name = 'dr1_data.wad';
+
+const scan = await scanGameArchive(blob);
+assert(scan.game === 'dr1' && scan.rooms.length === 2, 'two rooms found in a DR1 archive');
+const r16 = scan.rooms.find(r => r.pak === 'bg_016');
+assert(r16.name === 'Toilets' && r16.known, 'known room named');
+assert(r16.hint.length > 0 && r16.hint.length <= 5, 'texture words as a hint');
+
+const l0 = await loadRoom(blob, scan, scan.rooms[0]);
+assert(l0.names && l0.parts.length === 1 && l0.parts[0].fileName === 'bg_000_p00.gmo', 'pak entries named from the table');
+const a0 = assembleRoom(l0);
+assert(a0.meshes.length === 1 && a0.meshes[0].textureKey === 'dummy_floor_00', 'texture matched by name, whatever its extension in the model');
+const t = a0.textures.get('dummy_floor_00');
+assert(t.width === 2 && t.data[0] === 255 && t.data[2] === 0, 'texture decoded');
+assert(a0.stats.triangles === 2, 'triangles counted');
+
+const l16 = await loadRoom(blob, scan, r16);
+assert(!l16.names && l16.warnings.length === 1, 'count mismatch warns and drops the names');
+const a16 = assembleRoom(l16);
+assert(a16.meshes.length === 2 && a16.meshes.every(m => m.textureKey === null), 'unmatched textures leave meshes untextured');
+assert(a16.warnings.some(w => w.startsWith('textures not found')), 'missing textures reported');
+const only = assembleRoom(l16, [l16.parts[1].index]);
+assert(only.meshes.length === 1 && only.meshes[0].positions[1] === 2, 'only the chosen parts');
+let threw = false;
+try { assembleRoom(l16, []); } catch { threw = true; }
+assert(threw, 'choosing nothing is an error');
+
+const report = await describeArchive(blob);
+assert(report.includes('bg_000_p00.gmo') && report.includes('2 rooms') === false && report.includes('2 room paks'), 'report lists parts');
+
+let refused = false;
+try { await scanGameArchive(new Blob([buildWad([{ path: 'Dr1/data/us/script/e00.lin', data: new Uint8Array(4) }])])); } catch (e) { refused = /no room models/.test(e.message); }
+assert(refused, 'a wad without rooms is refused with a reason');
+
+assert(detectGame(['Dr2/data/all/x', 'Dr2/data/all/y', 'Dr1/z']) === 'dr2', 'game detected by majority');
+assert(isBasePart('bg_001_p00.gmo') && !isBasePart('bg_001_p09b1.gmo') && !isBasePart('bg_072_p03s01.gmo') && isBasePart('bg_072_p02s00.gmo'), 'part defaults');
+assert(hintFromNames('bg_001', ['bg_001_floor_01.tga', 'bg_001_shutter_01.tga', 'bg_001_shutter_02.tga'])[0] === 'shutter', 'hint skips dull words');
+
+console.log('gameRip rip: all tests passed');

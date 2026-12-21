@@ -468,27 +468,33 @@ export async function importRoomFile(file, { onStage, gain: gainOverride } = {})
         throw new Error('expected a .zip (with .obj/.mtl/textures) or a .glb');
     }
 
-    let glb, meta;
     try {
-        onStage?.('cleaning up');
-        const done = await processRoomScene(THREE, group, { gain });
-        meta = done.meta;
-        onStage?.('packing');
-        const { GLTFExporter } = await loadThreeImport();
-        glb = await exportGlb(THREE, GLTFExporter, done.group);
+        return await importRoomGroup(THREE, group, { name, fileName: file.name, source: ext, gain, warnings, onStage });
     } finally {
         blobUrls.forEach(u => URL.revokeObjectURL(u));
     }
+}
+
+// Clean up, pack and store a room already built as a Three.js group (a
+// parsed file, or a room read from the game's own archive). `hallway`
+// overrides the size-based guess.
+export async function importRoomGroup(THREE, group, { name, fileName, source, gain = COLOR_GAIN, warnings = [], onStage, hallway } = {}) {
+    onStage?.('cleaning up');
+    const done = await processRoomScene(THREE, group, { gain });
+    const meta = done.meta;
+    onStage?.('packing');
+    const { GLTFExporter } = await loadThreeImport();
+    const glb = await exportGlb(THREE, GLTFExporter, done.group);
 
     const sizeV = { x: meta.size[0], y: meta.size[1], z: meta.size[2] };
     const record = {
         id: newModelId(),
         name,
-        fileName: file.name,
+        fileName,
         glb,
         size: glb.size,
         createdAt: Date.now(),
-        meta: { ...meta, source: ext, hallway: guessIsHallway(name, sizeV), warnings },
+        meta: { ...meta, source, hallway: typeof hallway === 'boolean' ? hallway : guessIsHallway(name, sizeV), warnings },
     };
     onStage?.('saving');
     await putModel(record);

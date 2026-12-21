@@ -1960,3 +1960,49 @@ body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff
 .dangan-share-summary { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; color: rgba(213, 238, 255, 0.95); }
 .dangan-share-progress, .dangan-share-error { font-size: 11px; color: rgba(255, 210, 120, 0.95); }
 .dangan-share-error { color: rgba(255, 130, 130, 0.95); }
+
+/* "Import from game…": rooms read from the player's own .wad */
+.dangan-grip-box { width: 640px; max-height: 88vh; }
+.dangan-grip-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 11px; color: rgba(213, 238, 255, 0.85); }
+.dangan-grip-tools label { display: flex; gap: 6px; align-items: center; margin-right: auto; }
+.dangan-grip-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; min-height: 120px; max-height: 52vh; padding-right: 4px; }
+.dangan-grip-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 200px);
+    gap: 8px;
+    align-items: start;
+    padding: 8px;
+    border: 1px solid rgba(138, 197, 255, 0.18);
+    border-radius: 8px;
+    background: rgba(138, 197, 255, 0.04);
+}
+.dangan-grip-row[hidden] { display: none; }
+.dangan-grip-row.is-known { border-color: rgba(138, 197, 255, 0.35); }
+.dangan-grip-row.is-done { opacity: 0.55; }
+.dangan-grip-row:has(.dangan-grip-pick:checked) { border-color: rgba(138, 197, 255, 0.8); background: rgba(138, 197, 255, 0.1); }
+.dangan-grip-pick { margin-top: 6px; }
+.dangan-grip-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dangan-grip-main small { font-size: 10px; color: rgba(170, 210, 255, 0.7); overflow-wrap: anywhere; }
+.dangan-grip-name {
+    width: 100%;
+    box-sizing: border-box;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid rgba(138, 197, 255, 0.3);
+    border-radius: 6px;
+    color: rgba(213, 238, 255, 0.95);
+    padding: 4px 8px;
+    font-size: 12px;
+}
+.dangan-grip-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dangan-grip-side .settings-select { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+.dangan-grip-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.dangan-grip-parts { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: rgba(213, 238, 255, 0.85); padding: 4px 0; }
+.dangan-grip-parts label { display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; }
+.dangan-grip-parts[hidden], .dangan-grip-preview[hidden] { display: none; }
+.dangan-grip-preview { width: 100%; max-width: 320px; aspect-ratio: 16 / 10; border-radius: 6px; border: 1px solid rgba(138, 197, 255, 0.25); }
+.dangan-grip-status { font-size: 11px; color: rgba(255, 210, 120, 0.95); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+    .dangan-grip-box { padding: 16px; }
+    .dangan-grip-row { grid-template-columns: auto minmax(0, 1fr); }
+    .dangan-grip-side { grid-column: 1 / -1; }
+}

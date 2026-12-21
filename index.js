@@ -21717,13 +21717,39 @@ async function applyTitleScreen3d(threeD, map) {
             toastr.success(`${ok} room model${ok === 1 ? "" : "s"} imported.`, "3D rooms");
         }
     }
-    if (!threeD.openDiorama) return null;
-    return () => {
+    const openDiorama = threeD.openDiorama ? () => {
         const start = mapPanelController?.getPinByLocationId?.(getCurrentLocationId());
         const pins = (mapPanelController?.getEveryPin?.() || []).filter((p) => inMap(p) && p.model);
         const at = (start && pins.some((p) => p.areaKey === start.areaKey && p.floorKey === start.floorKey)) ? start : pins[0];
         if (at) void openFloorDiorama(at.areaKey, at.floorKey);
         else toastr.info("No room has a 3D model yet. Import one in Monopad › Settings › 3D rooms, then open the diorama from the MAP tab.", "3D diorama", { timeOut: 9000 });
+    } : null;
+    if (!threeD.gameArchive) return openDiorama;
+    // Rooms from the player's own game: pick them once the title screen has
+    // closed, then go on to the diorama if that was asked for.
+    return () => {
+        void import("./overworld/room3d/gameRip/gamePicker.js").then(({ openGamePicker }) => {
+            const areaLabels = new Map();
+            for (const a of mapPanelController?.getAllAreas?.() || []) {
+                for (const f of a.floors || []) areaLabels.set(`${a.key}/${f.key}`, `${a.label} · ${f.label}`);
+            }
+            return openGamePicker({
+                file: threeD.gameArchive,
+                pins: () => (mapPanelController?.getEveryPin?.() || []).filter(inMap),
+                describeArea: (pin) => areaLabels.get(`${pin.areaKey}/${pin.floorKey}`) || pin.areaKey || "Other",
+                assign: (modelId, pinId) => import("./overworld/room3d/modelStore.js").then(({ modelRef }) => mapPanelController?.setPinModel?.(pinId, modelRef(modelId))),
+                toast: (type, msg) => toastr[type]?.(msg, "3D rooms", { timeOut: 8000 }),
+                onDone: async () => {
+                    try { await room3dSettingsView?.render?.(); } catch { /* not mounted */ }
+                    try { room3dLayer?.refresh?.(); } catch { /* not built yet */ }
+                },
+                onClose: openDiorama,
+            });
+        }).catch((e) => {
+            console.warn("[Dangan][Title] game rooms:", e);
+            toastr.warning(`Couldn't open the game's rooms (${e?.message || e}). Try Monopad › Settings › 3D rooms › Import from game…`, "3D rooms", { timeOut: 9000 });
+            openDiorama?.();
+        });
     };
 }
 

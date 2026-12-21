@@ -176,6 +176,7 @@ export function buildThreeDPayload(state) {
         explore,
         trial,
         roomModelFiles: explore ? [...(state.roomModelFiles || [])] : [],
+        gameArchive: explore ? state.gameArchive || null : null,
         openDiorama: explore && !!state.openDiorama,
         courtroomFile: trial && state.courtroomChoice === "custom" ? state.courtroomFile || null : null,
     };
@@ -236,6 +237,8 @@ export function mountNewGamePanel(container, api) {
         explore3d: !!setting("room3dEnabled"),
         trial3d: (() => { try { return !!services.get3dTrialEnabled?.(); } catch { return false; } })(),
         roomModelFiles: [],
+        // dr1_data.wad / dr2_data.wad from the player's own install.
+        gameArchive: null,
         openDiorama: false,
         courtroomChoice: "builtin",
         courtroomFile: null,
@@ -488,6 +491,15 @@ export function mountNewGamePanel(container, api) {
                         ${files ? `<ol class="dgn-title-rooms">${files}</ol>` : ""}
                         <p class="dgn-title-note">.zip (.obj, .mtl and textures) or .glb, one room each. They're matched to your rooms by name when you press BEGIN.</p>
                     </div>
+                    <div class="dgn-title-field">
+                        <span>ROOMS FROM YOUR GAME (OPTIONAL)</span>
+                        <label class="dgn-title-btn is-small dgn-title-floor-upload">
+                            ${state.gameArchive ? "CHANGE GAME FILE…" : "PICK GAME FILE…"}
+                            <input type="file" class="dgn-title-3d-game" accept=".wad" hidden>
+                        </label>
+                        ${state.gameArchive ? `<ol class="dgn-title-rooms"><li class="dgn-title-room"><span class="dgn-title-room-num">★</span><span class="dgn-title-3d-file">${escapeHtml(state.gameArchive.name)}</span><button type="button" class="dgn-title-btn is-small" data-game-remove aria-label="Don't use ${escapeHtml(state.gameArchive.name)}">✕</button></li></ol>` : ""}
+                        <p class="dgn-title-note">Own Trigger Happy Havoc or Goodbye Despair on Steam? Pick <b>dr1_data.wad</b> or <b>dr2_data.wad</b> from the game's folder. After BEGIN you choose which of its rooms to bring in. It's all read here, from your own copy.</p>
+                    </div>
                     <label class="dgn-title-3d-check"><input type="checkbox" class="dgn-title-3d-diorama"${state.openDiorama ? " checked" : ""}> Open the 3D diorama after BEGIN, to place doors, the start point and walls</label>` : ""}
             </div>
             ${switchRow("3D CLASS TRIALS", "data-3d-trial", state.trial3d)}
@@ -624,7 +636,7 @@ export function mountNewGamePanel(container, api) {
 
     const threeDText = (t) => {
         const parts = [];
-        parts.push(t.explore ? `Exploration on${t.roomModelFiles.length ? ` <small>(${t.roomModelFiles.length} room model${t.roomModelFiles.length === 1 ? "" : "s"} to import)</small>` : ""}` : "Exploration off");
+        parts.push(t.explore ? `Exploration on${t.roomModelFiles.length ? ` <small>(${t.roomModelFiles.length} room model${t.roomModelFiles.length === 1 ? "" : "s"} to import)</small>` : ""}${t.gameArchive ? ` <small>(rooms from ${escapeHtml(t.gameArchive.name)})</small>` : ""}` : "Exploration off");
         parts.push(t.trial ? `Trials on <small>(${t.courtroomFile ? escapeHtml(t.courtroomFile.name) : "built-in courtroom"})</small>` : "Trials off");
         return parts.join(" · ");
     };
@@ -863,6 +875,12 @@ export function mountNewGamePanel(container, api) {
             bodyEl.querySelector("[data-3d-trial]")?.focus({ preventScroll: true });
             return;
         }
+        if (t.closest?.("[data-game-remove]")) {
+            state.gameArchive = null;
+            sfx("close");
+            renderStep();
+            return;
+        }
         const modelRemove = t.closest?.("[data-model-remove]");
         if (modelRemove) {
             state.roomModelFiles.splice(Number(modelRemove.dataset.modelRemove), 1);
@@ -997,6 +1015,20 @@ export function mountNewGamePanel(container, api) {
                     state.error = `Can't use ${file.name}: ${e?.message || e}`;
                 })
                 .finally(() => { if (!disposed && state.step === "map") renderStep(); });
+            return;
+        }
+        if (t.classList.contains("dgn-title-3d-game")) {
+            const file = t.files?.[0];
+            t.value = "";
+            if (!file) return;
+            if (!/\.wad$/i.test(file.name)) {
+                state.error = `${file.name} isn't a .wad file. Pick dr1_data.wad or dr2_data.wad from the game's folder.`;
+            } else {
+                state.gameArchive = file;
+                state.error = "";
+                sfx("click");
+            }
+            renderStep();
             return;
         }
         if (t.classList.contains("dgn-title-3d-models")) {
