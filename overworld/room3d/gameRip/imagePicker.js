@@ -12,9 +12,11 @@ import { listImageSources, readSourceImages, readGameImage } from './gameImages.
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const THUMB = 120;
 const MIN_SIDE = 32;
+const BATCH = 150;   // pause after this many pictures; Continue carries on
+const SLICE_MS = 12; // give the page back this often while searching
 
 let lastFile = null;
-const searches = new WeakMap(); // File -> { scan, images, next, error }
+const searches = new WeakMap(); // File -> { scan, images, next, error, pauseAt }
 
 function chooseFile(then) {
     const input = document.createElement('input');
@@ -48,12 +50,17 @@ async function toCanvas(d) {
     return c;
 }
 
-function shrink(src, max) {
-    const k = Math.min(1, max / Math.max(src.width, src.height));
+// Decoded picture -> small canvas, without a full-size canvas in between.
+async function thumbOf(d, max) {
+    const w = d.width || 1, h = d.height || 1;
+    const k = Math.min(1, max / Math.max(w, h));
+    const tw = Math.max(1, Math.round(w * k)), th = Math.max(1, Math.round(h * k));
+    const src = d.png ? new Blob([d.png], { type: 'image/png' }) : new ImageData(d.data, d.width, d.height);
+    const bmp = await createImageBitmap(src, { resizeWidth: tw, resizeHeight: th, resizeQuality: 'medium' });
     const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(src.width * k));
-    c.height = Math.max(1, Math.round(src.height * k));
-    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    c.width = bmp.width; c.height = bmp.height;
+    c.getContext('2d').drawImage(bmp, 0, 0);
+    bmp.close?.();
     return c;
 }
 
@@ -104,6 +111,8 @@ export async function openImagePicker(file, deps) {
         <div class="map-create-area-confirm-text">Searching <strong>${esc(file.name)}</strong> for pictures, likely map files first. The map screens may come in pieces (an outline here, labels there); pick the one that suits the floor. Everything is read here in your browser from your own copy of the game.</div>
         <div class="dangan-grip-tools">
             <input type="search" class="map-create-area-input dangan-gimg-filter" placeholder="Filter by file name…" aria-label="Filter by file name">
+            <label title="Packs whose names look like interface art (flash, menus, CGs…), after the map-looking ones"><input type="checkbox" class="dangan-gimg-ui"> Also interface art</label>
+            <label title="Every pack in the archive, 3D room textures included. Slow."><input type="checkbox" class="dangan-gimg-all"> Everything (slow)</label>
             <label><input type="checkbox" class="dangan-gimg-small"> Show small pictures</label>
             <button type="button" class="settings-small-button" data-gimg="toggle">Stop</button>
             <button type="button" class="settings-small-button" data-gimg="file">Change file…</button>
@@ -125,6 +134,19 @@ export async function openImagePicker(file, deps) {
     const $small = box.querySelector('.dangan-gimg-small');
     const $toggle = box.querySelector('[data-gimg="toggle"]');
     const $use = box.querySelector('[data-gimg="use"]');
+    const $ui = box.querySelector('.dangan-gimg-ui');
+    const $all = box.querySelector('.dangan-gimg-all');
+    // Sources are sorted by priority, so each scope is a prefix of the list:
+    // 0 map-looking names, 1 interface art, 2-3 everything else.
+    search.scope ??= 0;
+    $ui.checked = search.scope >= 1;
+    $all.checked = search.scope >= 3;
+    const limit = () => {
+        let n = 0;
+        while (n < scan.sources.length && scan.sources[n].priority <= search.scope) n++;
+        return n;
+    };
+    search.pauseAt ??= BATCH;
     let chosen = null; // { img, canvas }
 
     const shows = (img) => {
@@ -138,15 +160,19 @@ export async function openImagePicker(file, deps) {
         t.dataset.i = String(i);
         t.title = `${img.ref.path}${img.ref.at.length ? ' › ' + img.ref.at.join(' › ') : ''}`;
         t.hidden = !shows(img);
-        t.appendChild(img.thumb);
+        if (img.thumb) t.appendChild(img.thumb);
+        else t.insertAdjacentHTML('beforeend', '<i class="dangan-gimg-nothumb">small</i>');
         t.insertAdjacentHTML('beforeend', `<span>${img.width}×${img.height}</span><small>${esc(img.label)}</small>`);
         return t;
     };
     const updateCount = () => {
         const shown = grid.querySelectorAll('.dangan-gimg-tile:not([hidden])').length;
-        const n = search.images.length, total = scan.sources.length;
+        const n = search.images.length, total = limit(), all = scan.sources.length;
         const doneAll = search.next >= total;
-        const where = doneAll ? `Searched all ${total} files.` : running ? `Searching ${esc(scan.sources[search.next]?.path.split('/').pop() || '')} (${search.next + 1}/${total})…` : `Stopped at ${search.next}/${total} files.`;
+        const scope = total < all ? ` (${total} of the archive's ${all} files are in scope; tick a box above to search more)` : '';
+        const where = doneAll ? `Searched all ${total} files${scope}.`
+            : running ? `Searching ${scan.sources[search.next]?.path.split('/').pop() || ''} (${search.next + 1}/${total})…`
+            : `Paused at ${search.next}/${total} files; Continue searches on.`;
         progress.textContent = `${where} ${n} picture${n === 1 ? '' : 's'} found${shown !== n ? `, ${shown} shown` : ''}.${search.error ? ' ' + search.error : ''}`;
         $toggle.textContent = doneAll ? 'Done' : running ? 'Stop' : 'Continue';
         $toggle.disabled = doneAll;
@@ -157,27 +183,46 @@ export async function openImagePicker(file, deps) {
         if (running) return;
         running = true;
         updateCount();
-        while (running && !closed && search.next < scan.sources.length) {
+        let sliceStart = performance.now();
+        let pending = document.createDocumentFragment();
+        const flush = () => { if (pending.childNodes.length) { grid.appendChild(pending); pending = document.createDocumentFragment(); } };
+        const breathe = async () => {
+            if (performance.now() - sliceStart < SLICE_MS) return;
+            flush();
+            updateCount();
+            await new Promise(r => setTimeout(r, 0));
+            sliceStart = performance.now();
+        };
+        while (running && !closed && search.next < limit()) {
             const source = scan.sources[search.next];
             try {
                 const found = await readSourceImages(file, scan, source);
                 for (const p of found) {
                     if (closed) return;
                     if (Math.min(p.width, p.height) < MIN_SIDE) continue;
-                    let thumb;
-                    try { thumb = shrink(await toCanvas(p.decode()), THUMB); } catch { continue; }
+                    // Small pictures are listed by name only; nothing is decoded for them.
+                    let thumb = null;
+                    if (isBig(p)) {
+                        try { thumb = await thumbOf(await p.decode(), THUMB); } catch { continue; }
+                    }
                     // Keep only the thumbnail and where to find the picture again.
                     const img = { ref: p.ref, label: p.label, width: p.width, height: p.height, thumb };
                     search.images.push(img);
-                    grid.appendChild(tileFor(img, search.images.length - 1));
+                    if (thumb) search.bigCount = (search.bigCount || 0) + 1;
+                    pending.appendChild(tileFor(img, search.images.length - 1));
+                    await breathe();
                 }
             } catch (err) {
                 search.error = `(${source.path.split('/').pop()}: ${err?.message || err})`;
             }
             search.next++;
-            updateCount();
-            await new Promise(r => setTimeout(r, 0));
+            await breathe();
+            if ((search.bigCount || 0) >= search.pauseAt) {
+                search.pauseAt += BATCH;
+                running = false;
+            }
         }
+        flush();
         running = false;
         if (!closed) updateCount();
     }
@@ -188,6 +233,14 @@ export async function openImagePicker(file, deps) {
     };
     $filter.addEventListener('input', refilter);
     $small.addEventListener('change', refilter);
+    const rescope = () => {
+        search.scope = $all.checked ? 3 : $ui.checked ? 1 : 0;
+        if ($all.checked) $ui.checked = true;
+        updateCount();
+        if (!running && search.next < limit()) run();
+    };
+    $ui.addEventListener('change', () => { if (!$ui.checked) $all.checked = false; rescope(); });
+    $all.addEventListener('change', rescope);
 
     box.addEventListener('click', async (e) => {
         const tile = e.target.closest('.dangan-gimg-tile');
@@ -215,7 +268,10 @@ export async function openImagePicker(file, deps) {
         const act = e.target.closest('[data-gimg]')?.dataset.gimg;
         if (!act) return;
         if (act === 'cancel') close();
-        else if (act === 'toggle') { if (running) { running = false; updateCount(); } else run(); }
+        else if (act === 'toggle') {
+            if (running) { running = false; updateCount(); }
+            else { search.pauseAt = Math.max(search.pauseAt, (search.bigCount || 0) + BATCH); run(); }
+        }
         else if (act === 'file') chooseFile((f) => { close(); openImagePicker(f, deps); });
         else if (act === 'list') {
             const lines = [`${scan.title} — ${file.name}, ${scan.kind}, searched ${search.next} of ${scan.sources.length} files, ${search.images.length} pictures`, ''];

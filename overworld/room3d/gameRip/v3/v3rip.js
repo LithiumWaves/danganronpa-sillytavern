@@ -40,7 +40,8 @@ function roomOf(entry) {
 export async function scanV3Archive(blob, cpk = null) {
     cpk ||= await openCpk(blob);
     const spcs = cpk.files.filter(f => /\.spc$/i.test(f.path));
-    let picked = spcs.filter(f => ROOMISH.test(f.path) && !NOT_ROOM.test(f.path));
+    const DUMMY = /_dummy\.spc$/i; // placeholder packs with nothing in them
+    let picked = spcs.filter(f => ROOMISH.test(f.path) && !NOT_ROOM.test(f.path) && !DUMMY.test(f.path));
     if (!picked.length) picked = spcs.filter(f => /(^|\/)model/i.test(f.path) && !NOT_ROOM.test(f.path));
     if (!picked.length) {
         const n = blob.name || '';

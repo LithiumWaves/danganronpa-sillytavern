@@ -30,6 +30,7 @@ function close(el) {
     if (!el.isConnected) return;
     el.remove();
     try { el._onClose?.(); } catch (e) { console.warn('[3D rooms] after closing the game picker', e); }
+    endLive();
     try { renderer?.dispose(); renderer?.forceContextLoss?.(); } catch { /* gone already */ }
     renderer = null;
 }
@@ -43,25 +44,137 @@ async function threeParts() {
     return { THREE, roomToGroup };
 }
 
-// A small still of the room from above, at an angle.
-async function previewImage(assembled) {
+// One live view at a time: the room under a camera you can turn and zoom.
+// Drag to orbit, right-drag (or Shift-drag) to pan, wheel or pinch to zoom,
+// double-click to reset. It only redraws when something moves.
+let live = null; // { canvas, scene, group, cam, orbit, home, draw, detach }
+
+function freeGroup(group) {
+    group?.traverse((o) => {
+        o.geometry?.dispose?.();
+        for (const m of [].concat(o.material || [])) { m.map?.dispose?.(); m.dispose?.(); }
+    });
+}
+
+async function livePreview(holder, assembled) {
     const { THREE, roomToGroup } = await threeParts();
     const group = await roomToGroup(THREE, assembled);
-    renderer ||= new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    renderer.setSize(320, 200, false);
-    renderer.setClearColor(0x0b1630, 1);
-    const scene = new THREE.Scene();
+    if (!renderer) {
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+        renderer.setClearColor(0x0b1630, 1);
+    }
+    if (live) { live.detach(); freeGroup(live.group); live.scene.remove(live.group); }
+    const scene = live?.scene || new THREE.Scene(); // unlit materials, so no lights
     scene.add(group);
+
     const box = new THREE.Box3().setFromObject(group);
-    const c = box.getCenter(new THREE.Vector3());
-    const r = Math.max(0.001, box.getSize(new THREE.Vector3()).length() / 2);
-    const cam = new THREE.PerspectiveCamera(45, 320 / 200, r / 100, r * 10);
-    cam.position.set(c.x + r * 1.3, c.y + r * 1.5, c.z + r * 1.3);
-    cam.lookAt(c);
-    renderer.render(scene, cam);
-    const url = renderer.domElement.toDataURL('image/png');
-    group.traverse((o) => { o.geometry?.dispose?.(); o.material?.map?.dispose?.(); o.material?.dispose?.(); });
-    return url;
+    const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    const radius = box.isEmpty() ? 1 : Math.max(0.001, box.getSize(new THREE.Vector3()).length() / 2);
+    const home = { theta: Math.PI / 4, phi: 0.85, r: radius * 2.2, target: center.clone() };
+    const orbit = { ...home, target: home.target.clone() };
+    const cam = new THREE.PerspectiveCamera(45, 16 / 10, radius / 1000, radius * 20);
+
+    const canvas = renderer.domElement;
+    canvas.className = 'dangan-grip-canvas';
+    canvas.tabIndex = 0;
+    holder.querySelector('.dangan-grip-view').replaceChildren(canvas);
+    holder.hidden = false;
+
+    let queued = false;
+    const draw = () => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => {
+            queued = false;
+            if (!canvas.isConnected) return;
+            const w = canvas.clientWidth || 320, h = canvas.clientHeight || 200;
+            if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio())) renderer.setSize(w, h, false);
+            cam.aspect = w / h;
+            cam.near = Math.max(radius / 5000, orbit.r / 200);
+            cam.far = orbit.r + radius * 20;
+            cam.updateProjectionMatrix();
+            const sp = Math.sin(orbit.phi);
+            cam.position.set(
+                orbit.target.x + orbit.r * sp * Math.sin(orbit.theta),
+                orbit.target.y + orbit.r * Math.cos(orbit.phi),
+                orbit.target.z + orbit.r * sp * Math.cos(orbit.theta));
+            cam.lookAt(orbit.target);
+            renderer.render(scene, cam);
+        });
+    };
+
+    const zoom = (k) => { orbit.r = Math.max(radius / 500, Math.min(radius * 15, orbit.r * k)); draw(); };
+    const pan = (dx, dy) => {
+        const k = orbit.r * 0.0018;
+        cam.updateMatrixWorld();
+        const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+        const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+        orbit.target.addScaledVector(right, -dx * k).addScaledVector(up, dy * k);
+    };
+    const pointers = new Map(); // id -> { x, y }
+    let mode = null, pinch = 0;
+    const spread = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+
+    const on = [];
+    const listen = (t, f, o) => { canvas.addEventListener(t, f, o); on.push([t, f, o]); };
+    listen('contextmenu', (e) => e.preventDefault());
+    listen('pointerdown', (e) => {
+        canvas.setPointerCapture?.(e.pointerId);
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pointers.size === 2) { mode = 'pinch'; pinch = spread(); }
+        else mode = e.button === 2 || e.shiftKey ? 'pan' : 'orbit';
+        canvas.classList.add('is-dragging');
+        e.preventDefault();
+    });
+    listen('pointermove', (e) => {
+        const p = pointers.get(e.pointerId);
+        if (!p) return;
+        const dx = e.clientX - p.x, dy = e.clientY - p.y;
+        p.x = e.clientX; p.y = e.clientY;
+        if (mode === 'pinch' && pointers.size === 2) {
+            const d = spread();
+            if (pinch > 0 && d > 0) zoom(pinch / d);
+            pinch = d;
+            return;
+        }
+        if (mode === 'pan') pan(dx, dy);
+        else if (mode === 'orbit') {
+            orbit.theta -= dx * 0.008;
+            orbit.phi = Math.max(0.05, Math.min(Math.PI - 0.05, orbit.phi - dy * 0.006));
+        }
+        draw();
+    });
+    const up = (e) => {
+        pointers.delete(e.pointerId);
+        if (pointers.size < 2 && mode === 'pinch') mode = pointers.size ? 'orbit' : null;
+        if (!pointers.size) { mode = null; canvas.classList.remove('is-dragging'); }
+    };
+    listen('pointerup', up);
+    listen('pointercancel', up);
+    listen('wheel', (e) => { e.preventDefault(); e.stopPropagation(); zoom(Math.exp(e.deltaY * 0.0015)); }, { passive: false });
+    listen('dblclick', () => { Object.assign(orbit, home, { target: home.target.clone() }); draw(); });
+    listen('keydown', (e) => {
+        const step = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key];
+        if (step) { orbit.theta -= step[0] * 0.008; orbit.phi = Math.max(0.05, Math.min(Math.PI - 0.05, orbit.phi - step[1] * 0.006)); draw(); e.preventDefault(); }
+        else if (e.key === '+' || e.key === '=') zoom(0.85);
+        else if (e.key === '-') zoom(1 / 0.85);
+    });
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(draw) : null;
+    resize?.observe(canvas);
+
+    live = {
+        canvas, scene, group, cam, orbit, home, draw,
+        detach: () => { for (const [t, f, o] of on) canvas.removeEventListener(t, f, o); resize?.disconnect(); },
+    };
+    draw();
+}
+
+function endLive() {
+    if (!live) return;
+    live.detach();
+    freeGroup(live.group);
+    live = null;
 }
 
 function download(name, text) {
@@ -132,7 +245,10 @@ export async function openGamePicker(deps) {
                     <input type="text" class="dangan-grip-name" value="${esc(r.name || r.pak)}" maxlength="80" aria-label="Name for ${esc(r.pak)}">
                     <small>${esc(r.pak)}${r.known ? ' · best guess' : ''}${r.hint.length ? ` · ${esc(r.hint.join(', '))}` : ''} · ${(r.size / 1048576).toFixed(1)} MB</small>
                     <div class="dangan-grip-parts" hidden></div>
-                    <img class="dangan-grip-preview" alt="" hidden>
+                    <div class="dangan-grip-preview" hidden>
+                        <div class="dangan-grip-view"></div>
+                        <small>Drag to turn · right-drag or Shift-drag to pan · wheel or pinch to zoom · double-click to reset</small>
+                    </div>
                 </div>
                 <div class="dangan-grip-side">
                     <select class="settings-select dangan-grip-pin" aria-label="Map room for ${esc(r.pak)}">${pinOptions(pinFor.get(r.pak) || '')}</select>
@@ -216,13 +332,14 @@ export async function openGamePicker(deps) {
             return;
         }
         if (act === 'preview' && row) {
+            const shown = row.querySelector('.dangan-grip-preview');
+            if (!shown.hidden && live?.canvas.isConnected && shown.contains(live.canvas)) { shown.hidden = true; return; }
             setBusy(true); say(`Drawing ${row.dataset.pak}…`);
             try {
                 const data = await load(roomOf(row));
                 const assembled = assembleRoom(data, chosenParts(row, data));
-                const img = row.querySelector('.dangan-grip-preview');
-                img.src = await previewImage(assembled);
-                img.hidden = false;
+                box.querySelectorAll('.dangan-grip-preview').forEach(p => { p.hidden = true; });
+                await livePreview(row.querySelector('.dangan-grip-preview'), assembled);
                 say(assembled.warnings.length ? `${row.dataset.pak}: ${assembled.warnings.join(' · ')}` : '');
             } catch (err) { say(`${row.dataset.pak}: ${err?.message || err}`); }
             setBusy(false);

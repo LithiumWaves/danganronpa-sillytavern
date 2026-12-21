@@ -1998,7 +1998,12 @@ body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff
 .dangan-grip-parts { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: rgba(213, 238, 255, 0.85); padding: 4px 0; }
 .dangan-grip-parts label { display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; }
 .dangan-grip-parts[hidden], .dangan-grip-preview[hidden] { display: none; }
-.dangan-grip-preview { width: 100%; max-width: 320px; aspect-ratio: 16 / 10; border-radius: 6px; border: 1px solid rgba(138, 197, 255, 0.25); }
+.dangan-grip-preview { display: flex; flex-direction: column; gap: 3px; width: 100%; max-width: 480px; }
+.dangan-grip-preview small { font-size: 10px; color: rgba(213, 238, 255, 0.6); }
+.dangan-grip-view { width: 100%; aspect-ratio: 16 / 10; border-radius: 6px; border: 1px solid rgba(138, 197, 255, 0.25); overflow: hidden; background: #0b1630; }
+.dangan-grip-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
+.dangan-grip-canvas.is-dragging { cursor: grabbing; }
+.dangan-grip-canvas:focus-visible { box-shadow: inset 0 0 0 2px rgba(138, 197, 255, 0.6); }
 .dangan-grip-status { font-size: 11px; color: rgba(255, 210, 120, 0.95); overflow-wrap: anywhere; }
 /* Map pictures from the player's game (imagePicker.js) */
 .dangan-gimg-box { width: 760px; }
@@ -2028,6 +2033,7 @@ body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff
 }
 .dangan-gimg-tile[hidden] { display: none; }
 .dangan-gimg-tile:hover, .dangan-gimg-tile:focus-visible { border-color: rgba(138, 197, 255, 0.6); }
+.dangan-gimg-nothumb { display: grid; place-items: center; width: 100%; height: 60px; font-size: 10px; font-style: normal; color: rgba(213, 238, 255, 0.45); border: 1px dashed rgba(138, 197, 255, 0.2); border-radius: 4px; }
 .dangan-gimg-tile.is-chosen { border-color: rgba(138, 197, 255, 0.95); background: rgba(138, 197, 255, 0.15); }
 .dangan-gimg-tile canvas {
     max-width: 120px;

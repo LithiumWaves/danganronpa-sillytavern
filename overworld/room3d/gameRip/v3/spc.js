@@ -2,7 +2,8 @@
 //
 // Danganronpa V3's "CPS." packs (.spc), which hold a room's .srd/.srdv/.srdi.
 //   optional "$CMP" wrapper (chunked "$CLN"/"$CL1"/"$CL2"/"$CR0" compression)
-//   "CPS."  0x24 ?  u32 fileCount  u32 ?  0x10 ?  "Root"  0x0C ?
+//   "CPS."  0x24 ?  u32 fileCount (0x28)  u32 ?  0x10 ?  "Root" (0x40)  0x0C ?
+//   then the files from 0x50.
 //   per file: u16 cmpFlag  u16 ?  u32 cmpSize  u32 decSize  u32 nameLen
 //             0x10 ?  name (+NUL, padded to 16)  data (padded to 16)
 //   cmpFlag 1 = stored, 2 = V3's own LZ ("spc_dec"), 3 = in a separate file.
@@ -100,10 +101,10 @@ export function parseSpc(bytes, prefix = '', depth = 0) {
     if (ascii(b, 0, 4) !== 'CPS.') throw new Error('not an .spc pack');
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     const count = dv.getUint32(0x28, true);
-    if (ascii(b, 0x3c, 4) !== 'Root') throw new Error('.spc pack has no file table');
+    if (ascii(b, 0x40, 4) !== 'Root') throw new Error('.spc pack has no file table');
     if (count > 100000) throw new Error('.spc pack has a bad file count');
     const files = [];
-    let p = 0x4c;
+    let p = 0x50;
     for (let i = 0; i < count; i++) {
         if (p + 0x20 > b.length) throw new Error('.spc pack ends early');
         const flag = dv.getUint16(p, true);
@@ -165,10 +166,10 @@ export function spcCompress(data) {
 export function buildSpc(files) {
     const enc = new TextEncoder();
     const parts = [];
-    const head = new Uint8Array(0x4c);
+    const head = new Uint8Array(0x50);
     head.set(enc.encode('CPS.'), 0);
     new DataView(head.buffer).setUint32(0x28, files.length, true);
-    head.set(enc.encode('Root'), 0x3c);
+    head.set(enc.encode('Root'), 0x40);
     parts.push(head);
     for (const f of files) {
         const data = f.compress ? spcCompress(f.data) : f.data;

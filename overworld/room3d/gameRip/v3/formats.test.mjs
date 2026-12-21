@@ -59,6 +59,26 @@ for (const scramble of [false, true]) {
     }
 }
 
+// A pack laid out byte by byte the way spc_ex.py reads one (not via buildSpc):
+// "CPS." + 0x24, u32 count, u32, 0x10, "Root", 0x0C, then per file a 0x20 head,
+// name + NUL padded to 16, data padded to 16.
+{
+    const enc = new TextEncoder();
+    const bytes = new Uint8Array(0x50 + 0x20 + 0x10 + 0x10);
+    const dv = new DataView(bytes.buffer);
+    bytes.set(enc.encode('CPS.'), 0);
+    dv.setUint32(0x28, 1, true);
+    bytes.set(enc.encode('Root'), 0x40);
+    dv.setUint16(0x50, 1, true);          // stored
+    dv.setUint32(0x54, 5, true);          // cmp size
+    dv.setUint32(0x58, 5, true);          // dec size
+    dv.setUint32(0x5c, 5, true);          // name length without NUL
+    bytes.set(enc.encode('x.srd'), 0x70);
+    bytes.set([1, 2, 3, 4, 5], 0x80);
+    const files = parseSpc(bytes);
+    assert(files.length === 1 && files[0].name === 'x.srd' && same(files[0].data, [1, 2, 3, 4, 5]), 'SPC read at the real header offsets');
+}
+
 // ---- BC1 / BC3 / BC4 / BC5 ----
 {
     const bc1 = new Uint8Array([0x00, 0xf8, 0x1f, 0x00, 0b11100100, 0, 0, 0]); // red, blue; texels 0..3 = idx 0..3
