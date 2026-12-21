@@ -93,10 +93,11 @@ function decodeTexture(tex) {
 // The chosen parts as one list of meshes, each naming its texture.
 // -> { meshes: [{ name, positions, uvs, colors, indices, textureKey, color }],
 //      textures: Map(key -> { width, height, data } | { png }), warnings, stats }
-export function assembleRoom(loaded, partIndexes = null) {
+// opts.previewSize (V3): textures come back undecoded, as { lazy() }.
+export function assembleRoom(loaded, partIndexes = null, opts = {}) {
     if (loaded.v3) {
         if (!v3Module?.assembleV3Room) throw new Error('the V3 reader is not loaded');
-        return v3Module.assembleV3Room(loaded, partIndexes);
+        return v3Module.assembleV3Room(loaded, partIndexes, opts);
     }
     const want = partIndexes ? new Set(partIndexes) : null;
     const meshes = [];

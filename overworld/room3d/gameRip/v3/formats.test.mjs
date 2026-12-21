@@ -79,6 +79,17 @@ for (const scramble of [false, true]) {
     assert(files.length === 1 && files[0].name === 'x.srd' && same(files[0].data, [1, 2, 3, 4, 5]), 'SPC read at the real header offsets');
 }
 
+// ---- preview-size decode: every n-th block only ----
+{
+    const red = [0x00, 0xf8, 0x00, 0xf8, 0, 0, 0, 0], blue = [0x1f, 0x00, 0x1f, 0x00, 0, 0, 0, 0];
+    // 8x8 = 2x2 blocks: red, blue / blue, blue
+    const data = new Uint8Array([...red, ...blue, ...blue, ...blue]);
+    const full = decodeV3Texture({ width: 8, height: 8, format: 0x0f, swizzle: 1, data });
+    const small = decodeV3Texture({ width: 8, height: 8, format: 0x0f, swizzle: 1, data }, { maxSize: 4 });
+    assert(full.width === 8 && small.width === 4 && small.height === 4, 'preview decode is smaller');
+    assert(same(px(small, 3, 3), [255, 0, 0, 255]) && same(px(full, 4, 0), [0, 0, 255, 255]), 'preview decode keeps the first block');
+}
+
 // ---- BC1 / BC3 / BC4 / BC5 ----
 {
     const bc1 = new Uint8Array([0x00, 0xf8, 0x1f, 0x00, 0b11100100, 0, 0, 0]); // red, blue; texels 0..3 = idx 0..3

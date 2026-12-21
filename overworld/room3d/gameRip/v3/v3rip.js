@@ -91,7 +91,10 @@ function decodeTexture(t) {
 const findTexture = (loaded, name) => loaded.textures.get(keyOf(name))
     || [...loaded.textures.values()].find(t => noExt(t.fileName) === noExt(name));
 
-export function assembleV3Room(loaded, partIndexes = null) {
+// opts.previewSize: don't decode textures here; hand back, per texture,
+// { lazy: () => decoded } for a quick copy no bigger than previewSize.
+export function assembleV3Room(loaded, partIndexes = null, opts = {}) {
+    const preview = opts.previewSize || 0;
     const want = partIndexes ? new Set(partIndexes) : null;
     const meshes = [];
     const textures = new Map();
@@ -109,7 +112,10 @@ export function assembleV3Room(loaded, partIndexes = null) {
             if (texName) {
                 const t = findTexture(loaded, texName);
                 if (!t) missing.add(texName);
-                else if (!decodeTexture(t)) broken.add(`${t.fileName} (${t.error})`);
+                else if (preview) {
+                    textureKey = keyOf(t.fileName);
+                    if (!textures.has(textureKey)) textures.set(textureKey, { lazy: () => decodeV3Texture(t.tex, { maxSize: preview }) });
+                } else if (!decodeTexture(t)) broken.add(`${t.fileName} (${t.error})`);
                 else { textureKey = keyOf(t.fileName); textures.set(textureKey, t.decoded); }
             }
             meshes.push({

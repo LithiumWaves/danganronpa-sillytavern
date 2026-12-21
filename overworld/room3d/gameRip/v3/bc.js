@@ -18,31 +18,36 @@ const mix = (a, b, w) => ((64 - w) * a + w * b + 32) >> 6;
 
 // ---- BC1-5 ------------------------------------------------------------------
 
+const PAL = new Uint8Array(16); // 4 colours x RGBA, reused (no allocation per block)
 function colorBlock(b, at, out, opaque) {
     const c0 = b[at] | (b[at + 1] << 8), c1 = b[at + 2] | (b[at + 3] << 8);
-    const rgb = (c) => [((c >> 11) & 31) * 255 / 31 + 0.5 | 0, ((c >> 5) & 63) * 255 / 63 + 0.5 | 0, (c & 31) * 255 / 31 + 0.5 | 0];
-    const p0 = rgb(c0), p1 = rgb(c1);
-    const pal = [[...p0, 255], [...p1, 255]];
+    const r0 = ((c0 >> 11) & 31) * 255 / 31 + 0.5 | 0, g0 = ((c0 >> 5) & 63) * 255 / 63 + 0.5 | 0, b0 = (c0 & 31) * 255 / 31 + 0.5 | 0;
+    const r1 = ((c1 >> 11) & 31) * 255 / 31 + 0.5 | 0, g1 = ((c1 >> 5) & 63) * 255 / 63 + 0.5 | 0, b1 = (c1 & 31) * 255 / 31 + 0.5 | 0;
+    const P = PAL;
+    P[0] = r0; P[1] = g0; P[2] = b0; P[3] = 255;
+    P[4] = r1; P[5] = g1; P[6] = b1; P[7] = 255;
     if (c0 > c1 || opaque) {
-        pal.push(p0.map((v, i) => (2 * v + p1[i] + 1) / 3 | 0).concat(255));
-        pal.push(p0.map((v, i) => (v + 2 * p1[i] + 1) / 3 | 0).concat(255));
+        P[8] = (2 * r0 + r1 + 1) / 3 | 0; P[9] = (2 * g0 + g1 + 1) / 3 | 0; P[10] = (2 * b0 + b1 + 1) / 3 | 0; P[11] = 255;
+        P[12] = (r0 + 2 * r1 + 1) / 3 | 0; P[13] = (g0 + 2 * g1 + 1) / 3 | 0; P[14] = (b0 + 2 * b1 + 1) / 3 | 0; P[15] = 255;
     } else {
-        pal.push(p0.map((v, i) => (v + p1[i] + 1) >> 1).concat(255));
-        pal.push([0, 0, 0, 0]);
+        P[8] = (r0 + r1 + 1) >> 1; P[9] = (g0 + g1 + 1) >> 1; P[10] = (b0 + b1 + 1) >> 1; P[11] = 255;
+        P[12] = 0; P[13] = 0; P[14] = 0; P[15] = 0;
     }
     const bits = (b[at + 4] | (b[at + 5] << 8) | (b[at + 6] << 16) | (b[at + 7] << 24)) >>> 0;
     for (let i = 0; i < 16; i++) {
-        const c = pal[(bits >>> (i * 2)) & 3];
-        out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2]; out[i * 4 + 3] = c[3];
+        const c = ((bits >>> (i * 2)) & 3) * 4, o = i * 4;
+        out[o] = P[c]; out[o + 1] = P[c + 1]; out[o + 2] = P[c + 2]; out[o + 3] = P[c + 3];
     }
 }
 
 // An 8-byte BC4-style block into channel ch of out.
+const APAL = new Uint8Array(8);
 function alphaBlock(b, at, out, ch) {
     const a0 = b[at], a1 = b[at + 1];
-    const pal = [a0, a1];
-    if (a0 > a1) for (let i = 1; i < 7; i++) pal.push(((7 - i) * a0 + i * a1 + 3) / 7 | 0);
-    else { for (let i = 1; i < 5; i++) pal.push(((5 - i) * a0 + i * a1 + 2) / 5 | 0); pal.push(0, 255); }
+    const pal = APAL;
+    pal[0] = a0; pal[1] = a1;
+    if (a0 > a1) for (let i = 1; i < 7; i++) pal[i + 1] = ((7 - i) * a0 + i * a1 + 3) / 7 | 0;
+    else { for (let i = 1; i < 5; i++) pal[i + 1] = ((5 - i) * a0 + i * a1 + 2) / 5 | 0; pal[6] = 0; pal[7] = 255; }
     let lo = (b[at + 2] | (b[at + 3] << 8) | (b[at + 4] << 16)) >>> 0;
     let hi = (b[at + 5] | (b[at + 6] << 8) | (b[at + 7] << 16)) >>> 0;
     for (let i = 0; i < 16; i++) {
@@ -57,6 +62,7 @@ const BC7_RGB_BITS = [4, 6, 5, 7, 5, 7, 7, 5];
 const BC7_A_BITS = [0, 0, 0, 0, 6, 8, 7, 5];
 const BC7_PBITS = 0b11001011;
 
+const EP = new Int32Array(24), IDX = new Uint8Array(16);
 function bc7Block(b, at, out) {
     let pos = 0;
     const bit = () => { const v = (b[at + (pos >> 3)] >> (pos & 7)) & 1; pos++; return v; };
@@ -71,23 +77,25 @@ function bc7Block(b, at, out) {
     }
     if (mode === 4 || mode === 5) { rotation = bits(2); if (mode === 4) isb = bit(); }
     const n = parts * 2;
-    const ep = Array.from({ length: n }, () => [0, 0, 0, 0]);
-    for (let c = 0; c < 3; c++) for (let e = 0; e < n; e++) ep[e][c] = bits(BC7_RGB_BITS[mode]);
-    if (BC7_A_BITS[mode]) for (let e = 0; e < n; e++) ep[e][3] = bits(BC7_A_BITS[mode]);
+    // Endpoints, flat: endpoint e channel c at e * 4 + c.
+    const ep = EP; ep.fill(0);
+    for (let c = 0; c < 3; c++) for (let e = 0; e < n; e++) ep[e * 4 + c] = bits(BC7_RGB_BITS[mode]);
+    if (BC7_A_BITS[mode]) for (let e = 0; e < n; e++) ep[e * 4 + 3] = bits(BC7_A_BITS[mode]);
     const hasP = (BC7_PBITS >> mode) & 1;
     if (hasP) {
-        for (const e of ep) for (let c = 0; c < 4; c++) e[c] <<= 1;
+        for (let k = 0; k < n * 4; k++) ep[k] <<= 1;
         if (mode === 1) {
             const p0 = bit(), p1 = bit();
-            for (let c = 0; c < 3; c++) { ep[0][c] |= p0; ep[1][c] |= p0; ep[2][c] |= p1; ep[3][c] |= p1; }
+            for (let c = 0; c < 3; c++) { ep[c] |= p0; ep[4 + c] |= p0; ep[8 + c] |= p1; ep[12 + c] |= p1; }
         } else {
-            for (const e of ep) { const p = bit(); for (let c = 0; c < 4; c++) e[c] |= p; }
+            for (let e = 0; e < n; e++) { const p = bit(); for (let c = 0; c < 4; c++) ep[e * 4 + c] |= p; }
         }
     }
     const cb = BC7_RGB_BITS[mode] + hasP, ab = BC7_A_BITS[mode] + hasP;
-    for (const e of ep) {
-        for (let c = 0; c < 3; c++) { e[c] <<= 8 - cb; e[c] |= e[c] >> cb; }
-        if (BC7_A_BITS[mode]) { e[3] <<= 8 - ab; e[3] |= e[3] >> ab; } else e[3] = 255;
+    for (let e = 0; e < n; e++) {
+        const o = e * 4;
+        for (let c = 0; c < 3; c++) { ep[o + c] <<= 8 - cb; ep[o + c] |= ep[o + c] >> cb; }
+        if (BC7_A_BITS[mode]) { ep[o + 3] <<= 8 - ab; ep[o + 3] |= ep[o + 3] >> ab; } else ep[o + 3] = 255;
     }
     const ib = mode === 0 || mode === 1 ? 3 : mode === 6 ? 4 : 2;
     const ib2 = mode === 4 ? 3 : mode === 5 ? 2 : 0;
@@ -95,24 +103,26 @@ function bc7Block(b, at, out) {
     const w2 = ib2 === 2 ? W2 : W3;
     const table = parts === 2 ? P2 : parts === 3 ? P3 : null;
     const subsetOf = (i) => (table ? table.charCodeAt(partition * 16 + i) - 48 : (i ? 0 : 3));
-    const idx = new Array(16);
+    const idx = IDX;
     for (let i = 0; i < 16; i++) idx[i] = bits(subsetOf(i) >= 3 ? ib - 1 : ib);
     for (let i = 0; i < 16; i++) {
         const s = subsetOf(i) % 3;
-        const e0 = ep[s * 2], e1 = ep[s * 2 + 1];
+        const e0 = s * 8, e1 = s * 8 + 4;
         let r, g, bl, a;
         if (!ib2) {
-            r = mix(e0[0], e1[0], w1[idx[i]]); g = mix(e0[1], e1[1], w1[idx[i]]);
-            bl = mix(e0[2], e1[2], w1[idx[i]]); a = mix(e0[3], e1[3], w1[idx[i]]);
+            const wt = w1[idx[i]];
+            r = mix(ep[e0], ep[e1], wt); g = mix(ep[e0 + 1], ep[e1 + 1], wt);
+            bl = mix(ep[e0 + 2], ep[e1 + 2], wt); a = mix(ep[e0 + 3], ep[e1 + 3], wt);
         } else {
             const i2 = bits(i ? ib2 : ib2 - 1);
-            const [cw, ci, aw, ai] = isb ? [w2, i2, w1, idx[i]] : [w1, idx[i], w2, i2];
-            r = mix(e0[0], e1[0], cw[ci]); g = mix(e0[1], e1[1], cw[ci]);
-            bl = mix(e0[2], e1[2], cw[ci]); a = mix(e0[3], e1[3], aw[ai]);
+            const cwt = isb ? w2[i2] : w1[idx[i]], awt = isb ? w1[idx[i]] : w2[i2];
+            r = mix(ep[e0], ep[e1], cwt); g = mix(ep[e0 + 1], ep[e1 + 1], cwt);
+            bl = mix(ep[e0 + 2], ep[e1 + 2], cwt); a = mix(ep[e0 + 3], ep[e1 + 3], awt);
         }
-        if (rotation === 1) [a, r] = [r, a];
-        else if (rotation === 2) [a, g] = [g, a];
-        else if (rotation === 3) [a, bl] = [bl, a];
+        let t;
+        if (rotation === 1) { t = a; a = r; r = t; }
+        else if (rotation === 2) { t = a; a = g; g = t; }
+        else if (rotation === 3) { t = a; a = bl; bl = t; }
         out[i * 4] = r; out[i * 4 + 1] = g; out[i * 4 + 2] = bl; out[i * 4 + 3] = a;
     }
 }
@@ -156,21 +166,27 @@ const pow2 = (x) => 2 ** Math.ceil(Math.log2(Math.max(1, x)));
 export const FORMAT_NAMES = { 0x01: 'BGRA8888', 0x02: 'BGR565', 0x05: 'BGRA4444', 0x0f: 'DXT1', 0x11: 'DXT5', 0x14: 'BC5', 0x16: 'BC4', 0x1a: 'indexed8', 0x1c: 'BC7' };
 
 // tex: { width, height, format, swizzle, scanline, pow2, data, palette }
+// opts.maxSize: a quick, smaller copy for previews (no wider or taller than
+// this): only every n-th 4x4 block is decoded, so the work shrinks with it.
 // -> { width, height, data: Uint8ClampedArray RGBA }
-export function decodeV3Texture(tex) {
-    const w = tex.width, h = tex.height;
-    if (!w || !h || w > 8192 || h > 8192) throw new Error(`bad size ${w}x${h}`);
+export function decodeV3Texture(tex, { maxSize = 0 } = {}) {
+    const w0 = tex.width, h0 = tex.height;
+    if (!w0 || !h0 || w0 > 8192 || h0 > 8192) throw new Error(`bad size ${w0}x${h0}`);
     const swizzled = !(tex.swizzle & 1);
-    const out = new Uint8ClampedArray(w * h * 4);
     const bsize = BLOCK[tex.format];
     if (bsize) {
-        const fw = tex.pow2 ? pow2(w) : w, fh = tex.pow2 ? pow2(h) : h;
+        const fw = tex.pow2 ? pow2(w0) : w0, fh = tex.pow2 ? pow2(h0) : h0;
         const bw = Math.ceil(fw / 4), bh = Math.ceil(fh / 4);
         if (tex.data.length < bw * bh * bsize) throw new Error(`pixel data is short (${tex.data.length} of ${bw * bh * bsize} bytes)`);
         let src = tex.data.subarray(0, bw * bh * bsize);
         if (swizzled && bw >= 1 && bh >= 1 && fw >= 4 && fh >= 4) src = mortonUnswizzle(src, bw, bh, bsize);
+        const step = maxSize > 0 ? Math.max(1, Math.ceil(Math.max(w0, h0) / maxSize)) : 1;
+        // Output size: each kept block still gives 4x4 pixels.
+        const w = step > 1 ? Math.max(1, Math.ceil(Math.ceil(w0 / 4) / step) * 4) : w0;
+        const h = step > 1 ? Math.max(1, Math.ceil(Math.ceil(h0 / 4) / step) * 4) : h0;
+        const out = new Uint8ClampedArray(w * h * 4);
         const px = new Uint8Array(64);
-        for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+        for (let oy = 0, by = 0; by < bh; by += step, oy++) for (let ox = 0, bx = 0; bx < bw; bx += step, ox++) {
             const at = (by * bw + bx) * bsize;
             px.fill(255);
             switch (tex.format) {
@@ -181,13 +197,16 @@ export function decodeV3Texture(tex) {
                 case 0x1c: bc7Block(src, at, px); break;
             }
             for (let i = 0; i < 16; i++) {
-                const x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
+                const x = ox * 4 + (i & 3), y = oy * 4 + (i >> 2);
                 if (x >= w || y >= h) continue;
-                out.set(px.subarray(i * 4, i * 4 + 4), (y * w + x) * 4);
+                const d = (y * w + x) * 4, s4 = i * 4;
+                out[d] = px[s4]; out[d + 1] = px[s4 + 1]; out[d + 2] = px[s4 + 2]; out[d + 3] = px[s4 + 3];
             }
         }
         return { width: w, height: h, data: out };
     }
+    const w = w0, h = h0;
+    const out = new Uint8ClampedArray(w * h * 4);
     const bpp = RAW[tex.format];
     if (!bpp) throw new Error(`texture format 0x${tex.format.toString(16)} isn't supported`);
     const fw = tex.scanline ? Math.floor(tex.scanline / bpp) : w;

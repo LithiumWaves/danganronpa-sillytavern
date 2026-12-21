@@ -50,7 +50,8 @@ export function spcDecompress(data, size = 0) {
     return out.subarray(0, n);
 }
 
-function clDecompress(data, mode, outArr) {
+// One $CL chunk into out at n; returns the new n.
+function clDecompress(data, mode, out, n) {
     const shift = mode === '$CLN' ? 8 : mode === '$CL1' ? 7 : 6;
     const mask = (1 << shift) - 1;
     let p = 0;
@@ -59,13 +60,17 @@ function clDecompress(data, mode, outArr) {
         if (b & 1) {
             const count = (b & mask) >> 1;
             const offset = ((b >> shift) << 8) | data[p++];
-            if (offset < 1 || offset > outArr.length) throw new Error('$CMP data points before its start');
-            for (let i = 0; i < count; i++) outArr.push(outArr[outArr.length - offset]);
+            if (offset < 1 || offset > n) throw new Error('$CMP data points before its start');
+            if (n + count > out.length) throw new Error('$CMP data runs past its stated size');
+            for (let i = 0; i < count; i++, n++) out[n] = out[n - offset];
         } else {
-            const count = b >> 1;
-            for (let i = 0; i < count && p < data.length; i++) outArr.push(data[p++]);
+            const count = Math.min(b >> 1, data.length - p);
+            if (n + count > out.length) throw new Error('$CMP data runs past its stated size');
+            out.set(data.subarray(p, p + count), n);
+            n += count; p += count;
         }
     }
+    return n;
 }
 
 // Undo a "$CMP" wrapper; anything else comes back as is.
@@ -73,19 +78,22 @@ export function unwrapCmp(b) {
     if (b.length < 0x20 || ascii(b, 0, 4) !== '$CMP') return b;
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     const decSize = dv.getUint32(0x10);
-    const out = [];
+    const out = new Uint8Array(decSize);
+    let n = 0;
     let p = 0x20;
     while (p + 0x10 <= b.length) {
         const mode = ascii(b, p, 4);
         if (!mode.startsWith('$CL') && mode !== '$CR0') break;
         const cmp = dv.getUint32(p + 8);
         const chunk = b.subarray(p + 0x10, p + cmp);
-        if (mode === '$CR0') for (const v of chunk) out.push(v);
-        else clDecompress(chunk, mode, out);
+        if (mode === '$CR0') {
+            if (n + chunk.length > decSize) throw new Error('$CMP data runs past its stated size');
+            out.set(chunk, n); n += chunk.length;
+        } else n = clDecompress(chunk, mode, out, n);
         p += cmp;
     }
-    if (out.length !== decSize) throw new Error(`$CMP data came out ${out.length} bytes, not ${decSize}`);
-    return Uint8Array.from(out);
+    if (n !== decSize) throw new Error(`$CMP data came out ${n} bytes, not ${decSize}`);
+    return out;
 }
 
 export const isSpc = (b) => {

@@ -1051,7 +1051,7 @@ body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !importan
 /* ── 3D diorama (Map tab › 3D DIORAMA) ───────────────────────────────────
    Danganronpa dress: black and Monokuma red, slanted plates, the house
    type (Quickend), halftone dots, a Hope's Peak crest watermark. */
-#dangan-diorama {
+#dangan-diorama, .dangan-gview {
     --dio-red: #e0103a;
     --dio-red-dark: #8c0a26;
     --dio-gold: #f6c81f;
@@ -1223,7 +1223,7 @@ body.dangan-r3d-perf-bare > *:not(#dangan-room3d) { visibility: hidden !importan
     box-sizing: border-box;
 }
 #dangan-diorama select:focus, #dangan-diorama input[type="number"]:focus { outline: none; border-color: var(--dio-gold); box-shadow: 0 0 0 1px var(--dio-gold); }
-#dangan-diorama input[type="checkbox"], #dangan-diorama input[type="radio"], #dangan-diorama input[type="range"] { accent-color: var(--dio-red); }
+#dangan-diorama input[type="checkbox"], #dangan-diorama input[type="radio"], #dangan-diorama input[type="range"], .dangan-gview input[type="range"] { accent-color: var(--dio-red); }
 #dangan-diorama input[type="color"] { width: 28px; height: 22px; padding: 0; border: 1px solid #444; background: none; }
 /* Buttons: slanted plates. */
 .dangan-dio-btn {
@@ -1997,13 +1997,7 @@ body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff
 .dangan-grip-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .dangan-grip-parts { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: rgba(213, 238, 255, 0.85); padding: 4px 0; }
 .dangan-grip-parts label { display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; }
-.dangan-grip-parts[hidden], .dangan-grip-preview[hidden] { display: none; }
-.dangan-grip-preview { display: flex; flex-direction: column; gap: 3px; width: 100%; max-width: 480px; }
-.dangan-grip-preview small { font-size: 10px; color: rgba(213, 238, 255, 0.6); }
-.dangan-grip-view { width: 100%; aspect-ratio: 16 / 10; border-radius: 6px; border: 1px solid rgba(138, 197, 255, 0.25); overflow: hidden; background: #0b1630; }
-.dangan-grip-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
-.dangan-grip-canvas.is-dragging { cursor: grabbing; }
-.dangan-grip-canvas:focus-visible { box-shadow: inset 0 0 0 2px rgba(138, 197, 255, 0.6); }
+.dangan-grip-parts[hidden] { display: none; }
 .dangan-grip-status { font-size: 11px; color: rgba(255, 210, 120, 0.95); overflow-wrap: anywhere; }
 /* Map pictures from the player's game (imagePicker.js) */
 .dangan-gimg-box { width: 760px; }
@@ -2071,4 +2065,20 @@ body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff
     .dangan-grip-box { padding: 16px; }
     .dangan-grip-row { grid-template-columns: auto minmax(0, 1fr); }
     .dangan-grip-side { grid-column: 1 / -1; }
+}
+
+/* Game room preview (gameRip/roomViewer.js): the diorama's look, full
+   window, over the game picker. */
+.dangan-gview { z-index: 2147483647; }
+.dangan-gview-sub { flex: 1; min-width: 0; font: 600 12px/1.2 "Rajdhani", sans-serif; letter-spacing: 0.08em; color: #b9b9c4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dangan-gview-cut { display: flex; align-items: center; gap: 8px; font: 700 10px/1 "Orbitron", sans-serif; letter-spacing: 0.2em; color: var(--dio-gold); }
+.dangan-gview-cut input { width: 140px; }
+.dangan-gview-tex { min-width: 130px; font: 700 10px/1 "Orbitron", sans-serif; letter-spacing: 0.15em; color: #ffd6df; text-align: right; }
+.dangan-gview-stage { outline: none; }
+.dangan-gview-stage canvas { outline: none; touch-action: none; }
+.dangan-gview-stage.is-dragging canvas { cursor: grabbing; }
+@media (max-width: 720px) {
+    .dangan-gview .dangan-dio-header { flex-wrap: wrap; gap: 8px 12px; padding-bottom: 8px; }
+    .dangan-gview-sub, .dangan-gview-tex { display: none; }
+    .dangan-gview-cut input { width: 100px; }
 }
