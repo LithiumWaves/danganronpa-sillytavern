@@ -4,7 +4,7 @@
 import { buildCpk } from './cpk.js';
 import { buildSpc, wrapCmp } from './spc.js';
 import { buildSrd } from './srd.js';
-import { scanGameArchive, loadRoom, assembleRoom, describeArchive } from '../rip.js';
+import { scanGameArchive, loadRoom, assembleRoom, describeArchive, describeRoom, roomFileBytes } from '../rip.js';
 
 function assert(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); }
 
@@ -47,5 +47,37 @@ us.name = 'partition_data_win_us.cpk';
 let err = '';
 try { await scanGameArchive(us); } catch (e) { err = e.message; }
 assert(/partition_data_win\.cpk/.test(err), 'language archive hint: ' + err);
+
+// A lightmapped wall: tiled base texture on the first coordinates, the
+// lightmap on the second set; a scene tree naming the mesh.
+const lit = buildSrd({
+    meshName: 'wall', positions: [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0], uvs: [0, 0, 8, 0, 8, 8, 0, 8], tris: [0, 1, 2, 0, 2, 3],
+    uv1: [0.1, 0.1, 0.5, 0.1, 0.5, 0.6, 0.1, 0.6],
+    texture: { name: 'kabe.tga', width: 8, height: 8, format: 0x0f, data: bc1(0x07e0) },
+    lightmap: { name: 'lm_room.tga', width: 8, height: 8, format: 0x0f, data: bc1(0xf800) },
+    tree: true,
+});
+const litCpk = new Blob([buildCpk([{ path: 'stage/st02_hall.spc', data: buildSpc([
+    { name: 'hall.srd', data: lit.srd }, { name: 'hall.srdi', data: lit.srdi }, { name: 'hall.srdv', data: lit.srdv },
+    { name: 'hall.dat', data: new Uint8Array(20) },
+]) }])]);
+const litScan = await scanGameArchive(litCpk);
+const litLoaded = await loadRoom(litCpk, litScan, litScan.rooms[0]);
+const lm = litLoaded.parts[0].model;
+assert(lm.vtxInfo[0].meshType === 517 && lm.vtxInfo[0].uv === '0+24' && lm.vtxInfo[0].uv1 === '0+32', 'second uv set found: ' + JSON.stringify(lm.vtxInfo[0]));
+assert(lm.materials.get('wall_mat').texture === 'kabe.tga' && lm.materials.get('wall_mat').lightmap === 'lm_room.tga', 'lightmap told apart from the base texture');
+assert(lm.trees.length === 1 && lm.trees[0].nodes.length === 2 && lm.trees[0].nodes[1].leaves[0].name === 'wall', 'tree read: ' + JSON.stringify(lm.trees));
+assert(lm.scenes[0].trees[0] === 'wall_tree', 'scene names its tree');
+const litRoom = assembleRoom(litLoaded);
+const wall = litRoom.meshes[0];
+assert(wall.textureKey === 'kabe.tga' && wall.lightKey === 'lm_room.tga' && wall.uv1 && Math.abs(wall.uv1[2] - 0.5) < 1e-6, 'mesh carries the lightmap and its coordinates');
+assert(litRoom.textures.get('lm_room.tga').data[0] === 255, 'lightmap decoded (red)');
+assert(wall.source.part === 'hall.srd' && wall.source.lightmapStatus === 'found' && wall.source.uv1At === '0+32', 'source info for the inspector');
+const detail = await describeRoom(litCpk, litScan, litScan.rooms[0]);
+assert(/type 517/.test(detail) && /COLORMAP1=lm_room\.tga/.test(detail) && /tree wall_tree/.test(detail) && /hall\.dat  20 B/.test(detail) && /uv2 u 0\.100\.\.0\.500/.test(detail), 'room details:\n' + detail);
+const bytes = await roomFileBytes(litCpk, litScan, litScan.rooms[0]);
+assert(bytes.name === 'st02_hall.spc' && bytes.bytes.length > 100, 'raw pack for saving');
+// No lightmap without a second set of coordinates.
+assert(room3d.meshes[0].lightKey === null && !room3d.meshes[0].uv1, 'plain mesh has no lightmap');
 
 console.log('v3 rip: all passed');

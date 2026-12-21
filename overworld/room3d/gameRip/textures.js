@@ -87,12 +87,13 @@ export function decodeTga(b) {
         }
     }
     // A 32-bit image whose alpha is all zero means "no alpha", not invisible.
+    let alphaFilled = false;
     if (bpp === 32 || cmapBits === 32) {
         let any = false;
         for (let i = 3; i < raw.length; i += 4) if (raw[i]) { any = true; break; }
-        if (!any) for (let i = 3; i < data.length; i += 4) data[i] = 255;
+        if (!any) { alphaFilled = true; for (let i = 3; i < data.length; i += 4) data[i] = 255; }
     }
-    return { width: w, height: h, data };
+    return { width: w, height: h, data, alphaFilled };
 }
 
 // TGA true-colour pixel (BGR order) into RGBA.

@@ -4,7 +4,7 @@ import { buildWad } from './wad.js';
 import { buildPak } from './pak.js';
 import { buildGmo } from './gmo.js';
 import { pakEntryNames } from './pakNames.js';
-import { scanGameArchive, loadRoom, assembleRoom, describeArchive } from './rip.js';
+import { scanGameArchive, loadRoom, assembleRoom, describeArchive, describeRoom, roomFileBytes, partFlags } from './rip.js';
 import { isBasePart, hintFromNames, detectGame } from './games.js';
 
 function assert(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); }
@@ -70,5 +70,29 @@ assert(refused, 'a wad without rooms is refused with a reason');
 assert(detectGame(['Dr2/data/all/x', 'Dr2/data/all/y', 'Dr1/z']) === 'dr2', 'game detected by majority');
 assert(isBasePart('bg_001_p00.gmo') && !isBasePart('bg_001_p09b1.gmo') && !isBasePart('bg_072_p03s01.gmo') && isBasePart('bg_072_p02s00.gmo'), 'part defaults');
 assert(hintFromNames('bg_001', ['bg_001_floor_01.tga', 'bg_001_shutter_01.tga', 'bg_001_shutter_02.tga'])[0] === 'shutter', 'hint skips dull words');
+
+// Per-room details: flags, switched-off bones, layer properties, a 32-bit
+// TGA whose alpha is all zero, the small data files' first bytes.
+const zeroAlpha = tga(255, 0, 0).map((v, i) => (i >= 18 && (i - 18) % 4 === 3 ? 0 : v));
+const pak47 = buildPak([new Uint8Array([1, 2, 3, 4]), quad('red_hit.tga'), buildGmo({
+    texture: 'glow_add.tga', hidden: true, blend: [0, 2, 10],
+    vertices: [{ p: [0, 0, 0], uv: [0, 0] }, { p: [1, 0, 0], uv: [1, 0] }, { p: [1, 1, 0], uv: [1, 1] }], triangles: [[0, 1, 2]],
+}), zeroAlpha, tga(9, 9, 9)]);
+const wad2 = buildWad([{ path: 'Dr2/data/all/modelbg/bg_900.pak', data: pak47 }]);
+const blob2 = new Blob([wad2]);
+blob2.name = 'dr2_data.wad';
+const scan2 = await scanGameArchive(blob2);
+const l47 = await loadRoom(blob2, scan2, scan2.rooms[0]);
+const g = l47.parts[1].model;
+assert(g.meshes[0].hidden && g.stats.hiddenBones === 1, 'bone switched off by 0x8042');
+assert(g.materials[0].layers[0].props.some(p => p.type === 0x8092 && p.words.join() === '0,2,10'), 'layer blend kept raw');
+const a47 = assembleRoom(l47, l47.parts.map(p => p.index));
+assert(a47.meshes[0].source.part.endsWith('entry001.gmo') && a47.meshes[1].source.hidden, 'mesh sources');
+assert(a47.meshes[1].source.materialProps.some(t => t.startsWith('0x8092[0x0 0x2 0xa]')), 'props as text: ' + a47.meshes[1].source.materialProps);
+const d47 = await describeRoom(blob2, scan2, scan2.rooms[0]);
+assert(/01 02 03 04/.test(d47) && /switched off/.test(d47) && /0x8092/.test(d47), 'room details:\n' + d47);
+const raw = await roomFileBytes(blob2, scan2, scan2.rooms[0]);
+assert(raw.name === 'dr2_bg_900.pak' && raw.bytes.length === pak47.length, 'raw pak for saving');
+assert(partFlags('bg_047_p22d.gmo') === 'd' && partFlags('bg_001_p03t1s00.gmo') === 't1s00' && partFlags('x.gmo') === '', 'part flags');
 
 console.log('gameRip rip: all tests passed');

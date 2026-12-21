@@ -102,9 +102,50 @@ function mat(main) {
     return maps;
 }
 
+// After DRV3-Sharp's DeserializeMshBlock.
 function msh(main) {
     const dv = view(main);
-    return { vertex: cstr(main, dv.getUint16(4, true)), material: cstr(main, dv.getUint16(6, true)) };
+    const out = { vertex: cstr(main, dv.getUint16(4, true)), material: cstr(main, dv.getUint16(6, true)), flag: '', strings: [], nodes: {} };
+    if (main.length < 0x14) return out;
+    out.flag = cstr(main, dv.getUint16(8, true));
+    const stringsAt = dv.getUint16(0x0a, true), namesAt = dv.getUint16(0x0c, true), mapAt = dv.getUint16(0x0e, true);
+    const nStrings = main[0x10], nTop = main[0x11], nChild = main[0x12];
+    const ptr = (at) => (at + 2 <= main.length ? dv.getUint16(at, true) : 0);
+    for (let i = 0; i < nStrings; i++) out.strings.push(cstr(main, ptr(stringsAt + i * 2)));
+    for (let i = 0; i < nTop; i++) out.nodes[cstr(main, ptr(namesAt + i * 2))] = [];
+    for (let i = 0; i < nChild; i++) {
+        const value = cstr(main, ptr(mapAt + i * 4)), key = cstr(main, ptr(mapAt + i * 4 + 2));
+        (out.nodes[key] ||= []).push(value);
+    }
+    return out;
+}
+
+// $SCN: the trees that make up the scene.
+function scn(main) {
+    const dv = view(main);
+    const list = (at, n) => Array.from({ length: n }, (_, i) => at + i * 2 + 2 <= main.length ? cstr(main, dv.getUint16(at + i * 2, true)) : '');
+    return { trees: list(dv.getUint16(4, true), dv.getUint16(6, true)), other: list(dv.getUint16(8, true), dv.getUint16(10, true)) };
+}
+
+// $TRE: a node tree (names only; the depth of each branch gives its parent)
+// and one 4x4 matrix. After DRV3-Sharp's DeserializeTreBlock.
+function tre(main) {
+    const dv = view(main);
+    const branches = dv.getUint16(6, true);
+    const matrixAt = dv.getUint32(12, true);
+    const nodes = [];
+    let p = 16;
+    for (let i = 0; i < branches && p + 16 <= main.length; i++, p += 16) {
+        const nameAt = dv.getUint32(p, true), leafAt = dv.getUint32(p + 4, true);
+        const leafCount = main[p + 8], depth = main[p + 9];
+        const leaves = [];
+        for (let l = 0; l < leafCount && leafAt && leafAt + l * 8 + 8 <= main.length; l++) {
+            leaves.push({ name: cstr(main, dv.getUint32(leafAt + l * 8, true)), extra: dv.getUint32(leafAt + l * 8 + 4, true) });
+        }
+        nodes.push({ name: cstr(main, nameAt), depth, flags: [main[p + 10], main[p + 11], dv.getUint32(p + 12, true)], leaves });
+    }
+    const matrix = matrixAt && matrixAt + 64 <= main.length ? Array.from({ length: 16 }, (_, i) => dv.getFloat32(matrixAt + i * 4, true)) : null;
+    return { maxDepth: dv.getUint32(0, true), nodes, matrix };
 }
 
 function vtx(main) {
@@ -119,7 +160,7 @@ function vtx(main) {
         if (q + 8 > main.length) break;
         sections.push({ start: dv.getUint32(q, true), stride: dv.getUint32(q + 4, true) });
     }
-    return { meshType, vertexCount, sections };
+    return { meshType, vertexCount, sections, head: [dv.getInt32(0, true), dv.getInt16(4, true), dv.getInt16(0x0c, true), main[0x0e]] };
 }
 
 // Where a texture's UVs sit: with one section they follow position+normal;
@@ -128,6 +169,36 @@ function uvSource(sections) {
     if (sections.length === 1) return sections[0].stride >= 32 ? { section: 0, offset: 24 } : null;
     if (sections.length >= 3 && sections[2].stride >= 8) return { section: 2, offset: 0 };
     if (sections.length === 2 && sections[1].stride === 8) return { section: 1, offset: 0 };
+    return null;
+}
+
+// A second set of texture coordinates (the lightmap's): the first spare
+// 8 bytes, after the first set, whose two floats stay inside 0..1 and
+// vary over the mesh. A guess until checked against real rooms; the
+// report says where it was found.
+function secondUvSource(g, v, first) {
+    const n = v.vertexCount;
+    const cands = [];
+    v.sections.forEach((sec, si) => {
+        for (let off = 0; off + 8 <= sec.stride; off += 4) {
+            if (si === 0 && off < 24) continue; // position and normal
+            if (first && si === first.section && off < first.offset + 8) continue;
+            cands.push({ section: si, offset: off });
+        }
+    });
+    const step = Math.max(1, Math.floor(n / 2000));
+    for (const c of cands) {
+        const sec = v.sections[c.section];
+        if (sec.start + sec.stride * (n - 1) + c.offset + 8 > g.byteLength) continue;
+        let ok = true, lu = Infinity, hu = -Infinity, lv = Infinity, hv = -Infinity;
+        for (let i = 0; i < n && ok; i += step) {
+            const at = sec.start + i * sec.stride + c.offset;
+            const u = g.getFloat32(at, true), w = g.getFloat32(at + 4, true);
+            if (!(u >= -0.01 && u <= 1.01 && w >= -0.01 && w <= 1.01)) ok = false;
+            lu = Math.min(lu, u); hu = Math.max(hu, u); lv = Math.min(lv, w); hv = Math.max(hv, w);
+        }
+        if (ok && hu - lu > 0.001 && hv - lv > 0.001) return c;
+    }
     return null;
 }
 
@@ -146,10 +217,12 @@ export function readSrd(srd, { srdi = null, srdv = null } = {}) {
         return src.subarray(ext.address, ext.address + ext.length);
     };
     const textures = new Map(), txis = new Map(), mats = new Map(), verts = new Map(), meshes = [];
-    const stats = { blocks: blocks.length, meshes: 0, vertices: 0, triangles: 0, textures: 0, formats: [], layouts: [], trees: 0 };
+    const scenes = [], trees = [], vtxInfo = [], order = [];
+    const stats = { blocks: blocks.length, meshes: 0, vertices: 0, triangles: 0, textures: 0, formats: [], layouts: [], trees: 0, meshTypes: [], lightmapped: 0 };
     for (const block of blocks) {
         const rsi = rsiOf(block);
         const name = rsi?.strings[0] || '';
+        order.push(`${block.type} ${name}`);
         try {
             switch (block.type) {
                 case '$TXR': {
@@ -181,13 +254,20 @@ export function readSrd(srd, { srdi = null, srdv = null } = {}) {
                     verts.set(name, readVertices(v, geo, idx, name, warnings));
                     const layout = v.sections.map(s => s.stride).join('+');
                     if (!stats.layouts.includes(layout)) stats.layouts.push(layout);
+                    if (!stats.meshTypes.includes(v.meshType)) stats.meshTypes.push(v.meshType);
+                    const vv = verts.get(name);
+                    vtxInfo.push({ name, ...v, first: firstVertex(geo, v), uv: vv.uvAt, uv1: vv.uv1At, indexBytes: idx.length });
                     break;
                 }
                 case '$MSH':
                     meshes.push({ name, ...msh(block.main) });
                     break;
+                case '$SCN':
+                    scenes.push({ name, ...scn(block.main) });
+                    break;
                 case '$TRE':
                     stats.trees++;
+                    trees.push({ name, ...tre(block.main), local: (rsi?.local || []).map(l => `${l.name}:${l.data.length}`) });
                     break;
             }
         } catch (e) {
@@ -201,13 +281,15 @@ export function readSrd(srd, { srdi = null, srdv = null } = {}) {
         const color = resolved.find(m => /^COLORMAP/i.test(m.map) && !/^lm/i.test(m.texture))
             || resolved.find(m => /^COLORMAP/i.test(m.map))
             || resolved.find(m => !/^(NORMAL|SPECULAR|REFLECT)/i.test(m.map));
-        materials.set(mname, { texture: color?.texture || null, maps: resolved });
+        const light = resolved.find(m => /^COLORMAP/i.test(m.map) && /^lm/i.test(m.texture) && m !== color);
+        materials.set(mname, { texture: color?.texture || null, lightmap: light?.texture || null, maps: resolved });
     }
     const out = [];
     for (const m of meshes) {
         const v = verts.get(m.vertex);
         if (!v) { warnings.push(`mesh ${m.name}: vertices ${m.vertex} missing`); continue; }
-        out.push({ name: m.name, positions: v.positions, uvs: v.uvs, colors: null, indices: v.indices, material: m.material });
+        out.push({ name: m.name, vertex: m.vertex, positions: v.positions, uvs: v.uvs, uv1: v.uv1, colors: null, indices: v.indices, material: m.material });
+        if (v.uv1 && materials.get(m.material)?.lightmap) stats.lightmapped++;
         stats.meshes++;
         stats.vertices += v.positions.length / 3;
         stats.triangles += v.indices.length / 3;
@@ -215,13 +297,23 @@ export function readSrd(srd, { srdi = null, srdv = null } = {}) {
     // Vertex buffers no mesh names (some files have no $MSH): show them anyway.
     if (!meshes.length) {
         for (const [vname, v] of verts) {
-            out.push({ name: vname, positions: v.positions, uvs: v.uvs, colors: null, indices: v.indices, material: null });
+            out.push({ name: vname, vertex: vname, positions: v.positions, uvs: v.uvs, uv1: v.uv1, colors: null, indices: v.indices, material: null });
             stats.meshes++;
             stats.vertices += v.positions.length / 3;
             stats.triangles += v.indices.length / 3;
         }
     }
-    return { meshes: out, materials, textures, stats, warnings };
+    return { meshes: out, materials, textures, stats, warnings, scenes, trees, vtxInfo, meshInfo: meshes, order };
+}
+
+// The first vertex of each section as floats, for reports.
+function firstVertex(geo, v) {
+    const g = view(geo);
+    return v.sections.map(s => {
+        const vals = [];
+        for (let o = 0; o + 4 <= Math.min(s.stride, 64) && s.start + o + 4 <= geo.length; o += 4) vals.push(g.getFloat32(s.start + o, true));
+        return vals;
+    });
 }
 
 function readVertices(v, geo, idx, name, warnings) {
@@ -250,6 +342,17 @@ function readVertices(v, geo, idx, name, warnings) {
             }
         } else warnings.push(`${name}: texture coordinates run past the buffer`);
     }
+    let uv1 = null;
+    const src1 = secondUvSource(g, v, src);
+    if (src1) {
+        const s = v.sections[src1.section];
+        uv1 = new Float32Array(n * 2);
+        for (let i = 0; i < n; i++) {
+            const at = s.start + i * s.stride + src1.offset;
+            uv1[i * 2] = g.getFloat32(at, true);
+            uv1[i * 2 + 1] = g.getFloat32(at + 4, true);
+        }
+    }
     const count = Math.floor(idx.length / 6) * 3;
     const indices = new Uint32Array(count);
     const d = view(idx);
@@ -260,7 +363,8 @@ function readVertices(v, geo, idx, name, warnings) {
         indices[i] = c; indices[i + 1] = b; indices[i + 2] = a;
     }
     if (bad) warnings.push(`${name}: ${bad} triangles point past the vertex list`);
-    return { positions, uvs, indices };
+    const at = (x) => (x ? `${x.section}+${x.offset}` : null);
+    return { positions, uvs, uv1, indices, uvAt: at(src), uv1At: at(src1) };
 }
 
 // ---- builders (tests) ------------------------------------------------------
@@ -308,19 +412,29 @@ function withStrings(headLen, strings) {
 }
 
 // One textured mesh: { positions: [x,y,z,...], uvs: [u,v,...], tris: [a,b,c,...],
-//   texture: { name, width, height, format, data } }
+//   texture: { name, width, height, format, data } }, optionally with a
+//   lightmap: uv1 [u,v,...] and lightmap { name, ... } like texture (its
+//   coordinates go after the first set, a 40-byte vertex), and a scene
+//   tree naming the mesh.
 // -> { srd, srdi, srdv }
-export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture }) {
+export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture, uv1 = null, lightmap = null, tree = false }) {
     const n = positions.length / 3;
-    const stride = 32;
+    const stride = uv1 ? 40 : 32;
     const geo = new Uint8Array(n * stride);
     const g = new DataView(geo.buffer);
     for (let i = 0; i < n; i++) {
         g.setFloat32(i * stride, -positions[i * 3], true);
         g.setFloat32(i * stride + 4, positions[i * 3 + 1], true);
         g.setFloat32(i * stride + 8, positions[i * 3 + 2], true);
+        g.setFloat32(i * stride + 12, 0, true);
+        g.setFloat32(i * stride + 16, 1, true);
+        g.setFloat32(i * stride + 20, 0, true);
         g.setFloat32(i * stride + 24, uvs[i * 2], true);
         g.setFloat32(i * stride + 28, uvs[i * 2 + 1], true);
+        if (uv1) {
+            g.setFloat32(i * stride + 32, uv1[i * 2], true);
+            g.setFloat32(i * stride + 36, uv1[i * 2 + 1], true);
+        }
     }
     const idx = new Uint8Array(tris.length * 2);
     const d = new DataView(idx.buffer);
@@ -329,12 +443,17 @@ export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture }) 
     }
     const srdi = cat([geo, new Uint8Array(pad16(geo.length) - geo.length), idx]);
     const idxAt = pad16(geo.length);
-    const srdv = texture.data;
+    const texs = lightmap ? [texture, lightmap] : [texture];
+    const vAt = [];
+    let vlen = 0;
+    for (const t of texs) { vAt.push(vlen); vlen = pad16(vlen + t.data.length); }
+    const srdv = new Uint8Array(vlen);
+    texs.forEach((t, i) => srdv.set(t.data, vAt[i]));
 
     const vtxMain = new Uint8Array(0x30);
     const vdv = new DataView(vtxMain.buffer);
     vdv.setInt32(0, 0, true);
-    vdv.setInt16(6, 0, true);
+    vdv.setInt16(6, uv1 ? 517 : 0, true);
     vdv.setInt32(8, n, true);
     vtxMain[0x0f] = 1;
     vdv.setUint16(0x10, 0x28, true);
@@ -349,25 +468,27 @@ export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture }) 
     ])]);
 
     const matName = `${meshName}_mat`;
-    const txiKey = `${meshName}_txi`;
-    const ms = withStrings(0x1c, [txiKey, 'COLORMAP0']);
-    const matHead = new Uint8Array(0x1c);
+    const txiKeys = texs.map((_, i) => `${meshName}_txi${i}`);
+    const pairs = texs.flatMap((_, i) => [txiKeys[i], `COLORMAP${i}`]);
+    const headLen = 0x18 + texs.length * 4;
+    const ms = withStrings(headLen, pairs);
+    const matHead = new Uint8Array(headLen);
     const mdv = new DataView(matHead.buffer);
-    mdv.setUint16(0x14, 0x18, true); mdv.setUint16(0x16, 1, true);
-    mdv.setUint16(0x18, ms.offs[0], true); mdv.setUint16(0x1a, ms.offs[1], true);
+    mdv.setUint16(0x14, 0x18, true); mdv.setUint16(0x16, texs.length, true);
+    texs.forEach((_, i) => { mdv.setUint16(0x18 + i * 4, ms.offs[i * 2], true); mdv.setUint16(0x1a + i * 4, ms.offs[i * 2 + 1], true); });
     const matBlock = buildBlock('$MAT', cat([matHead, ms.tail]), [buildRsi([matName])]);
 
-    const txiMain = cat([new Uint8Array(0x14), enc.encode(texture.name + '\0')]);
-    const txiBlock = buildBlock('$TXI', txiMain, [buildRsi([txiKey])]);
-
-    const txrMain = new Uint8Array(0x10);
-    const tdv = new DataView(txrMain.buffer);
-    tdv.setUint32(0, 1, true);
-    tdv.setUint16(4, texture.swizzle ?? 1, true);
-    tdv.setUint16(6, texture.width, true); tdv.setUint16(8, texture.height, true);
-    tdv.setUint16(10, texture.scanline ?? 0, true);
-    txrMain[12] = texture.format;
-    const txrBlock = buildBlock('$TXR', txrMain, [buildRsi([texture.name], [{ location: LOC_SRDV, address: 0, length: srdv.length }])]);
+    const txiBlocks = texs.map((t, i) => buildBlock('$TXI', cat([new Uint8Array(0x14), enc.encode(t.name + '\0')]), [buildRsi([txiKeys[i]])]));
+    const txrBlocks = texs.map((t, i) => {
+        const txrMain = new Uint8Array(0x10);
+        const tdv = new DataView(txrMain.buffer);
+        tdv.setUint32(0, 1, true);
+        tdv.setUint16(4, t.swizzle ?? 1, true);
+        tdv.setUint16(6, t.width, true); tdv.setUint16(8, t.height, true);
+        tdv.setUint16(10, t.scanline ?? 0, true);
+        txrMain[12] = t.format;
+        return buildBlock('$TXR', txrMain, [buildRsi([t.name], [{ location: LOC_SRDV, address: vAt[i], length: t.data.length }])]);
+    });
 
     const sh = withStrings(0x14, [vtxName, matName, '']);
     const mshHead = new Uint8Array(0x14);
@@ -375,6 +496,27 @@ export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture }) 
     shdv.setUint16(4, sh.offs[0], true); shdv.setUint16(6, sh.offs[1], true); shdv.setUint16(8, sh.offs[2], true);
     const mshBlock = buildBlock('$MSH', cat([mshHead, sh.tail]), [buildRsi([meshName])]);
 
-    const srd = cat([buildBlock('$CFH', new Uint8Array(0)), txrBlock, txiBlock, matBlock, vtxBlock, mshBlock, buildBlock('$CT0', new Uint8Array(0))]);
+    const extra = [];
+    if (tree) {
+        // $TRE: root "root" (depth 0) with one branch "obj" (depth 1) whose leaf is the mesh.
+        const ts = withStrings(16 + 32 + 8 + 64, ['root', 'obj', meshName]);
+        const t = new Uint8Array(ts.end);
+        const tdv = new DataView(t.buffer);
+        tdv.setUint32(0, 2, true); tdv.setUint16(6, 2, true); tdv.setUint16(10, 1, true);
+        tdv.setUint32(12, 56, true);
+        tdv.setUint32(16, ts.offs[0], true); t[25] = 0;
+        tdv.setUint32(32, ts.offs[1], true); tdv.setUint32(36, 48, true); t[40] = 1; t[41] = 1;
+        tdv.setUint32(48, ts.offs[2], true);
+        [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1].forEach((v, i) => tdv.setFloat32(56 + i * 4, v, true));
+        t.set(ts.tail, 16 + 32 + 8 + 64);
+        extra.push(buildBlock('$TRE', t, [buildRsi([`${meshName}_tree`])]));
+        const ss = withStrings(0x10, [`${meshName}_tree`]);
+        const sc = new Uint8Array(0x10);
+        const sdv = new DataView(sc.buffer);
+        sdv.setUint16(4, 0x0c, true); sdv.setUint16(6, 1, true); sdv.setUint16(0x0c, ss.offs[0], true);
+        extra.push(buildBlock('$SCN', cat([sc, ss.tail]), [buildRsi(['scene'])]));
+    }
+
+    const srd = cat([buildBlock('$CFH', new Uint8Array(0)), ...txrBlocks, ...txiBlocks, matBlock, vtxBlock, mshBlock, ...extra, buildBlock('$CT0', new Uint8Array(0))]);
     return { srd, srdi, srdv };
 }

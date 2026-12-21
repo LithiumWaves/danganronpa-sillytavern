@@ -2077,6 +2077,24 @@ body.dangan-r3d-room .dangan-grab-confirm:hover:not(:disabled) { background: #ff
 .dangan-gview-stage { outline: none; }
 .dangan-gview-stage canvas { outline: none; touch-action: none; }
 .dangan-gview-stage.is-dragging canvas { cursor: grabbing; }
+/* Inspector: what the clicked piece is. */
+.dangan-gview-info {
+    position: absolute;
+    right: 12px;
+    top: 12px;
+    width: min(420px, calc(100% - 24px));
+    max-height: calc(100% - 90px);
+    overflow: auto;
+    padding: 10px 12px;
+    border-left: 4px solid var(--dio-red);
+    background: rgba(0, 0, 0, 0.9);
+    color: #eee;
+    font: 600 13px/1.35 "Rajdhani", Arial, sans-serif;
+    letter-spacing: 0.02em;
+    overflow-wrap: anywhere;
+}
+.dangan-gview-info b { color: var(--dio-gold); font-weight: 700; margin-right: 4px; }
+.dangan-gview-info-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 @media (max-width: 720px) {
     .dangan-gview .dangan-dio-header { flex-wrap: wrap; gap: 8px 12px; padding-bottom: 8px; }
     .dangan-gview-sub, .dangan-gview-tex { display: none; }

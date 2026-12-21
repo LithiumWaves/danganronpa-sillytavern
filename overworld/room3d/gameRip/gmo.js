@@ -50,6 +50,15 @@ function chunksIn(dv, start, end) {
     return out;
 }
 
+// A property chunk as its type and first few payload words (u32), for
+// reports and for properties whose meaning is still being worked out
+// (0x8092 layer blend, 0x8081 render state...).
+function propOf(dv, c) {
+    const words = [];
+    for (let p = c.off + 8; p + 4 <= c.end && words.length < 6; p += 4) words.push(dv.getUint32(p, true));
+    return { type: c.type, words };
+}
+
 // GE vertex type -> layout. Components in GE order, each aligned to its own
 // size; the stride is aligned to the largest.
 export function vertexLayout(vtype) {
@@ -201,7 +210,7 @@ function readBone(dv, ch) {
     let t = null, r = IDENT(), s = null, m = null;
     const f = (o, i) => dv.getFloat32(o + 8 + i * 4, true);
     for (const c of chunksIn(dv, ch.body, ch.end)) {
-        if (c.end - c.off < 12 && c.type !== 0x8041 && c.type !== 0x804e) continue;
+        if (c.end - c.off < 12) continue;
         switch (c.type) {
             case 0x8041: { const v = dv.getUint32(c.off + 8, true); bone.parent = (v >>> 12) ? v & 0xfff : -1; break; }
             case 0x804e: bone.draws.push(dv.getUint32(c.off + 8, true) & 0xfff); break;
@@ -212,6 +221,7 @@ function readBone(dv, ch) {
             case 0x804c: s = [f(c.off, 0), f(c.off, 1), f(c.off, 2)]; break;
             case 0x8047: if (c.end - c.off >= 8 + 64) m = Array.from({ length: 16 }, (_, i) => f(c.off, i)); break;
             case 0x8044: bone.skin = true; break;
+            case 0x8042: bone.visibility = dv.getUint32(c.off + 8, true); break;
         }
     }
     let local = m || IDENT();
@@ -247,7 +257,7 @@ export function parseGmo(bytes) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const warnings = [];
     const warn = (w) => { if (!warnings.includes(w) && warnings.length < 20) warnings.push(w); };
-    const out = { meshes: [], materials: [], textures: [], warnings, stats: { parts: 0, bones: 0, arrays: 0, vertices: 0, triangles: 0, vtypes: [] } };
+    const out = { meshes: [], materials: [], textures: [], warnings, stats: { parts: 0, bones: 0, arrays: 0, vertices: 0, triangles: 0, vtypes: [], props: [], hiddenBones: 0 } };
     const files = chunksIn(dv, 16, bytes.length).filter(c => c.type === 2);
     if (!files.length) throw new Error('GMO has no file chunk');
     for (const file of files) for (const model of chunksIn(dv, file.body, file.end)) {
@@ -269,14 +279,24 @@ export function parseGmo(bytes) {
             if (c.type === 4) bones.push(readBone(dv, c));
             else if (c.type === 5) parts.push(c);
             else if (c.type === 8) {
-                const mat = { texture: null, color: [1, 1, 1, 1] };
+                const mat = { texture: null, color: [1, 1, 1, 1], props: [], layers: [] };
                 for (const m of chunksIn(dv, c.body, c.end)) {
+                    // Four floats; a shorter diffuse is left white (its raw words still go in props).
                     if (m.type === 0x8082 && m.end - m.off >= 24) mat.color = [0, 1, 2, 3].map(i => dv.getFloat32(m.off + 8 + i * 4, true));
-                    if (m.type === 9 && mat.texture == null) {
+                    if (m.isProp) mat.props.push(propOf(dv, m));
+                    if (m.type === 9) {
+                        const layer = { texture: null, props: [] };
                         for (const l of chunksIn(dv, m.body, m.end)) {
-                            if (l.type === 0x8091) { mat.texture = texBase + (dv.getUint32(l.off + 8, true) & 0xfff); break; }
+                            if (l.type === 0x8091 && layer.texture == null) layer.texture = texBase + (dv.getUint32(l.off + 8, true) & 0xfff);
+                            if (l.isProp) layer.props.push(propOf(dv, l));
                         }
+                        mat.layers.push(layer);
+                        if (mat.texture == null) mat.texture = layer.texture;
                     }
+                }
+                for (const pr of [...mat.props, ...mat.layers.flatMap(l => l.props)]) {
+                    const hex = '0x' + pr.type.toString(16);
+                    if (!out.stats.props.includes(hex)) out.stats.props.push(hex);
                 }
                 out.materials.push(mat);
             } else if (c.type === 0xa) {
@@ -293,6 +313,14 @@ export function parseGmo(bytes) {
             const p = b.parent >= 0 && b.parent !== i && b.parent < bones.length && depth < 64 ? worldOf(b.parent, depth + 1) : IDENT();
             return (world[i] = mul(p, b.local));
         };
+        // A bone switched off (0x8042 = 0), or under one, isn't drawn.
+        const hiddenOf = (i, depth = 0) => {
+            const b = bones[i];
+            if (!b || depth > 64) return false;
+            if (b.visibility === 0) return true;
+            return b.parent >= 0 && b.parent !== i ? hiddenOf(b.parent, depth + 1) : false;
+        };
+        out.stats.hiddenBones += bones.filter(b => b.visibility === 0).length;
         const partBone = new Map();
         bones.forEach((b, i) => b.draws.forEach(pi => { if (!partBone.has(pi)) partBone.set(pi, i); }));
         out.stats.bones += bones.length;
@@ -354,7 +382,7 @@ export function parseGmo(bytes) {
                     if (colors) colors.set(a.colors.subarray(v * 4, v * 4 + 4), i * 4);
                 });
                 if (m && !isIdentity(m)) transform(positions, m);
-                out.meshes.push({ part: pi, positions, uvs, colors, indices, material: g.material });
+                out.meshes.push({ part: pi, bone: boneIdx ?? -1, hidden: boneIdx != null && hiddenOf(boneIdx), vtype: a.vtype, positions, uvs, colors, indices, material: g.material });
                 out.stats.vertices += used.length;
                 out.stats.triangles += indices.length / 3;
             }
@@ -368,7 +396,7 @@ export function parseGmo(bytes) {
 // A minimal GMO: one model, one part, float UV + 8888 colour + float
 // position, triangle list, one material on one texture.
 //   build: { texture: 'x.tga', vertices: [{ p:[x,y,z], uv:[u,v], c:[r,g,b,a] }], triangles: [[a,b,c]], translate }
-export function buildGmo({ texture = 'tex.tga', vertices, triangles, translate = null, prim = 3 }) {
+export function buildGmo({ texture = 'tex.tga', vertices, triangles, translate = null, prim = 3, hidden = false, blend = null }) {
     const parts = [];
     const u16 = (v) => { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, v, true); return b; };
     const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); return b; };
@@ -389,8 +417,10 @@ export function buildGmo({ texture = 'tex.tga', vertices, triangles, translate =
     parts.push(box(5, arrays, mesh));
     const name = new TextEncoder().encode(texture);
     const tex = box(0xa, prop(0x8012, pad4(cat(name, new Uint8Array(1)))));
-    const mat = box(8, prop(0x8082, cat(f32(1), f32(1), f32(1), f32(1))), box(9, prop(0x8091, u32(0x000a1000))));
-    const bone = translate ? box(4, prop(0x8048, cat(f32(translate[0]), f32(translate[1]), f32(translate[2]))), prop(0x804e, u32(0x00051000))) : new Uint8Array(0);
+    const layer = box(9, prop(0x8091, u32(0x000a1000)), ...(blend ? [prop(0x8092, cat(...blend.map(u32)))] : []));
+    const mat = box(8, prop(0x8082, cat(f32(1), f32(1), f32(1), f32(1))), layer);
+    const t = translate || [0, 0, 0];
+    const bone = translate || hidden ? box(4, prop(0x8048, cat(f32(t[0]), f32(t[1]), f32(t[2]))), ...(hidden ? [prop(0x8042, u32(0))] : []), prop(0x804e, u32(0x00051000))) : new Uint8Array(0);
     const model = box(3, bone, ...parts, mat, tex);
     const file = box(2, model);
     const magic = cat(new TextEncoder().encode(GMO_MAGIC), new Uint8Array(5));

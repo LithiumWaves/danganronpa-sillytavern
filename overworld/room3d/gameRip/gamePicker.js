@@ -6,7 +6,7 @@
 // chosen ones go through the usual importer. Nothing leaves the browser.
 // Reuses the map's modal styling (as the diorama share dialogs do).
 
-import { scanGameArchive, loadRoom, assembleRoom, describeArchive } from './rip.js';
+import { scanGameArchive, loadRoom, assembleRoom, describeArchive, describeRoom, roomFileBytes } from './rip.js';
 import { suggestPin } from '../autoMatch.js';
 import { openRoomViewer, closeRoomViewer, PREVIEW_TEXTURE_SIZE } from './roomViewer.js';
 
@@ -42,9 +42,9 @@ async function threeParts() {
     return { THREE, roomToGroup };
 }
 
-function download(name, text) {
+function download(name, data, type = 'text/plain') {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+    a.href = URL.createObjectURL(new Blob([data], { type }));
     a.download = name;
     document.body.appendChild(a);
     a.click();
@@ -116,6 +116,8 @@ export async function openGamePicker(deps) {
                     <div class="dangan-grip-btns">
                         <button type="button" class="settings-small-button" data-grip="preview">Preview</button>
                         <button type="button" class="settings-small-button" data-grip="parts">Parts…</button>
+                        <button type="button" class="settings-small-button" data-grip="details" title="A text file with everything the reader makes of this room: every part, mesh, texture and setting, as names and numbers">Details</button>
+                        <button type="button" class="settings-small-button" data-grip="files" title="Save this room's own file from the archive, to share privately if a room needs a closer look. It is game data: please don't post it publicly">Save file</button>
                     </div>
                 </div>
             </div>`).join('')}
@@ -205,6 +207,26 @@ export async function openGamePicker(deps) {
                     onClose: () => row.querySelector('[data-grip="preview"]')?.focus(),
                 });
                 say(assembled.warnings.length ? `${row.dataset.pak}: ${assembled.warnings.join(' · ')}` : '');
+            } catch (err) { say(`${row.dataset.pak}: ${err?.message || err}`); }
+            setBusy(false);
+            return;
+        }
+        if (act === 'details' && row) {
+            setBusy(true); say(`Checking ${row.dataset.pak}…`);
+            try {
+                const text = await describeRoom(file, scan, roomOf(row));
+                download(`${scan.game}-${row.dataset.pak.split('/').pop()}-details.txt`, text);
+                say('Details saved. They list names and numbers only.');
+            } catch (err) { say(`${row.dataset.pak}: ${err?.message || err}`); }
+            setBusy(false);
+            return;
+        }
+        if (act === 'files' && row) {
+            setBusy(true); say(`Reading ${row.dataset.pak}…`);
+            try {
+                const { name, bytes } = await roomFileBytes(file, scan, roomOf(row));
+                download(name, bytes, 'application/octet-stream');
+                say(`Saved ${name}. It's game data from your copy: share it privately only.`);
             } catch (err) { say(`${row.dataset.pak}: ${err?.message || err}`); }
             setBusy(false);
             return;

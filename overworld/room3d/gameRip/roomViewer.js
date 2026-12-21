@@ -5,6 +5,9 @@
 //   drag: orbit · right-drag / Shift-drag: pan · wheel: zoom
 //   WASD / arrows: move · Q / E: turn · R / F: up / down · Shift: faster
 //   + / -: zoom · Home or double-click: back to the start · Esc: close
+//   click: inspect what's under the cursor (which part and texture it is,
+//   for reports) · H: hide it · U: show everything again · L: lightmaps
+//   on/off (V3)
 // The shape shows at once in flat grey; textures fill in one at a time
 // (quick, smaller copies, see assembleRoom's previewSize), so a big room is
 // never a long blank wait. The ceiling is cut away like the diorama's.
@@ -41,7 +44,16 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
         <div class="dangan-dio-stage dangan-gview-stage">
             <canvas tabindex="0"></canvas>
             <div class="dangan-dio-corner">PREVIEW<b>${esc(assembled.stats ? `${assembled.stats.triangles.toLocaleString()} tris` : '')}</b></div>
-            <div class="dangan-dio-hint">Drag to orbit · right-drag to pan · wheel to zoom · WASD to move · Q/E to turn · R/F up/down · Shift faster</div>
+            <div class="dangan-dio-hint">Drag to orbit · right-drag to pan · wheel to zoom · WASD to move · Q/E to turn · R/F up/down · Shift faster · click to inspect, H hides it, U shows all${assembled.meshes.some(m => m.lightKey) ? ' · L lightmaps' : ''}</div>
+            <aside class="dangan-gview-info" hidden aria-live="polite">
+                <div class="dangan-gview-info-text"></div>
+                <div class="dangan-gview-info-btns">
+                    <button type="button" class="settings-small-button" data-a="hide">Hide (H)</button>
+                    <button type="button" class="settings-small-button" data-a="showall">Show all (U)</button>
+                    <button type="button" class="settings-small-button" data-a="copy">Copy</button>
+                    <button type="button" class="settings-small-button" data-a="unpick" aria-label="Close">×</button>
+                </div>
+            </aside>
         </div>`;
     document.body.appendChild(root);
     const $ = (s) => root.querySelector(s);
@@ -69,19 +81,22 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
     const grey = new THREE.MeshBasicMaterial({ color: 0x8a8a94, side: THREE.DoubleSide });
     const materials = new Map(); // textureKey|colour -> material
     const byTexture = new Map(); // textureKey -> [material]
+    const byLight = new Map(); // lightmap textureKey -> [material]
     for (const m of assembled.meshes) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
         if (m.uvs) g.setAttribute('uv', new THREE.Float32BufferAttribute(m.uvs, 2));
+        if (m.uv1) g.setAttribute('uv1', new THREE.Float32BufferAttribute(m.uv1, 2));
         if (m.colors) {
             const rgb = new Float32Array((m.colors.length / 4) * 3);
             for (let i = 0, j = 0; i < m.colors.length; i += 4, j += 3) { rgb[j] = m.colors[i]; rgb[j + 1] = m.colors[i + 1]; rgb[j + 2] = m.colors[i + 2]; }
             g.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3));
         }
         g.setIndex(new THREE.BufferAttribute(m.indices, 1));
-        const key = `${m.textureKey || ''}|${m.color.join(',')}|${m.colors ? 1 : 0}`;
+        const lightKey = m.uv1 ? m.lightKey || '' : '';
+        const key = `${m.textureKey || ''}|${m.color.join(',')}|${m.colors ? 1 : 0}|${lightKey}`;
         if (!materials.has(key)) {
-            const mat = m.textureKey || m.colors || m.color.some(v => v !== 1)
+            const mat = m.textureKey || m.colors || lightKey || m.color.some(v => v !== 1)
                 ? new THREE.MeshBasicMaterial({
                     color: m.textureKey ? 0x8a8a94 : new THREE.Color(m.color[0], m.color[1], m.color[2]),
                     transparent: m.color[3] < 1, opacity: m.color[3],
@@ -94,8 +109,14 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
                 if (!byTexture.has(m.textureKey)) byTexture.set(m.textureKey, []);
                 byTexture.get(m.textureKey).push(mat);
             }
+            if (lightKey) {
+                if (!byLight.has(lightKey)) byLight.set(lightKey, []);
+                byLight.get(lightKey).push(mat);
+            }
         }
-        group.add(new THREE.Mesh(g, materials.get(key)));
+        const mesh = new THREE.Mesh(g, materials.get(key));
+        mesh.userData.src = m;
+        group.add(mesh);
     }
     scene.add(group);
 
@@ -115,6 +136,8 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
     applyCut();
 
     const textures = [];
+    const kinds = new Map(); // textureKey -> alpha kind / size, for the inspector
+    let lightmapsOn = true;
     let closed = false;
     (async () => {
         const list = [...assembled.textures];
@@ -147,6 +170,22 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
                 t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
                 t.needsUpdate = true;
                 textures.push(t);
+                kinds.set(key, `${kind}, ${d.png ? 'png' : `${d.width}x${d.height}`}`);
+                if (byLight.has(key)) {
+                    // Lightmaps go on the second set of texture coordinates.
+                    // MeshBasicMaterial divides a lightmap by pi.
+                    const lt = t.clone();
+                    lt.channel = 1;
+                    lt.wrapS = lt.wrapT = THREE.ClampToEdgeWrapping;
+                    lt.needsUpdate = true;
+                    textures.push(lt);
+                    for (const mat of byLight.get(key)) {
+                        mat.userData.lightMap = lt;
+                        if (lightmapsOn) mat.lightMap = lt;
+                        mat.lightMapIntensity = Math.PI;
+                        mat.needsUpdate = true;
+                    }
+                }
                 for (const mat of byTexture.get(key) || []) {
                     mat.map = t;
                     mat.color.copy(mat.userData.tint);
@@ -172,8 +211,90 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
         }
     })();
 
+    // ── Inspector: what is this? ──────────────────────────────────────────
+    // A click (not a drag) names the piece under the cursor: its part file,
+    // texture and what the reader made of them. Enough to report a piece
+    // that comes out wrong, and H hides it to see what's behind.
+    const $info = $('.dangan-gview-info');
+    const $infoText = $('.dangan-gview-info-text');
+    const ray = new THREE.Raycaster();
+    const hiddenMeshes = [];
+    const hiMat = new THREE.MeshBasicMaterial({ color: 0xff3df0, wireframe: true, depthTest: false, transparent: true, opacity: 0.8 });
+    let picked = null, hiMesh = null, infoText = '';
+    const describe = (mesh) => {
+        const m = mesh.userData.src;
+        const s = m.source || {};
+        const tris = m.indices.length / 3;
+        const bb = new THREE.Box3().setFromBufferAttribute(mesh.geometry.attributes.position).getSize(new THREE.Vector3());
+        const rows = [
+            ['Part', `${s.part || '?'}${s.flags ? ` [${s.flags}]` : ''}${s.base === false ? ' (unticked by default)' : ''}`],
+            s.mesh != null ? ['Mesh', `${s.mesh}${s.vertex ? ` · vertices ${s.vertex}` : ''}${s.material ? ` · material ${s.material}` : ''}`] : null,
+            ['Texture', s.texture ? `${s.texture} — ${s.status}${s.textureFile && s.textureFile !== s.texture ? ` (${s.textureFile})` : ''}` : 'none'],
+            s.textureInfo ? ['File', s.textureInfo] : null,
+            m.textureKey && kinds.has(m.textureKey) ? ['Alpha', kinds.get(m.textureKey)] : null,
+            s.lightmap ? ['Lightmap', `${s.lightmap} — ${s.lightmapStatus}${s.uv1At ? ` · uv2 at ${s.uv1At}` : ''}`] : null,
+            s.maps?.length ? ['Maps', s.maps.join(', ')] : null,
+            s.meshType != null ? ['Layout', `type ${s.meshType}, stride ${s.layout}, uv at ${s.uvAt || '-'}`] : null,
+            ['Colour', `${m.color.map(v => v.toFixed(2)).join(', ')}${m.colors ? ' · vertex colours' : ''}`],
+            ['Size', `${tris.toLocaleString()} tris · ${bb.x.toFixed(2)} × ${bb.y.toFixed(2)} × ${bb.z.toFixed(2)}`],
+            s.bone != null ? ['Bone', `${s.bone}${s.hidden ? ' — switched off in the model (the game may not draw this)' : ''}${s.vtype ? ` · vtype ${s.vtype}` : ''}`] : null,
+            s.materialProps?.length ? ['Props', s.materialProps.join(' ')] : null,
+        ].filter(Boolean);
+        infoText = rows.map(([k, v]) => `${k}: ${v}`).join('\n');
+        $infoText.innerHTML = rows.map(([k, v]) => `<div><b>${esc(k)}</b> ${esc(v)}</div>`).join('');
+    };
+    const unpick = () => {
+        picked = null;
+        if (hiMesh) { scene.remove(hiMesh); hiMesh = null; }
+        $info.hidden = true;
+        touch();
+    };
+    const select = (mesh) => {
+        unpick();
+        picked = mesh;
+        hiMesh = new THREE.Mesh(mesh.geometry, hiMat);
+        hiMesh.renderOrder = 999;
+        scene.add(hiMesh);
+        describe(mesh);
+        $info.hidden = false;
+        touch();
+    };
+    function pick(x, y) {
+        const r = canvas.getBoundingClientRect();
+        ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), camera);
+        const hit = ray.intersectObjects(group.children.filter(o => o.visible), false)
+            .find(h => h.point.y <= cut.constant + 1e-6); // not in the cut-away part
+        if (hit) select(hit.object); else unpick();
+    }
+    const hidePicked = () => {
+        if (!picked) return;
+        picked.visible = false;
+        hiddenMeshes.push(picked);
+        unpick();
+    };
+    const showAll = () => {
+        for (const m of hiddenMeshes.splice(0)) m.visible = true;
+        touch();
+    };
+    const toggleLightmaps = () => {
+        lightmapsOn = !lightmapsOn;
+        for (const mats of byLight.values()) for (const mat of mats) {
+            mat.lightMap = lightmapsOn ? mat.userData.lightMap || null : null;
+            mat.needsUpdate = true;
+        }
+        touch();
+    };
+    $info.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'hide') hidePicked();
+        else if (a === 'showall') showAll();
+        else if (a === 'unpick') unpick();
+        else if (a === 'copy') navigator.clipboard?.writeText(infoText).catch(() => {});
+        canvas.focus({ preventScroll: true });
+    });
+
     // ── Input: the diorama's mouse controls, plus keys ───────────────────
-    let drag = null;
+    let drag = null, click = null;
     const pointers = new Map();
     let pinch = 0;
     const spread = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
@@ -189,6 +310,7 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
         pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (pointers.size === 2) { drag = null; pinch = spread(); return; }
         drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.button === 1 || e.shiftKey };
+        click = e.button === 0 && pointers.size === 1 ? { x: e.clientX, y: e.clientY } : null;
         stage.classList.add('is-dragging');
         e.preventDefault();
     });
@@ -215,6 +337,8 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
         touch();
     });
     const up = (e) => {
+        if (click && e.type === 'pointerup' && Math.hypot(e.clientX - click.x, e.clientY - click.y) < 5) pick(e.clientX, e.clientY);
+        click = null;
         pointers.delete(e.pointerId);
         if (!pointers.size) { drag = null; stage.classList.remove('is-dragging'); }
     };
@@ -227,7 +351,10 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
     const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
     const onKey = (e) => {
         if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') && e.target.type !== 'range') return;
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (picked) unpick(); else close(); return; }
+        if (e.code === 'KeyH') { hidePicked(); e.preventDefault(); e.stopPropagation(); return; }
+        if (e.code === 'KeyU') { showAll(); e.preventDefault(); e.stopPropagation(); return; }
+        if (e.code === 'KeyL') { toggleLightmaps(); e.preventDefault(); e.stopPropagation(); return; }
         if (MOVE_KEYS.has(e.code)) { held.add(e.code); e.preventDefault(); e.stopPropagation(); return; }
         if (e.key === '+' || e.key === '=') { zoom(0.85); e.preventDefault(); }
         else if (e.key === '-' || e.key === '_') { zoom(1 / 0.85); e.preventDefault(); }
@@ -297,6 +424,7 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
         group.traverse((o) => o.geometry?.dispose?.());
         for (const m of materials.values()) m.dispose();
         grey.dispose();
+        hiMat.dispose();
         for (const t of textures) { t.image?.close?.(); t.dispose(); }
         try { renderer.dispose(); renderer.forceContextLoss?.(); } catch { /* gone already */ }
         root.remove();

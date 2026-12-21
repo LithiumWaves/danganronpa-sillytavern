@@ -11,7 +11,8 @@ import { parsePak, sniff } from './pak.js';
 import { parseGmo } from './gmo.js';
 import { decodeTga, decodeGim } from './textures.js';
 import { GAMES, detectGame, hintFromNames, roomInfo, isBasePart } from './games.js';
-import { isCpk } from './v3/cpk.js';
+import { isCpk, readCpkEntry } from './v3/cpk.js';
+import { boundsText, colorsText, uvText, decodedAlphaText, hexBytes } from './reportText.js';
 
 // Danganronpa V3 comes as a .cpk; its reader loads only when one is picked.
 let v3Module = null;
@@ -63,9 +64,11 @@ export async function loadRoom(blob, scan, room) {
     }
     const parts = [];
     const textures = new Map();
+    const files = [];
     blobs.forEach((b, i) => {
         const kind = sniff(b);
         const fileName = names?.[i] || `${room.pak}_entry${String(i).padStart(3, '0')}.${kind}`;
+        files.push({ index: i, fileName, kind, size: b.length, head: b.subarray(0, 32) });
         if (kind === 'gmo') {
             let model = null, error = null;
             try { model = parseGmo(b); } catch (e) { error = e.message || String(e); }
@@ -75,7 +78,24 @@ export async function loadRoom(blob, scan, room) {
         }
     });
     if (!parts.length) throw new Error(`${room.pak}.pak has no models`);
-    return { pak: room.pak, parts, textures, names: !!names, warnings };
+    return { pak: room.pak, parts, textures, files, names: !!names, warnings };
+}
+
+// The letters after a part's number (bg_047_p22d.gmo -> "d").
+export function partFlags(fileName) {
+    return /_p\d+([a-z0-9_]*)\.gmo$/i.exec(fileName || '')?.[1] || '';
+}
+
+const hex = (v) => '0x' + (v >>> 0).toString(16);
+export const propText = (p) => `${hex(p.type)}[${p.words.map(hex).join(' ')}]`;
+
+// What the file says about itself (TGA header), for reports.
+function textureInfo(tex) {
+    const b = tex.bytes;
+    if (tex.kind === 'tga' && b?.length >= 18) {
+        return `tga type ${b[2]}, ${b[16]} bit${b[1] ? `, palette ${b[5] | (b[6] << 8)}x${b[7]} bit` : ''}, ${b[12] | (b[13] << 8)}x${b[14] | (b[15] << 8)}${tex.decoded?.alphaFilled ? ', alpha all zero (drawn opaque)' : ''}`;
+    }
+    return tex.kind;
 }
 
 // Decoded textures are cached per loaded room.
@@ -113,18 +133,26 @@ export function assembleRoom(loaded, partIndexes = null, opts = {}) {
         for (const mesh of part.model.meshes) {
             const mat = mesh.material != null ? part.model.materials[mesh.material] : null;
             const texName = mat?.texture != null ? part.model.textures[mat.texture] : '';
-            let textureKey = null;
+            let textureKey = null, status = texName ? 'found' : 'none';
+            let tex = null;
             if (texName) {
                 const key = baseKey(texName);
-                const tex = loaded.textures.get(key);
-                if (!tex) missing.add(texName);
-                else if (!decodeTexture(tex)) broken.add(`${tex.fileName} (${tex.error})`);
+                tex = loaded.textures.get(key);
+                if (!tex) { missing.add(texName); status = 'missing'; }
+                else if (!decodeTexture(tex)) { broken.add(`${tex.fileName} (${tex.error})`); status = 'unreadable'; }
                 else { textureKey = key; textures.set(key, tex.decoded); }
             }
             meshes.push({
                 name: texName ? baseKey(texName) : part.fileName.replace(/\.gmo$/i, ''),
                 positions: mesh.positions, uvs: mesh.uvs, colors: mesh.colors, indices: mesh.indices,
                 textureKey, color: mat?.color || [1, 1, 1, 1],
+                source: {
+                    part: part.fileName, flags: partFlags(part.fileName), base: part.base,
+                    texture: texName || null, textureFile: tex?.fileName || null, status,
+                    textureInfo: tex ? textureInfo(tex) : null,
+                    bone: mesh.bone, hidden: !!mesh.hidden, vtype: mesh.vtype != null ? '0x' + mesh.vtype.toString(16) : null,
+                    materialProps: mat ? [...mat.props, ...mat.layers.flatMap(l => l.props)].map(propText) : [],
+                },
             });
             stats.triangles += mesh.indices.length / 3;
             stats.vertices += mesh.positions.length / 3;
@@ -169,5 +197,42 @@ export async function describeArchive(blob, { onProgress, limit = Infinity } = {
     }
     const other = scan.wad.files.filter(f => /modelbg|model\//i.test(f.path) && !scan.rooms.some(r => r.entry === f)).slice(0, 40);
     if (other.length) lines.push('', 'Other model files:', ...other.map(f => `    ${f.path} ${f.size}`));
+    return lines.join('\n');
+}
+
+// The room's own file, as stored in the archive (bg_NNN.pak, or a V3
+// .spc), for sharing privately when a room needs a closer look.
+// -> { name, bytes }
+export async function roomFileBytes(blob, scan, room) {
+    if (scan.game === 'v3') return { name: `${room.pak.split('/').pop()}.spc`, bytes: await readCpkEntry(blob, room.entry) };
+    return { name: `${scan.game}_${room.pak}.pak`, bytes: await readWadEntry(blob, room.entry) };
+}
+
+// Everything the reader makes of one room, every part included: file
+// names, numbers and the first bytes of the small data files only.
+export async function describeRoom(blob, scan, room) {
+    if (scan.game === 'v3') return (await v3()).describeV3Room(blob, scan, room);
+    const loaded = await loadRoom(blob, scan, room);
+    const lines = [`${scan.title} ${room.pak} ${room.name ? `(${room.name}) ` : ''}— ${loaded.files.length} files, names ${loaded.names ? 'from the table' : 'guessed'}`];
+    for (const w of loaded.warnings) lines.push(`! ${w}`);
+    lines.push('', 'Files:');
+    for (const f of loaded.files) {
+        const small = f.kind !== 'gmo' && f.kind !== 'tga' && f.kind !== 'gim' && f.kind !== 'png';
+        lines.push(`  ${String(f.index).padStart(3)} ${f.fileName}  ${f.kind}  ${f.size} B${small ? `  ${hexBytes(f.head)}` : ''}`);
+    }
+    const all = assembleRoom(loaded, loaded.parts.map(p => p.index));
+    lines.push('', 'Parts:');
+    for (const p of loaded.parts) {
+        if (!p.model) { lines.push(`  ${p.fileName} [${partFlags(p.fileName) || '-'}] ERROR ${p.error}`); continue; }
+        const s = p.model.stats;
+        lines.push(`  ${p.fileName} [${partFlags(p.fileName) || '-'}]${p.base ? '' : ' (unticked)'}: ${s.bones} bones (${s.hiddenBones} switched off), ${s.vertices} verts, ${s.triangles} tris, vtype ${s.vtypes.join('/') || '-'}, material props ${s.props.join(' ') || '-'}${p.model.warnings.length ? ' ! ' + p.model.warnings.join('; ') : ''}`);
+        for (const m of all.meshes.filter(x => x.source.part === p.fileName)) {
+            const src = m.source;
+            const d = m.textureKey ? all.textures.get(m.textureKey) : null;
+            lines.push(`      - ${src.texture || '(no texture)'} ${src.status}${src.textureInfo ? ` · ${src.textureInfo}` : ''}${d ? ` · ${decodedAlphaText(d)}` : ''}`);
+            lines.push(`        ${m.indices.length / 3} tris, bone ${src.bone}${src.hidden ? ' (switched off)' : ''}, vtype ${src.vtype}, colour ${m.color.map(v => v.toFixed(2)).join(',')}, vertex colours ${colorsText(m.colors)}`);
+            lines.push(`        bounds ${boundsText(m.positions)}, uv ${uvText(m.uvs)}, props ${src.materialProps.join(' ') || '-'}`);
+        }
+    }
     return lines.join('\n');
 }
