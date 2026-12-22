@@ -79,7 +79,7 @@ for (const scramble of [false, true]) {
     assert(files.length === 1 && files[0].name === 'x.srd' && same(files[0].data, [1, 2, 3, 4, 5]), 'SPC read at the real header offsets');
 }
 
-// ---- preview-size decode: every n-th block only ----
+// ---- preview-size decode: each output pixel averages its patch ----
 {
     const red = [0x00, 0xf8, 0x00, 0xf8, 0, 0, 0, 0], blue = [0x1f, 0x00, 0x1f, 0x00, 0, 0, 0, 0];
     // 8x8 = 2x2 blocks: red, blue / blue, blue
@@ -87,7 +87,11 @@ for (const scramble of [false, true]) {
     const full = decodeV3Texture({ width: 8, height: 8, format: 0x0f, swizzle: 1, data });
     const small = decodeV3Texture({ width: 8, height: 8, format: 0x0f, swizzle: 1, data }, { maxSize: 4 });
     assert(full.width === 8 && small.width === 4 && small.height === 4, 'preview decode is smaller');
-    assert(same(px(small, 3, 3), [255, 0, 0, 255]) && same(px(full, 4, 0), [0, 0, 255, 255]), 'preview decode keeps the first block');
+    assert(same(px(small, 0, 0), [255, 0, 0, 255]) && same(px(small, 1, 1), [255, 0, 0, 255]) && same(px(small, 2, 0), [0, 0, 255, 255]) && same(px(small, 3, 3), [0, 0, 255, 255]) && same(px(full, 4, 0), [0, 0, 255, 255]), 'preview keeps each block where it was (no skipped blocks)');
+    const two = decodeV3Texture({ width: 8, height: 8, format: 0x0f, swizzle: 1, data }, { maxSize: 2 });
+    assert(two.width === 2 && same(px(two, 0, 0), [255, 0, 0, 255]) && same(px(two, 1, 1), [0, 0, 255, 255]), 'one block per output pixel');
+    const one = decodeV3Texture({ width: 8, height: 8, format: 0x0f, swizzle: 1, data }, { maxSize: 1 });
+    assert(one.width === 1 && same(px(one, 0, 0), [64, 0, 191, 255]), 'averaged, not picked: ' + px(one, 0, 0));
 }
 
 // ---- BC1 / BC3 / BC4 / BC5 ----

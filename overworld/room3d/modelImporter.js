@@ -155,7 +155,10 @@ function piecesOf(THREE, mesh, gain) {
     if (!g.attributes.normal) g.computeVertexNormals();
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
     if (g.attributes.color) {
-        fixVertexColors(g.attributes.color.array, gain);
+        // Added-on pieces (light shafts) fade to black on purpose: an
+        // all-black one is meant to be invisible, not unlit.
+        const added = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some(m => m?.userData?.blend === 'add');
+        if (!added) fixVertexColors(g.attributes.color.array, gain);
         g.attributes.color.needsUpdate = true;
     } else {
         g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));

@@ -120,4 +120,48 @@ assert(bytes.name === 'st02_hall.spc' && bytes.bytes.length > 100, 'raw pack for
 // No lightmap without a second set of coordinates.
 assert(room3d.meshes[0].lightKey === null && !room3d.meshes[0].uv1, 'plain mesh has no lightmap');
 
+
+// Light shafts: a "colorSet1" layout (RGBA8 colour at +24, uv at +28, uv2
+// at +36), a tree branch with OpbbBlendMode 1 (its child inherits it), and
+// a see-through mesh on a texture with no alpha (BC1).
+const shaftTex = { name: 'kasan.tga', width: 8, height: 8, format: 0x0f, data: bc1(0x0841) };
+const shaft = buildSrd({
+    meshName: 'shaft', positions: [0, 0, 0, 1, 0, 0, 1, 4, 0], uvs: [0, 0, 1, 0, 1, 1], tris: [0, 1, 2],
+    uv1: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+    colors: [255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255],
+    texture: shaftTex, flag: 'alpha',
+    tree: {
+        matrices: [T(0, 0, 0)],
+        nodes: [
+            { name: 'root', depth: 0, matrix: null, leaves: [] },
+            { name: 'kasan', depth: 1, matrix: null, leaves: [], blendMode: 1 },
+            { name: 'kasan_0', depth: 2, matrix: null, leaves: ['shaft'] },
+        ],
+    },
+});
+const plainAlpha = buildSrd({
+    meshName: 'glass', positions: [0, 0, 0, 1, 0, 0, 1, 1, 0], uvs: [0, 0, 1, 0, 1, 1], tris: [0, 1, 2],
+    colors: [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255], texture: shaftTex, flag: 'alpha',
+});
+const sCpk = new Blob([buildCpk([
+    { path: 'stage/st04_court.spc', data: buildSpc([{ name: 's.srd', data: shaft.srd }, { name: 's.srdi', data: shaft.srdi }, { name: 's.srdv', data: shaft.srdv }]) },
+    { path: 'stage/st05_glass.spc', data: buildSpc([{ name: 'g.srd', data: plainAlpha.srd }, { name: 'g.srdi', data: plainAlpha.srdi }, { name: 'g.srdv', data: plainAlpha.srdv }]) },
+])]);
+const sScan = await scanGameArchive(sCpk);
+const sLoaded = await loadRoom(sCpk, sScan, sScan.rooms.find(r => r.pak.endsWith('court')));
+const sm = sLoaded.parts[0].model;
+assert(sm.vtxInfo[0].sections[0].stride === 60 && sm.vtxInfo[0].color === '0+24' && sm.vtxInfo[0].uv === '0+28' && sm.vtxInfo[0].uv1 === '0+36', 'colour layout: ' + JSON.stringify(sm.vtxInfo[0]));
+const sRoom = assembleRoom(sLoaded);
+const sh = sRoom.meshes[0];
+assert(sh.uvs[2] === 1 && sh.uvs[3] === 0 && Math.abs(sm.meshes[0].uv1[0] - 0.1) < 1e-6 && Math.abs(sm.meshes[0].uv1[5] - 0.6) < 1e-6, 'uv read past the colour, uv2 at +36');
+assert(sh.colors && sh.colors[0] === 1 && sh.colors[8] === 0 && sh.colors[11] === 1, 'vertex colours read: ' + sh.colors);
+assert(sh.blend === 'add' && sh.source.blendMode === 1, 'blend mode inherited from the branch');
+const sDetail = await describeRoom(sCpk, sScan, sScan.rooms.find(r => r.pak.endsWith('court')));
+assert(/kasan \[.*\] blend 1/.test(sDetail) && /blend add \(tree 1, flag alpha\)/.test(sDetail) && /colour 0\+24/.test(sDetail), 'details show blend and colours:\n' + sDetail);
+const gRoom = assembleRoom(await loadRoom(sCpk, sScan, sScan.rooms.find(r => r.pak.endsWith('glass'))));
+assert(gRoom.meshes[0].blend === 'add' && gRoom.meshes[0].source.blendMode === 0, 'see-through mesh on a BC1 texture is added on');
+assert(gRoom.meshes[0].uvs[2] === 1 && !gRoom.meshes[0].uv1, '52-byte layout: uv at +28, no second set');
+// The plain 48-byte layout has a tangent, not a second set.
+assert(!room3d.meshes[0].uv1 && !room3d.meshes[0].colors && !room3d.meshes[0].blend, 'plain layout: no uv2, colours or blend');
+
 console.log('v3 rip: all passed');

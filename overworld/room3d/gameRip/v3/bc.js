@@ -166,8 +166,8 @@ const pow2 = (x) => 2 ** Math.ceil(Math.log2(Math.max(1, x)));
 export const FORMAT_NAMES = { 0x01: 'BGRA8888', 0x02: 'BGR565', 0x05: 'BGRA4444', 0x0f: 'DXT1', 0x11: 'DXT5', 0x14: 'BC5', 0x16: 'BC4', 0x1a: 'indexed8', 0x1c: 'BC7' };
 
 // tex: { width, height, format, swizzle, scanline, pow2, data, palette }
-// opts.maxSize: a quick, smaller copy for previews (no wider or taller than
-// this): only every n-th 4x4 block is decoded, so the work shrinks with it.
+// opts.maxSize: a smaller copy for previews (no wider or taller than this),
+// each pixel the average of the patch it stands for.
 // -> { width, height, data: Uint8ClampedArray RGBA }
 export function decodeV3Texture(tex, { maxSize = 0 } = {}) {
     const w0 = tex.width, h0 = tex.height;
@@ -181,12 +181,14 @@ export function decodeV3Texture(tex, { maxSize = 0 } = {}) {
         let src = tex.data.subarray(0, bw * bh * bsize);
         if (swizzled && bw >= 1 && bh >= 1 && fw >= 4 && fh >= 4) src = mortonUnswizzle(src, bw, bh, bsize);
         const step = maxSize > 0 ? Math.max(1, Math.ceil(Math.max(w0, h0) / maxSize)) : 1;
-        // Output size: each kept block still gives 4x4 pixels.
-        const w = step > 1 ? Math.max(1, Math.ceil(Math.ceil(w0 / 4) / step) * 4) : w0;
-        const h = step > 1 ? Math.max(1, Math.ceil(Math.ceil(h0 / 4) / step) * 4) : h0;
+        // Smaller copies average each step x step patch (every block is
+        // decoded): skipping blocks makes a big floor texture a mosaic.
+        const w = Math.ceil(w0 / step), h = Math.ceil(h0 / step);
         const out = new Uint8ClampedArray(w * h * 4);
+        const sum = step > 1 ? new Float32Array(w * h * 4) : null;
+        const whole = step % 4 === 0;
         const px = new Uint8Array(64);
-        for (let oy = 0, by = 0; by < bh; by += step, oy++) for (let ox = 0, bx = 0; bx < bw; bx += step, ox++) {
+        for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
             const at = (by * bw + bx) * bsize;
             px.fill(255);
             switch (tex.format) {
@@ -196,11 +198,32 @@ export function decodeV3Texture(tex, { maxSize = 0 } = {}) {
                 case 0x14: alphaBlock(src, at, px, 0); alphaBlock(src, at + 8, px, 1); for (let i = 0; i < 16; i++) px[i * 4 + 2] = px[i * 4 + 1]; break;
                 case 0x1c: bc7Block(src, at, px); break;
             }
+            if (whole && bx * 4 + 4 <= w0 && by * 4 + 4 <= h0) {
+                // The whole block lands in one output pixel.
+                const d = (((by * 4 / step) | 0) * w + ((bx * 4 / step) | 0)) * 4;
+                let r = 0, g = 0, b = 0, a = 0;
+                for (let i = 0; i < 64; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; a += px[i + 3]; }
+                sum[d] += r; sum[d + 1] += g; sum[d + 2] += b; sum[d + 3] += a;
+                continue;
+            }
             for (let i = 0; i < 16; i++) {
-                const x = ox * 4 + (i & 3), y = oy * 4 + (i >> 2);
-                if (x >= w || y >= h) continue;
-                const d = (y * w + x) * 4, s4 = i * 4;
-                out[d] = px[s4]; out[d + 1] = px[s4 + 1]; out[d + 2] = px[s4 + 2]; out[d + 3] = px[s4 + 3];
+                const x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
+                if (x >= w0 || y >= h0) continue;
+                const s4 = i * 4;
+                if (sum) {
+                    const d = (Math.floor(y / step) * w + Math.floor(x / step)) * 4;
+                    sum[d] += px[s4]; sum[d + 1] += px[s4 + 1]; sum[d + 2] += px[s4 + 2]; sum[d + 3] += px[s4 + 3];
+                } else {
+                    const d = (y * w + x) * 4;
+                    out[d] = px[s4]; out[d + 1] = px[s4 + 1]; out[d + 2] = px[s4 + 2]; out[d + 3] = px[s4 + 3];
+                }
+            }
+        }
+        if (sum) {
+            for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                const n = (Math.min(step, w0 - x * step)) * (Math.min(step, h0 - y * step));
+                const d = (y * w + x) * 4;
+                for (let k = 0; k < 4; k++) out[d + k] = Math.round(sum[d + k] / n);
             }
         }
         return { width: w, height: h, data: out };

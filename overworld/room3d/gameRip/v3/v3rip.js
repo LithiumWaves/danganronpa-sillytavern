@@ -134,9 +134,13 @@ export function assembleV3Room(loaded, partIndexes = null, opts = {}) {
             // The lightmap only with its own texture coordinates to put it on.
             const light = lightName && mesh.uv1 ? use(lightName, null) : { key: null, status: lightName ? 'no second uv set' : 'none' };
             const vi = part.model.vtxInfo?.find(v => v.name === mesh.vertex);
+            // Added onto the scene: the tree says so (OpbbBlendMode 1), or a
+            // see-through mesh whose texture has no alpha (BC1) to see through.
+            const noAlpha = diffuse.t?.tex && diffuse.t.tex.format === 0x0f;
+            const blend = mesh.blendMode === 1 || (mesh.flag === 'alpha' && noAlpha) ? 'add' : null;
             meshes.push({
                 name: mesh.name || base(part.fileName),
-                positions: mesh.positions, uvs: mesh.uvs, colors: null, indices: mesh.indices,
+                positions: mesh.positions, uvs: mesh.uvs, colors: mesh.colors || null, indices: mesh.indices, blend,
                 uv1: light.key ? mesh.uv1 : null, lightKey: light.key,
                 textureKey: diffuse.key, color: [1, 1, 1, 1],
                 source: {
@@ -147,7 +151,8 @@ export function assembleV3Room(loaded, partIndexes = null, opts = {}) {
                     node: mesh.node || null, matrixIndex: mesh.matrixIndex ?? null, moved: !!mesh.moved,
                     maps: (mat?.maps || []).map(m => `${m.map}=${m.texture}`),
                     meshType: vi?.meshType ?? null, layout: vi ? vi.sections.map(x => x.stride).join('+') : null,
-                    uvAt: vi?.uv || null, uv1At: vi?.uv1 || null,
+                    uvAt: vi?.uv || null, uv1At: vi?.uv1 || null, colorAt: vi?.color || null,
+                    blend, blendMode: mesh.blendMode || 0, flag: mesh.flag || '',
                 },
             });
             stats.triangles += mesh.indices.length / 3;
@@ -242,7 +247,7 @@ export async function describeV3Room(blob, scan, room) {
         lines.push(`  blocks: ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ')}`);
         lines.push('  vertex buffers ($VTX):');
         for (const v of m.vtxInfo) {
-            lines.push(`    ${v.name}: type ${v.meshType}, ${v.vertexCount} verts, head [${v.head.join(' ')}], sections ${v.sections.map(x => `@${x.start}/${x.stride}`).join(' ')}, uv ${v.uv || '-'}, uv2 ${v.uv1 || '-'}, ${v.indexBytes / 6} tris`);
+            lines.push(`    ${v.name}: type ${v.meshType}, ${v.vertexCount} verts, head [${v.head.join(' ')}], sections ${v.sections.map(x => `@${x.start}/${x.stride}`).join(' ')}, uv ${v.uv || '-'}, uv2 ${v.uv1 || '-'}, colour ${v.color || '-'}, ${v.indexBytes / 6} tris`);
             v.first.forEach((vals, i) => lines.push(`      first vertex, section ${i}: ${vals.map(fx).join(' ')}`));
         }
         lines.push('  materials ($MAT):');
@@ -259,7 +264,7 @@ export async function describeV3Room(blob, scan, room) {
             lines.push(`  tree ${t.name}: depth ${t.maxDepth}, ${t.nodes.length} branches, local ${t.local.join(' ') || '-'}`);
             (t.matrices || []).forEach((mx, i) => lines.push(`    matrix ${i}: ${mx.map(fx).join(' ')}`));
             for (const n of t.nodes.slice(0, 300)) {
-                lines.push(`    ${'  '.repeat(Math.max(0, n.depth))}${n.name} [${n.flags.join(' ')}]${n.leaves.length ? ': ' + n.leaves.map(l => `${l.name}(${l.extra})`).join(', ') : ''}`);
+                lines.push(`    ${'  '.repeat(Math.max(0, n.depth))}${n.name} [${n.flags.join(' ')}]${n.blendMode ? ` blend ${n.blendMode}` : ''}${n.leaves.length ? ': ' + n.leaves.map(l => `${l.name}(${l.extra})`).join(', ') : ''}`);
             }
             if (t.nodes.length > 300) lines.push(`    … ${t.nodes.length - 300} more`);
         }
@@ -268,6 +273,7 @@ export async function describeV3Room(blob, scan, room) {
             const src = x.source;
             const d = x.textureKey ? all.textures.get(x.textureKey) : null;
             lines.push(`    ${x.name}: ${x.indices.length / 3} tris${src.matrixIndex != null || src.moved ? `, placed by ${src.node} (matrix ${src.matrixIndex ?? 'inherited'})` : ''}, bounds ${boundsText(x.positions)}, uv ${uvText(x.uvs)}${x.uv1 ? `, uv2 ${uvText(x.uv1)}` : ''}`);
+            lines.push(`      ${src.blend ? `blend ${src.blend} (tree ${src.blendMode}, flag ${src.flag || '-'}), ` : ''}vertex colours ${src.colorAt ? `at ${src.colorAt}` : '-'}`);
             lines.push(`      texture ${src.texture || '-'} ${src.status}${src.textureInfo ? ` · ${src.textureInfo}` : ''}${d ? ` · ${decodedAlphaText(d)}` : ''}; lightmap ${src.lightmap || '-'} ${src.lightmapStatus}`);
         }
         lines.push('  textures ($TXR):');
