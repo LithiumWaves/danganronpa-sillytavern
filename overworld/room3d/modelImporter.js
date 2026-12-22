@@ -26,6 +26,7 @@ import { openZip, baseName } from './zipReader.js';
 import { detectUpAxis, estimateScale, estimateUnitsPerMeter, guessIsHallway, modelNameFromFile } from './modelMeta.js';
 import { putModel, getModel, newModelId, deleteWalkGrids } from './modelStore.js';
 import { findDropShadows } from './dropShadows.js';
+import { lightmapExporterPlugin, lightmapLoaderPlugin } from '../../vfx/three/lightmapGltf.js';
 
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', gif: 'image/gif', webp: 'image/webp', tga: 'image/x-tga', dds: 'image/vnd-ms.dds' };
 const extOf = (n) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] || '').toLowerCase();
@@ -160,7 +161,7 @@ function piecesOf(THREE, mesh, gain) {
         g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
     }
     for (const k of Object.keys(g.attributes)) {
-        if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+        if (!['position', 'normal', 'uv', 'uv1', 'color'].includes(k)) g.deleteAttribute(k);
     }
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     if (!Array.isArray(mesh.material) || !g.groups.length) return [{ geometry: g, material: mats[0] }];
@@ -230,8 +231,33 @@ function shadowMaterial(THREE, name, map) {
     });
 }
 
+// Lightmap and additive blending kept from the source material (rooms
+// read from the game carry them; see gameRip/toThree.js).
+function keepExtras(THREE, out, m) {
+    if (m?.lightMap) {
+        out.lightMap = m.lightMap;
+        out.lightMapIntensity = m.lightMapIntensity ?? 1;
+    }
+    return out;
+}
+
 function unlitMaterial(THREE, m, alphaCache) {
     const map = m?.map || null;
+    if (m?.userData?.blend === 'add') {
+        if (map) map.colorSpace = THREE.SRGBColorSpace;
+        const add = new THREE.MeshBasicMaterial({
+            name: m.name || '',
+            map,
+            color: 0xffffff,
+            vertexColors: true,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+        });
+        add.userData.blend = 'add';
+        return keepExtras(THREE, add, m);
+    }
     // Already a drop shadow (a stored model being re-processed): keep it one.
     if (String(m?.name || '').endsWith(SHADOW_SUFFIX)) {
         if (map) map.colorSpace = THREE.SRGBColorSpace;
@@ -252,7 +278,7 @@ function unlitMaterial(THREE, m, alphaCache) {
     // shadows) are blended over what's behind and pulled a hair towards the
     // camera, so one lying on a floor shows on it instead of fighting it.
     if (kind === 'blend') {
-        return new THREE.MeshBasicMaterial({
+        return keepExtras(THREE, new THREE.MeshBasicMaterial({
             name: m?.name || '',
             map,
             color: 0xffffff,
@@ -264,9 +290,9 @@ function unlitMaterial(THREE, m, alphaCache) {
             polygonOffsetFactor: -1,
             polygonOffsetUnits: -4,
             side: THREE.DoubleSide,
-        });
+        }), m);
     }
-    return new THREE.MeshBasicMaterial({
+    return keepExtras(THREE, new THREE.MeshBasicMaterial({
         name: m?.name || '',
         map,
         // A textured material's diffuse colour multiplies the texture; rips
@@ -276,7 +302,7 @@ function unlitMaterial(THREE, m, alphaCache) {
         alphaTest: cut ? 0.5 : 0,
         transparent: false,
         side: THREE.DoubleSide,
-    });
+    }), m);
 }
 
 // Clean up a parsed or loaded room in place of `root` and return a new Group
@@ -353,6 +379,10 @@ export async function processRoomScene(THREE, root, { gain = COLOR_GAIN } = {}) 
                 mat = namedShadowMats.get(mat);
                 namedShadowTris += Math.floor((geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3);
             }
+            // Second coordinates only where a lightmap uses them, so every
+            // piece in a bucket has the same attributes to merge.
+            if (!mat.lightMap) geometry.deleteAttribute('uv1');
+            else if (!geometry.attributes.uv1) geometry.setAttribute('uv1', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 2), 2));
             const key = `${mat.uuid}|${part}`;
             if (!buckets.has(key)) buckets.set(key, { material: mat, part, geoms: [] });
             buckets.get(key).geoms.push(geometry);
@@ -437,7 +467,7 @@ function splitByMask(THREE, geo, mask) {
 async function exportGlb(THREE, GLTFExporter, group) {
     const scene = new THREE.Scene();
     scene.add(group);
-    const result = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 4096, onlyVisible: true });
+    const result = await new GLTFExporter().register(lightmapExporterPlugin).parseAsync(scene, { binary: true, maxTextureSize: 4096, onlyVisible: true });
     return new Blob([result], { type: 'model/gltf-binary' });
 }
 
@@ -445,7 +475,7 @@ async function sceneFromGlb(blob) {
     const { THREE, GLTFLoader } = await loadThree();
     const url = URL.createObjectURL(blob);
     try {
-        const gltf = await new GLTFLoader().loadAsync(url);
+        const gltf = await new GLTFLoader().register(lightmapLoaderPlugin).loadAsync(url);
         return { THREE, group: gltf.scene };
     } finally {
         URL.revokeObjectURL(url);

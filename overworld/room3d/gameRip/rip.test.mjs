@@ -50,7 +50,7 @@ assert(t.width === 2 && t.data[0] === 255 && t.data[2] === 0, 'texture decoded')
 assert(a0.stats.triangles === 2, 'triangles counted');
 
 const l16 = await loadRoom(blob, scan, r16);
-assert(!l16.names && l16.warnings.length === 1, 'count mismatch warns and drops the names');
+assert(!l16.names && /where 42 were expected/.test(l16.warnings[0]) && /bg_016_benki \(in bg_033/.test(l16.warnings[1]), 'count mismatch warns and drops the names: ' + l16.warnings);
 const a16 = assembleRoom(l16);
 assert(a16.meshes.length === 2 && a16.meshes.every(m => m.textureKey === null), 'unmatched textures leave meshes untextured');
 assert(a16.warnings.some(w => w.startsWith('textures not found')), 'missing textures reported');
@@ -94,5 +94,41 @@ assert(/01 02 03 04/.test(d47) && /switched off/.test(d47) && /0x8092/.test(d47)
 const raw = await roomFileBytes(blob2, scan2, scan2.rooms[0]);
 assert(raw.name === 'dr2_bg_900.pak' && raw.bytes.length === pak47.length, 'raw pak for saving');
 assert(partFlags('bg_047_p22d.gmo') === 'd' && partFlags('bg_001_p03t1s00.gmo') === 't1s00' && partFlags('x.gmo') === '', 'part flags');
+
+
+// Shared textures, stand-ins, additive glow, shadow spots. bg_047 in the
+// real DR2 names 105 entries; build it to that table, with bar_neon_00
+// kept in bg_048's pak (as in the game).
+const n47 = pakEntryNames('dr2', 'bg_047'), n48 = pakEntryNames('dr2', 'bg_048');
+const at = (list, name) => list.findIndex(n => n.toLowerCase() === name);
+const fill = (list, put) => buildPak(list.map((n, i) => put[i] || new Uint8Array(4)));
+const neon48 = at(n48, 'bar_neon_00.tga');
+assert(neon48 >= 0 && at(n47, 'bar_neon_00.tga') < 0, 'bar_neon_00 lives in bg_048');
+const tri = [{ p: [0, 0, 0], uv: [0, 0] }, { p: [1, 0, 0], uv: [1, 0] }, { p: [1, 1, 0], uv: [1, 1] }];
+const p47 = fill(n47, {
+    [at(n47, 'bg_047_p00.gmo')]: buildGmo({ texture: 'C:/maya/bg_048/sourceimages/bar_neon_00.tif', blend: [0, 6, 1], blendType: 0x8094, vertices: tri, triangles: [[0, 1, 2]] }),
+    [at(n47, 'bg_047_p22d.gmo')]: buildGmo({ texture: null, color: [1, 0, 0, 1], vertexColors: false, vertices: tri, triangles: [[0, 1, 2]] }),
+    [at(n47, 'bg_047_p24s00.gmo')]: buildGmo({ texture: 'chara_shadow_00.png', vertices: tri, triangles: [[0, 1, 2]] }),
+});
+const p48 = fill(n48, { [neon48]: tga(0, 255, 255) });
+const blob3 = new Blob([buildWad([
+    { path: 'Dr2/data/all/modelbg/bg_047.pak', data: p47 },
+    { path: 'Dr2/data/all/modelbg/bg_048.pak', data: p48 },
+])]);
+const scan3 = await scanGameArchive(blob3);
+const l3 = await loadRoom(blob3, scan3, scan3.rooms.find(r => r.pak === 'bg_047'));
+assert(l3.textures.get('bar_neon_00')?.from === 'bg_048', 'texture borrowed from the room that keeps it');
+assert(!l3.parts.find(p => p.fileName === 'bg_047_p24s00.gmo').base, 'shadow spot part starts unticked');
+const a3 = assembleRoom(l3, l3.parts.filter(p => /p00|p22d/.test(p.fileName)).map(p => p.index));
+assert(a3.meshes.length === 1 && a3.meshes[0].textureKey === 'bar_neon_00', 'stand-in left out, neon textured');
+assert(a3.meshes[0].blend === 'add', 'additive layer read');
+assert(a3.warnings.some(w => /stand-in/.test(w)) && !a3.warnings.some(w => /not found/.test(w)), 'warnings: ' + a3.warnings);
+const d3 = await describeRoom(blob3, scan3, scan3.rooms.find(r => r.pak === 'bg_047'));
+assert(/from bg_048/.test(d3) && /stand-in, left out/.test(d3) && /blend add/.test(d3), 'details mention borrowed, stand-in, blend');
+// Without bg_048 in the archive the texture is named, not the artist's path.
+const blob4 = new Blob([buildWad([{ path: 'Dr2/data/all/modelbg/bg_047.pak', data: p47 }])]);
+const scan4 = await scanGameArchive(blob4);
+const a4 = assembleRoom(await loadRoom(blob4, scan4, scan4.rooms[0]), null);
+assert(a4.warnings.some(w => /textures not found: bar_neon_00$/.test(w)), 'short names in warnings: ' + a4.warnings);
 
 console.log('gameRip rip: all tests passed');

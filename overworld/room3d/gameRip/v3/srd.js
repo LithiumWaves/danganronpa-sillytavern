@@ -129,23 +129,82 @@ function scn(main) {
 
 // $TRE: a node tree (names only; the depth of each branch gives its parent)
 // and one 4x4 matrix. After DRV3-Sharp's DeserializeTreBlock.
+// $TRE: the scene's node tree. Each 16-byte branch: name, leaves, leaf
+// count, depth, two flag bytes and a matrix index. A branch whose second
+// flag byte is 1 moves its subtree by matrix[index] (relative to its
+// parent); 5 leaves it where its parent is. The same mesh can hang under
+// several branches (repeated railings, a monitor): one copy each.
+// The matrices (4x4, column-major) sit between the leaf lists and the
+// names: from matrixAt up to the first name.
 function tre(main) {
     const dv = view(main);
     const branches = dv.getUint16(6, true);
     const matrixAt = dv.getUint32(12, true);
     const nodes = [];
-    let p = 16;
+    let p = 16, firstName = main.length;
     for (let i = 0; i < branches && p + 16 <= main.length; i++, p += 16) {
         const nameAt = dv.getUint32(p, true), leafAt = dv.getUint32(p + 4, true);
+        if (nameAt) firstName = Math.min(firstName, nameAt);
         const leafCount = main[p + 8], depth = main[p + 9];
         const leaves = [];
         for (let l = 0; l < leafCount && leafAt && leafAt + l * 8 + 8 <= main.length; l++) {
-            leaves.push({ name: cstr(main, dv.getUint32(leafAt + l * 8, true)), extra: dv.getUint32(leafAt + l * 8 + 4, true) });
+            const at = dv.getUint32(leafAt + l * 8, true);
+            if (at) firstName = Math.min(firstName, at);
+            leaves.push({ name: cstr(main, at), extra: dv.getUint32(leafAt + l * 8 + 4, true) });
         }
-        nodes.push({ name: cstr(main, nameAt), depth, flags: [main[p + 10], main[p + 11], dv.getUint32(p + 12, true)], leaves });
+        const flags = [main[p + 10], main[p + 11], dv.getUint32(p + 12, true)];
+        nodes.push({ name: cstr(main, nameAt), depth, flags, matrix: flags[1] === 1 ? flags[2] : null, leaves });
     }
-    const matrix = matrixAt && matrixAt + 64 <= main.length ? Array.from({ length: 16 }, (_, i) => dv.getFloat32(matrixAt + i * 4, true)) : null;
-    return { maxDepth: dv.getUint32(0, true), nodes, matrix };
+    const matrices = [];
+    if (matrixAt) {
+        const end = Math.min(firstName, main.length);
+        for (let at = matrixAt; at + 64 <= end && matrices.length < 4096; at += 64) {
+            matrices.push(Array.from({ length: 16 }, (_, i) => dv.getFloat32(at + i * 4, true)));
+        }
+    }
+    return { maxDepth: dv.getUint32(0, true), nodes, matrix: matrices[0] || null, matrices };
+}
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const isIdentity = (m) => m.every((v, i) => Math.abs(v - IDENTITY[i]) < 1e-6);
+function mul4(a, b) {
+    const o = new Array(16).fill(0);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+    return o;
+}
+// Matrices are in the game's own (left-handed) space; positions here are
+// already mirrored on X, so mirror the matrix the same way.
+const mirrorX = (m) => m.map((v, i) => (((i >> 2) === 0) !== ((i & 3) === 0) ? -v : v));
+
+// mesh name -> [{ matrix, node }] for every place a tree hangs it.
+export function treePlacements(trees) {
+    const out = new Map();
+    for (const t of trees) {
+        const stack = [];
+        for (const n of t.nodes) {
+            stack.length = Math.max(0, n.depth);
+            let m = stack[n.depth - 1] || IDENTITY;
+            const own = n.matrix != null ? t.matrices?.[n.matrix] : null;
+            if (own) m = mul4(m, mirrorX(own));
+            stack[n.depth] = m;
+            for (const l of n.leaves) {
+                if (!out.has(l.name)) out.set(l.name, []);
+                out.get(l.name).push({ matrix: m, node: n.name, index: n.matrix });
+            }
+        }
+    }
+    return out;
+}
+
+function transformed(positions, m) {
+    const o = new Float32Array(positions.length);
+    for (let i = 0; i < positions.length; i += 3) {
+        const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+        o[i] = m[0] * x + m[4] * y + m[8] * z + m[12];
+        o[i + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+        o[i + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+    }
+    return o;
 }
 
 function vtx(main) {
@@ -285,14 +344,32 @@ export function readSrd(srd, { srdi = null, srdv = null } = {}) {
         materials.set(mname, { texture: color?.texture || null, lightmap: light?.texture || null, maps: resolved });
     }
     const out = [];
+    const placements = treePlacements(trees);
+    stats.copies = 0;
     for (const m of meshes) {
         const v = verts.get(m.vertex);
         if (!v) { warnings.push(`mesh ${m.name}: vertices ${m.vertex} missing`); continue; }
-        out.push({ name: m.name, vertex: m.vertex, positions: v.positions, uvs: v.uvs, uv1: v.uv1, colors: null, indices: v.indices, material: m.material });
-        if (v.uv1 && materials.get(m.material)?.lightmap) stats.lightmapped++;
-        stats.meshes++;
-        stats.vertices += v.positions.length / 3;
-        stats.triangles += v.indices.length / 3;
+        // The mesh says which of its material's maps is the colour and which
+        // the lightmap (map1 -> COLORMAP1, lightmap -> COLORMAP0).
+        const mt = materials.get(m.material);
+        const slot = (k) => { const want = m.nodes?.[k]?.[0]; return want ? mt?.maps.find(x => x.map === want)?.texture || null : null; };
+        const texture = slot('map1') || mt?.texture || null;
+        const lightmap = m.nodes && 'lightmap' in m.nodes ? slot('lightmap') : mt?.lightmap || null;
+        const places = placements.get(m.name) || [{ matrix: IDENTITY, node: null, index: null }];
+        places.forEach((pl, i) => {
+            const moved = !isIdentity(pl.matrix);
+            out.push({
+                name: i ? `${m.name}#${i + 1}` : m.name, vertex: m.vertex,
+                positions: moved ? transformed(v.positions, pl.matrix) : v.positions,
+                uvs: v.uvs, uv1: v.uv1, colors: null, indices: v.indices, material: m.material,
+                texture, lightmap: lightmap !== texture ? lightmap : null, node: pl.node, matrixIndex: pl.index, moved,
+            });
+            if (i) stats.copies++;
+            if (v.uv1 && lightmap) stats.lightmapped++;
+            stats.meshes++;
+            stats.vertices += v.positions.length / 3;
+            stats.triangles += v.indices.length / 3;
+        });
     }
     // Vertex buffers no mesh names (some files have no $MSH): show them anyway.
     if (!meshes.length) {
@@ -417,7 +494,10 @@ function withStrings(headLen, strings) {
 //   coordinates go after the first set, a 40-byte vertex), and a scene
 //   tree naming the mesh.
 // -> { srd, srdi, srdv }
-export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture, uv1 = null, lightmap = null, tree = false }) {
+//   tree: true for root -> obj -> mesh, or { matrices: [16 floats...],
+//     nodes: [{ name, depth, matrix: index|null, leaves: [meshName...] }] }
+//   slots: the mesh's map table, e.g. { map1: ['COLORMAP1'], lightmap: ['COLORMAP0'] }
+export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture, uv1 = null, lightmap = null, tree = false, slots = null }) {
     const n = positions.length / 3;
     const stride = uv1 ? 40 : 32;
     const geo = new Uint8Array(n * stride);
@@ -490,25 +570,49 @@ export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture, uv
         return buildBlock('$TXR', txrMain, [buildRsi([t.name], [{ location: LOC_SRDV, address: vAt[i], length: t.data.length }])]);
     });
 
-    const sh = withStrings(0x14, [vtxName, matName, '']);
-    const mshHead = new Uint8Array(0x14);
+    const tops = slots ? Object.keys(slots) : [];
+    const pairs2 = slots ? Object.entries(slots).flatMap(([k, vs]) => vs.map(v => [v, k])) : [];
+    const mshLen = 0x14 + tops.length * 2 + pairs2.length * 4;
+    const sh = withStrings(mshLen, [vtxName, matName, '', ...tops, ...pairs2.flat()]);
+    const mshHead = new Uint8Array(mshLen);
     const shdv = new DataView(mshHead.buffer);
     shdv.setUint16(4, sh.offs[0], true); shdv.setUint16(6, sh.offs[1], true); shdv.setUint16(8, sh.offs[2], true);
+    if (slots) {
+        shdv.setUint16(0x0a, 0x14, true); shdv.setUint16(0x0c, 0x14, true); shdv.setUint16(0x0e, 0x14 + tops.length * 2, true);
+        mshHead[0x11] = tops.length; mshHead[0x12] = pairs2.length;
+        tops.forEach((_, i) => shdv.setUint16(0x14 + i * 2, sh.offs[3 + i], true));
+        pairs2.forEach((_, i) => {
+            shdv.setUint16(0x14 + tops.length * 2 + i * 4, sh.offs[3 + tops.length + i * 2], true);
+            shdv.setUint16(0x14 + tops.length * 2 + i * 4 + 2, sh.offs[4 + tops.length + i * 2], true);
+        });
+    }
     const mshBlock = buildBlock('$MSH', cat([mshHead, sh.tail]), [buildRsi([meshName])]);
 
     const extra = [];
     if (tree) {
-        // $TRE: root "root" (depth 0) with one branch "obj" (depth 1) whose leaf is the mesh.
-        const ts = withStrings(16 + 32 + 8 + 64, ['root', 'obj', meshName]);
+        // $TRE: header, 16-byte branches, 8-byte leaf entries, matrices, names.
+        const spec = tree === true
+            ? { matrices: [IDENTITY], nodes: [{ name: 'root', depth: 0, matrix: null, leaves: [] }, { name: 'obj', depth: 1, matrix: 0, leaves: [meshName] }] }
+            : tree;
+        const nb = spec.nodes.length, nl = spec.nodes.reduce((a, x) => a + x.leaves.length, 0);
+        const leavesAt = 16 + nb * 16, matAt = leavesAt + nl * 8, strAt = matAt + spec.matrices.length * 64;
+        const names = [...spec.nodes.map(x => x.name), ...spec.nodes.flatMap(x => x.leaves)];
+        const ts = withStrings(strAt, names);
         const t = new Uint8Array(ts.end);
         const tdv = new DataView(t.buffer);
-        tdv.setUint32(0, 2, true); tdv.setUint16(6, 2, true); tdv.setUint16(10, 1, true);
-        tdv.setUint32(12, 56, true);
-        tdv.setUint32(16, ts.offs[0], true); t[25] = 0;
-        tdv.setUint32(32, ts.offs[1], true); tdv.setUint32(36, 48, true); t[40] = 1; t[41] = 1;
-        tdv.setUint32(48, ts.offs[2], true);
-        [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1].forEach((v, i) => tdv.setFloat32(56 + i * 4, v, true));
-        t.set(ts.tail, 16 + 32 + 8 + 64);
+        tdv.setUint32(0, Math.max(...spec.nodes.map(x => x.depth)) + 1, true); tdv.setUint16(6, nb, true); tdv.setUint16(10, nl, true);
+        tdv.setUint32(12, matAt, true);
+        let li = 0, ni = nb;
+        spec.nodes.forEach((x, i) => {
+            const q = 16 + i * 16;
+            tdv.setUint32(q, ts.offs[i], true);
+            if (x.leaves.length) tdv.setUint32(q + 4, leavesAt + li * 8, true);
+            t[q + 8] = x.leaves.length; t[q + 9] = x.depth; t[q + 10] = x.leaves.length ? 0 : 255; t[q + 11] = x.matrix != null ? 1 : 5;
+            tdv.setUint32(q + 12, x.matrix ?? 0, true);
+            for (const _ of x.leaves) { tdv.setUint32(leavesAt + li * 8, ts.offs[ni++], true); tdv.setUint32(leavesAt + li * 8 + 4, 1, true); li++; }
+        });
+        spec.matrices.forEach((m, k) => m.forEach((v, i) => tdv.setFloat32(matAt + k * 64 + i * 4, v, true)));
+        t.set(ts.tail, strAt);
         extra.push(buildBlock('$TRE', t, [buildRsi([`${meshName}_tree`])]));
         const ss = withStrings(0x10, [`${meshName}_tree`]);
         const sc = new Uint8Array(0x10);

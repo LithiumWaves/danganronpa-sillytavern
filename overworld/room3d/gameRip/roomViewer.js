@@ -13,6 +13,7 @@
 // never a long blank wait. The ceiling is cut away like the diorama's.
 
 import { alphaKind, imageAlphaKind } from '../alphaKind.js';
+import { asLightmap, LIGHTMAP_INTENSITY } from './toThree.js';
 
 const ROOT_CLASS = 'dangan-gview';
 export const PREVIEW_TEXTURE_SIZE = 512;
@@ -94,7 +95,7 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
         }
         g.setIndex(new THREE.BufferAttribute(m.indices, 1));
         const lightKey = m.uv1 ? m.lightKey || '' : '';
-        const key = `${m.textureKey || ''}|${m.color.join(',')}|${m.colors ? 1 : 0}|${lightKey}`;
+        const key = `${m.textureKey || ''}|${m.color.join(',')}|${m.colors ? 1 : 0}|${lightKey}|${m.blend || ''}`;
         if (!materials.has(key)) {
             const mat = m.textureKey || m.colors || lightKey || m.color.some(v => v !== 1)
                 ? new THREE.MeshBasicMaterial({
@@ -104,6 +105,7 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
                 })
                 : grey;
             mat.userData.tint = new THREE.Color(m.color[0], m.color[1], m.color[2]);
+            if (m.blend === 'add' && mat !== grey) mat.userData.blend = 'add';
             materials.set(key, mat);
             if (m.textureKey) {
                 if (!byTexture.has(m.textureKey)) byTexture.set(m.textureKey, []);
@@ -174,15 +176,12 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
                 if (byLight.has(key)) {
                     // Lightmaps go on the second set of texture coordinates.
                     // MeshBasicMaterial divides a lightmap by pi.
-                    const lt = t.clone();
-                    lt.channel = 1;
-                    lt.wrapS = lt.wrapT = THREE.ClampToEdgeWrapping;
-                    lt.needsUpdate = true;
+                    const lt = asLightmap(THREE, t);
                     textures.push(lt);
                     for (const mat of byLight.get(key)) {
                         mat.userData.lightMap = lt;
                         if (lightmapsOn) mat.lightMap = lt;
-                        mat.lightMapIntensity = Math.PI;
+                        mat.lightMapIntensity = LIGHTMAP_INTENSITY;
                         mat.needsUpdate = true;
                     }
                 }
@@ -191,7 +190,11 @@ export function openRoomViewer({ THREE, assembled, title = '', subtitle = '', on
                     mat.color.copy(mat.userData.tint);
                     // As the importer draws it (modelImporter.js unlitMaterial):
                     // soft see-through blends, hard-edged cuts out.
-                    if (kind === 'blend') {
+                    if (mat.userData.blend === 'add') {
+                        mat.transparent = true;
+                        mat.blending = THREE.AdditiveBlending;
+                        mat.depthWrite = false;
+                    } else if (kind === 'blend') {
                         mat.transparent = true;
                         mat.depthWrite = false;
                         mat.alphaTest = 0.01;

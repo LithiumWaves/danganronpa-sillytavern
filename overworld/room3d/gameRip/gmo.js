@@ -292,6 +292,8 @@ export function parseGmo(bytes) {
                         }
                         mat.layers.push(layer);
                         if (mat.texture == null) mat.texture = layer.texture;
+                        // 0x8094 [0, *, 1]: added onto what's behind (neon, glows, light shafts).
+                        if (layer.props.some(p => p.type === 0x8094 && p.words[0] === 0 && p.words[2] === 1)) mat.blend = 'add';
                     }
                 }
                 for (const pr of [...mat.props, ...mat.layers.flatMap(l => l.props)]) {
@@ -396,7 +398,10 @@ export function parseGmo(bytes) {
 // A minimal GMO: one model, one part, float UV + 8888 colour + float
 // position, triangle list, one material on one texture.
 //   build: { texture: 'x.tga', vertices: [{ p:[x,y,z], uv:[u,v], c:[r,g,b,a] }], triangles: [[a,b,c]], translate }
-export function buildGmo({ texture = 'tex.tga', vertices, triangles, translate = null, prim = 3, hidden = false, blend = null }) {
+//   texture: null for an untextured material; color: the diffuse;
+//   vertexColors: false for a layout without colours; blend: layer prop words
+//   (type blendType, 0x8092 by default).
+export function buildGmo({ texture = 'tex.tga', vertices, triangles, translate = null, prim = 3, hidden = false, blend = null, blendType = 0x8092, color = [1, 1, 1, 1], vertexColors = true }) {
     const parts = [];
     const u16 = (v) => { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, v, true); return b; };
     const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); return b; };
@@ -405,9 +410,9 @@ export function buildGmo({ texture = 'tex.tga', vertices, triangles, translate =
     const pad4 = (b) => cat(b, new Uint8Array((4 - b.length % 4) % 4));
     const prop = (type, payload) => cat(u16(type), u16(8), u32(8 + payload.length), payload);
     const box = (type, ...children) => { const body = cat(...children); return cat(u16(type), u16(16), u32(16 + body.length), u32(16), u32(0), body); };
-    const vtype = 3 | (7 << 2) | (3 << 7) | (2 << 11); // float uv, 8888, float pos, u16 index
+    const vtype = 3 | (vertexColors ? 7 << 2 : 0) | (3 << 7) | (2 << 11); // float uv, 8888, float pos, u16 index
     const vbytes = cat(...vertices.map(v => cat(f32(v.uv[0]), f32(v.uv[1]),
-        new Uint8Array((v.c || [1, 1, 1, 1]).map(x => Math.round(x * 255))), f32(v.p[0]), f32(v.p[1]), f32(v.p[2]))));
+        vertexColors ? new Uint8Array((v.c || [1, 1, 1, 1]).map(x => Math.round(x * 255))) : new Uint8Array(0), f32(v.p[0]), f32(v.p[1]), f32(v.p[2]))));
     const arrays = cat(u16(7), u16(16), u32(16 + 16 + vbytes.length), u32(16), u32(0), u32(vtype), u32(vertices.length), u32(1), u32(0), vbytes);
     const flat = triangles.flat();
     const per = prim === 3 ? flat.length : 3;
@@ -415,10 +420,9 @@ export function buildGmo({ texture = 'tex.tga', vertices, triangles, translate =
     const draw = prop(0x8066, pad4(cat(u32(0x00071000), u32(prim), u32(per), u32(n), ...flat.map(u16))));
     const mesh = box(6, prop(0x8061, u32(0x00081000)), draw);
     parts.push(box(5, arrays, mesh));
-    const name = new TextEncoder().encode(texture);
-    const tex = box(0xa, prop(0x8012, pad4(cat(name, new Uint8Array(1)))));
-    const layer = box(9, prop(0x8091, u32(0x000a1000)), ...(blend ? [prop(0x8092, cat(...blend.map(u32)))] : []));
-    const mat = box(8, prop(0x8082, cat(f32(1), f32(1), f32(1), f32(1))), layer);
+    const tex = texture == null ? new Uint8Array(0) : box(0xa, prop(0x8012, pad4(cat(new TextEncoder().encode(texture), new Uint8Array(1)))));
+    const layer = texture == null ? new Uint8Array(0) : box(9, prop(0x8091, u32(0x000a1000)), ...(blend ? [prop(blendType, cat(...blend.map(u32)))] : []));
+    const mat = box(8, prop(0x8082, cat(...color.map(f32))), layer);
     const t = translate || [0, 0, 0];
     const bone = translate || hidden ? box(4, prop(0x8048, cat(f32(t[0]), f32(t[1]), f32(t[2]))), ...(hidden ? [prop(0x8042, u32(0))] : []), prop(0x804e, u32(0x00051000))) : new Uint8Array(0);
     const model = box(3, bone, ...parts, mat, tex);

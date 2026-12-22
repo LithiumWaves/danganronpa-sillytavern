@@ -116,7 +116,8 @@ export function assembleV3Room(loaded, partIndexes = null, opts = {}) {
         for (const w of part.model.warnings) warnings.push(`${part.fileName}: ${w}`);
         for (const mesh of part.model.meshes) {
             const mat = mesh.material ? part.model.materials.get(mesh.material) : null;
-            const texName = mat?.texture || null;
+            const texName = mesh.texture !== undefined ? mesh.texture : mat?.texture || null;
+            const lightName = mesh.lightmap !== undefined ? mesh.lightmap : mat?.lightmap || null;
             const use = (name, onMissing) => {
                 const t = findTexture(loaded, name);
                 if (!t) { onMissing?.add(name); return { key: null, status: 'missing' }; }
@@ -131,7 +132,7 @@ export function assembleV3Room(loaded, partIndexes = null, opts = {}) {
             };
             const diffuse = texName ? use(texName, missing) : { key: null, status: 'none' };
             // The lightmap only with its own texture coordinates to put it on.
-            const light = mat?.lightmap && mesh.uv1 ? use(mat.lightmap, null) : { key: null, status: mat?.lightmap ? 'no second uv set' : 'none' };
+            const light = lightName && mesh.uv1 ? use(lightName, null) : { key: null, status: lightName ? 'no second uv set' : 'none' };
             const vi = part.model.vtxInfo?.find(v => v.name === mesh.vertex);
             meshes.push({
                 name: mesh.name || base(part.fileName),
@@ -142,7 +143,8 @@ export function assembleV3Room(loaded, partIndexes = null, opts = {}) {
                     part: part.fileName, mesh: mesh.name, vertex: mesh.vertex, material: mesh.material,
                     texture: texName, textureFile: diffuse.t?.fileName || null, status: diffuse.status,
                     textureInfo: diffuse.t ? textureInfoText(diffuse.t.tex) : null,
-                    lightmap: mat?.lightmap || null, lightmapStatus: light.status,
+                    lightmap: lightName, lightmapStatus: light.status,
+                    node: mesh.node || null, matrixIndex: mesh.matrixIndex ?? null, moved: !!mesh.moved,
                     maps: (mat?.maps || []).map(m => `${m.map}=${m.texture}`),
                     meshType: vi?.meshType ?? null, layout: vi ? vi.sections.map(x => x.stride).join('+') : null,
                     uvAt: vi?.uv || null, uv1At: vi?.uv1 || null,
@@ -255,7 +257,7 @@ export async function describeV3Room(blob, scan, room) {
         for (const sc of m.scenes) lines.push(`  scene ${sc.name}: trees ${sc.trees.join(', ') || '-'}${sc.other.length ? `; other ${sc.other.join(', ')}` : ''}`);
         for (const t of m.trees) {
             lines.push(`  tree ${t.name}: depth ${t.maxDepth}, ${t.nodes.length} branches, local ${t.local.join(' ') || '-'}`);
-            if (t.matrix) lines.push(`    matrix ${t.matrix.map(fx).join(' ')}`);
+            (t.matrices || []).forEach((mx, i) => lines.push(`    matrix ${i}: ${mx.map(fx).join(' ')}`));
             for (const n of t.nodes.slice(0, 300)) {
                 lines.push(`    ${'  '.repeat(Math.max(0, n.depth))}${n.name} [${n.flags.join(' ')}]${n.leaves.length ? ': ' + n.leaves.map(l => `${l.name}(${l.extra})`).join(', ') : ''}`);
             }
@@ -265,7 +267,7 @@ export async function describeV3Room(blob, scan, room) {
         for (const x of all.meshes.filter(q => q.source.part === p.fileName)) {
             const src = x.source;
             const d = x.textureKey ? all.textures.get(x.textureKey) : null;
-            lines.push(`    ${src.mesh}: ${x.indices.length / 3} tris, bounds ${boundsText(x.positions)}, uv ${uvText(x.uvs)}${x.uv1 ? `, uv2 ${uvText(x.uv1)}` : ''}`);
+            lines.push(`    ${x.name}: ${x.indices.length / 3} tris${src.matrixIndex != null || src.moved ? `, placed by ${src.node} (matrix ${src.matrixIndex ?? 'inherited'})` : ''}, bounds ${boundsText(x.positions)}, uv ${uvText(x.uvs)}${x.uv1 ? `, uv2 ${uvText(x.uv1)}` : ''}`);
             lines.push(`      texture ${src.texture || '-'} ${src.status}${src.textureInfo ? ` · ${src.textureInfo}` : ''}${d ? ` · ${decodedAlphaText(d)}` : ''}; lightmap ${src.lightmap || '-'} ${src.lightmapStatus}`);
         }
         lines.push('  textures ($TXR):');

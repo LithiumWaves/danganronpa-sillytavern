@@ -75,6 +75,46 @@ assert(litRoom.textures.get('lm_room.tga').data[0] === 255, 'lightmap decoded (r
 assert(wall.source.part === 'hall.srd' && wall.source.lightmapStatus === 'found' && wall.source.uv1At === '0+32', 'source info for the inspector');
 const detail = await describeRoom(litCpk, litScan, litScan.rooms[0]);
 assert(/type 517/.test(detail) && /COLORMAP1=lm_room\.tga/.test(detail) && /tree wall_tree/.test(detail) && /hall\.dat  20 B/.test(detail) && /uv2 u 0\.100\.\.0\.500/.test(detail), 'room details:\n' + detail);
+// Trees place meshes: matrices are relative to the parent branch, in the
+// game's own (unmirrored) space; one mesh under three branches comes out
+// three times. The mesh's map table says which map is which.
+const T = (x, y, z) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+const placed = buildSrd({
+    meshName: 'rail', positions: [0, 0, 0, 1, 0, 0, 1, 1, 0], uvs: [0, 0, 1, 0, 1, 1], tris: [0, 1, 2],
+    uv1: [0, 0, 1, 0, 1, 1],
+    texture: { name: 'shade.tga', width: 8, height: 8, format: 0x0f, data: bc1(0xf800) },
+    lightmap: { name: 'tile.tga', width: 8, height: 8, format: 0x0f, data: bc1(0x07e0) },
+    slots: { map1: ['COLORMAP1'], lightmap: ['COLORMAP0'] },
+    tree: {
+        matrices: [T(0, 0, 0), T(10, 0, 0), T(0, 5, 0)],
+        nodes: [
+            { name: 'root', depth: 0, matrix: null, leaves: [] },
+            { name: 'a', depth: 1, matrix: 1, leaves: ['rail'] },
+            { name: 'b', depth: 1, matrix: null, leaves: ['rail'] },
+            { name: 'c', depth: 1, matrix: 2, leaves: [] },
+            { name: 'd', depth: 2, matrix: 1, leaves: ['rail'] },
+        ],
+    },
+});
+const pCpk = new Blob([buildCpk([{ path: 'stage/st03_stairs.spc', data: buildSpc([
+    { name: 's.srd', data: placed.srd }, { name: 's.srdi', data: placed.srdi }, { name: 's.srdv', data: placed.srdv },
+]) }])]);
+const pScan = await scanGameArchive(pCpk);
+const pLoaded = await loadRoom(pCpk, pScan, pScan.rooms[0]);
+const pm = pLoaded.parts[0].model;
+assert(pm.trees[0].matrices.length === 3 && pm.trees[0].nodes[4].matrix === 1, 'matrix array and per-branch index');
+assert(pm.meshInfo[0].nodes.map1[0] === 'COLORMAP1', 'map table read');
+const pRoom = assembleRoom(pLoaded);
+assert(pRoom.meshes.length === 3 && pRoom.meshes.map(m => m.name).join() === 'rail,rail#2,rail#3', 'one copy per branch: ' + pRoom.meshes.map(m => m.name));
+const firstX = pRoom.meshes.map(m => [m.positions[0], m.positions[1]]);
+// Game +10 on X is -10 here (positions are mirrored); d adds c's lift.
+assert(firstX[0][0] === -10 && firstX[0][1] === 0 && firstX[1][0] === 0 && firstX[2][0] === -10 && firstX[2][1] === 5, 'copies moved: ' + JSON.stringify(firstX));
+assert(pRoom.meshes[0].positions[3] === -9, 'whole mesh moved, not just its first vertex');
+assert(pRoom.meshes[0].textureKey === 'tile.tga' && pRoom.meshes[0].lightKey === 'shade.tga', 'colour and lightmap from the map table: ' + pRoom.meshes[0].textureKey);
+assert(pRoom.meshes[2].source.node === 'd' && pRoom.meshes[2].source.matrixIndex === 1, 'placement in source');
+const pDetail = await describeRoom(pCpk, pScan, pScan.rooms[0]);
+assert(/rail#3: 1 tris, placed by d \(matrix 1\)/.test(pDetail) && /matrix 2: /.test(pDetail), 'details show placements:\n' + pDetail);
+
 const bytes = await roomFileBytes(litCpk, litScan, litScan.rooms[0]);
 assert(bytes.name === 'st02_hall.spc' && bytes.bytes.length > 100, 'raw pack for saving');
 // No lightmap without a second set of coordinates.

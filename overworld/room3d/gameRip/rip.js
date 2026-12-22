@@ -26,6 +26,67 @@ async function namesFor(game, pak) {
     return (await namesModule).pakEntryNames(game, pak);
 }
 
+// Rooms share textures: a model may ask for one that only another room's
+// pak holds (bg_143 uses bg_142's and bg_150's). Every texture name in the
+// game's name table -> [{ pak, index }], built once per game.
+const textureHomes = new Map();
+async function homesFor(game) {
+    if (textureHomes.has(game)) return textureHomes.get(game);
+    namesModule ||= import('./pakNames.js');
+    const { PAK_NAMES, pakEntryNames } = await namesModule;
+    const map = new Map();
+    for (const pak of Object.keys(PAK_NAMES[game] || {})) {
+        const list = pakEntryNames(game, pak);
+        list.forEach((n, index) => {
+            if (!/\.(tga|gim|png)$/i.test(n)) return;
+            const k = baseKey(n);
+            if (!map.has(k)) map.set(k, []);
+            map.get(k).push({ pak, index, count: list.length });
+        });
+    }
+    textureHomes.set(game, map);
+    return map;
+}
+
+// Another room's pak, parsed; the last few are kept per scan.
+async function otherPak(blob, scan, pak) {
+    scan.pakCache ||= new Map();
+    if (scan.pakCache.has(pak)) return scan.pakCache.get(pak);
+    const room = scan.rooms.find(r => r.pak === pak);
+    const p = room ? readWadEntry(blob, room.entry).then(b => parsePak(b)).catch(() => null) : Promise.resolve(null);
+    scan.pakCache.set(pak, p);
+    while (scan.pakCache.size > 8) scan.pakCache.delete(scan.pakCache.keys().next().value);
+    return p;
+}
+
+// Fill `textures` with the textures the parts ask for that live in other
+// paks. Prefers the pak the texture's name or folder points at (bg_150_x,
+// .../bg_142/sourceimages/...). -> names found nowhere it could read
+async function borrowTextures(blob, scan, own, parts, textures) {
+    const homes = await homesFor(scan.game);
+    const notLoaded = [];
+    const asked = new Map();
+    for (const p of parts) for (const t of p.model?.textures || []) if (t && !textures.has(baseKey(t))) asked.set(baseKey(t), t);
+    for (const [key, full] of asked) {
+        const hint = (full.toLowerCase().match(/bg_\d{3}/g) || []);
+        const cands = (homes.get(key) || []).filter(h => h.pak !== own)
+            .sort((a, b) => (hint.includes(b.pak) ? 1 : 0) - (hint.includes(a.pak) ? 1 : 0));
+        let done = false;
+        for (const h of cands) {
+            const blobs = await otherPak(blob, scan, h.pak);
+            // Another game version lays the pak out differently: don't guess.
+            const b = blobs?.length === h.count ? blobs[h.index] : null;
+            const kind = b ? sniff(b) : null;
+            if (kind !== 'tga' && kind !== 'gim' && kind !== 'png') continue;
+            textures.set(key, { fileName: `${h.pak}.pak/${key}.${kind}`, kind, bytes: b, from: h.pak });
+            done = true;
+            break;
+        }
+        if (!done && cands.length) notLoaded.push(`${key} (in ${cands.map(c => c.pak).slice(0, 2).join(', ')}, not loaded)`);
+    }
+    return notLoaded;
+}
+
 // -> { game, title, wad, rooms: [{ pak, entry, size, name, known, hallway, hint }] }
 export async function scanGameArchive(blob) {
     if (await isCpk(blob)) return (await v3()).scanV3Archive(blob);
@@ -78,6 +139,18 @@ export async function loadRoom(blob, scan, room) {
         }
     });
     if (!parts.length) throw new Error(`${room.pak}.pak has no models`);
+    try {
+        const notLoaded = await borrowTextures(blob, scan, room.pak, parts, textures);
+        if (notLoaded.length) warnings.push(`textures kept in other rooms that couldn't be read: ${notLoaded.slice(0, 4).join(', ')}${notLoaded.length > 4 ? '…' : ''}`);
+    } catch (e) {
+        warnings.push(`textures from other rooms: ${e.message || e}`);
+    }
+    // A part that's only character shadow spots starts unticked: the
+    // scene draws its own shadows under people.
+    for (const p of parts) {
+        const tex = p.model?.textures.filter(Boolean) || [];
+        if (tex.length && tex.every(t => /^chara_shadow/.test(baseKey(t)))) p.base = false;
+    }
     return { pak: room.pak, parts, textures, files, names: !!names, warnings };
 }
 
@@ -124,7 +197,7 @@ export function assembleRoom(loaded, partIndexes = null, opts = {}) {
     const textures = new Map();
     const warnings = [...loaded.warnings];
     const missing = new Set(), broken = new Set();
-    const stats = { parts: 0, triangles: 0, vertices: 0 };
+    const stats = { parts: 0, triangles: 0, vertices: 0, standIns: 0 };
     for (const part of loaded.parts) {
         if (want ? !want.has(part.index) : !part.base) continue;
         if (!part.model) { warnings.push(`${part.fileName}: ${part.error || 'unreadable'}`); continue; }
@@ -138,17 +211,24 @@ export function assembleRoom(loaded, partIndexes = null, opts = {}) {
             if (texName) {
                 const key = baseKey(texName);
                 tex = loaded.textures.get(key);
-                if (!tex) { missing.add(texName); status = 'missing'; }
+                if (!tex) { missing.add(key); status = 'missing'; }
                 else if (!decodeTexture(tex)) { broken.add(`${tex.fileName} (${tex.error})`); status = 'unreadable'; }
                 else { textureKey = key; textures.set(key, tex.decoded); }
             }
+            // No texture and no vertex colours: an editor stand-in (the flat
+            // red or grey boxes over examinable things). Left out unless
+            // asked for (the room details list everything).
+            const standIn = !texName && !mesh.colors;
+            if (standIn) stats.standIns++;
+            if (standIn && !opts.standIns) continue;
             meshes.push({
                 name: texName ? baseKey(texName) : part.fileName.replace(/\.gmo$/i, ''),
+                blend: mat?.blend || null,
                 positions: mesh.positions, uvs: mesh.uvs, colors: mesh.colors, indices: mesh.indices,
                 textureKey, color: mat?.color || [1, 1, 1, 1],
                 source: {
                     part: part.fileName, flags: partFlags(part.fileName), base: part.base,
-                    texture: texName || null, textureFile: tex?.fileName || null, status,
+                    texture: texName || null, textureFile: tex?.fileName || null, status, standIn, from: tex?.from || null,
                     textureInfo: tex ? textureInfo(tex) : null,
                     bone: mesh.bone, hidden: !!mesh.hidden, vtype: mesh.vtype != null ? '0x' + mesh.vtype.toString(16) : null,
                     materialProps: mat ? [...mat.props, ...mat.layers.flatMap(l => l.props)].map(propText) : [],
@@ -158,6 +238,7 @@ export function assembleRoom(loaded, partIndexes = null, opts = {}) {
             stats.vertices += mesh.positions.length / 3;
         }
     }
+    if (stats.standIns && !opts.standIns) warnings.push(`left out ${stats.standIns} untextured stand-in piece${stats.standIns === 1 ? '' : 's'} (the game's examine boxes)`);
     if (missing.size) warnings.push(`textures not found: ${[...missing].slice(0, 5).join(', ')}${missing.size > 5 ? '…' : ''}`);
     if (broken.size) warnings.push(`textures that couldn't be read: ${[...broken].slice(0, 3).join(', ')}${broken.size > 3 ? '…' : ''}`);
     if (!meshes.length) throw new Error('nothing to import: no readable parts were chosen');
@@ -220,7 +301,7 @@ export async function describeRoom(blob, scan, room) {
         const small = f.kind !== 'gmo' && f.kind !== 'tga' && f.kind !== 'gim' && f.kind !== 'png';
         lines.push(`  ${String(f.index).padStart(3)} ${f.fileName}  ${f.kind}  ${f.size} B${small ? `  ${hexBytes(f.head)}` : ''}`);
     }
-    const all = assembleRoom(loaded, loaded.parts.map(p => p.index));
+    const all = assembleRoom(loaded, loaded.parts.map(p => p.index), { standIns: true });
     lines.push('', 'Parts:');
     for (const p of loaded.parts) {
         if (!p.model) { lines.push(`  ${p.fileName} [${partFlags(p.fileName) || '-'}] ERROR ${p.error}`); continue; }
@@ -229,7 +310,7 @@ export async function describeRoom(blob, scan, room) {
         for (const m of all.meshes.filter(x => x.source.part === p.fileName)) {
             const src = m.source;
             const d = m.textureKey ? all.textures.get(m.textureKey) : null;
-            lines.push(`      - ${src.texture || '(no texture)'} ${src.status}${src.textureInfo ? ` · ${src.textureInfo}` : ''}${d ? ` · ${decodedAlphaText(d)}` : ''}`);
+            lines.push(`      - ${src.texture || '(no texture)'} ${src.status}${src.from ? ` (from ${src.from})` : ''}${src.standIn ? ' · stand-in, left out' : ''}${m.blend ? ` · blend ${m.blend}` : ''}${src.textureInfo ? ` · ${src.textureInfo}` : ''}${d ? ` · ${decodedAlphaText(d)}` : ''}`);
             lines.push(`        ${m.indices.length / 3} tris, bone ${src.bone}${src.hidden ? ' (switched off)' : ''}, vtype ${src.vtype}, colour ${m.color.map(v => v.toFixed(2)).join(',')}, vertex colours ${colorsText(m.colors)}`);
             lines.push(`        bounds ${boundsText(m.positions)}, uv ${uvText(m.uvs)}, props ${src.materialProps.join(' ') || '-'}`);
         }

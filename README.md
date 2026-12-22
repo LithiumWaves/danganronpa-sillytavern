@@ -52,6 +52,8 @@ SillyTavern opens on a Trigger Happy Havoc-style title screen. Press any key or 
   - Everything is read in your browser, a slice at a time, from the file you picked. Nothing is uploaded, and the extension ships no game data.
   - **SAVE REPORT** writes a text file listing the archive's rooms and what the reader made of each (file names and counts only). Send it along if a room comes out wrong.
   - In **Preview**, click any piece to see what it is: its part file and flags, texture (found, missing or unreadable), how see-through the texture is, colours and size. **H** hides it to see what's behind, **U** shows everything again, **Copy** copies the details. *Killing Harmony* rooms are drawn with their lightmaps where the reader finds them; **L** turns them off and on to compare.
+  - *Goodbye Despair* rooms borrow textures kept in other rooms' paks, as the game does. Each room's flat red or grey examine boxes are left out, character shadow spots start unticked, and neon and glow pieces are added onto what's behind them.
+  - *Killing Harmony* rooms are put together from their scene trees, so railings, gates and monitors sit where the game puts them. Walls keep their lightmaps in the imported room, not just in the preview.
   - **Details** on a room saves everything the reader makes of that one room as text, every part included: file names and numbers only (for *Killing Harmony*: vertex layouts, materials, scene trees and the packs beside it).
   - **Save file** saves the room's own file from the archive (a `.pak`, or a `.spc` for *Killing Harmony*). It's game data from your copy: share it privately only, never publicly.
   - A shared diorama includes the room models in it, imported ones too, so only share game rooms with people who own the game.

@@ -6,6 +6,7 @@
 // material conversion game rips need, and a cached sprite-texture loader.
 
 import { loadThree } from '../threeLoader.js';
+import { lightmapLoaderPlugin } from './lightmapGltf.js';
 
 // Extra URL schemes, e.g. 'idb' -> async (rest) => blobUrl.
 const schemeResolvers = new Map();
@@ -51,6 +52,8 @@ export function makeUnlit(THREE, root) {
                 opacity: m.opacity ?? 1,
                 alphaTest: m.alphaTest || 0,
                 side: m.side ?? THREE.FrontSide,
+                lightMap: m.lightMap || null,
+                lightMapIntensity: m.lightMapIntensity ?? 1,
                 // Blended pieces (decals, light pools, shadows) don't hide
                 // what's behind them, and sit just in front of the surface
                 // they lie on instead of flickering against it.
@@ -59,6 +62,14 @@ export function makeUnlit(THREE, root) {
                 polygonOffsetFactor: m.transparent ? -1 : 0,
                 polygonOffsetUnits: m.transparent ? -4 : 0,
             });
+            // Additive pieces (neon, glows) from rooms read from the game.
+            if (m.userData?.blend === 'add') {
+                basic.blending = THREE.AdditiveBlending;
+                basic.transparent = true;
+                basic.depthWrite = false;
+                basic.polygonOffset = false;
+                basic.userData.blend = 'add';
+            }
             m.dispose?.();
             return basic;
         });
@@ -83,7 +94,7 @@ export function loadModel(url, { normalize = false } = {}) {
     if (modelCache.has(key)) return modelCache.get(key);
     const promise = (async () => {
         const { THREE, GLTFLoader } = await loadThree();
-        const gltf = await new GLTFLoader().loadAsync(url);
+        const gltf = await new GLTFLoader().register(lightmapLoaderPlugin).loadAsync(url);
         const root = gltf.scene || gltf.scenes?.[0];
         if (!root) throw new Error('model has no scene');
 
