@@ -12,6 +12,9 @@ export function createOpenRouterSettingsManager({ extensionName, extension_setti
         const hadArgumentArmamentLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "argumentArmamentLineSource");
         const hadScrumDebateLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "scrumDebateLineSource");
         const hadMindMineLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "mindMineLineSource");
+        const hadClosingArgumentLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "closingArgumentLineSource");
+        const hadLogicDiveLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "logicDiveLineSource");
+        const hadPsycheTaxiLineSource = Object.prototype.hasOwnProperty.call(existingSettings, "psycheTaxiLineSource");
         extension_settings[extensionName] ||= {};
         extension_settings[extensionName] = {
             ...defaultSettings,
@@ -68,6 +71,21 @@ export function createOpenRouterSettingsManager({ extensionName, extension_setti
 
         if (!hadMindMineLineSource || !["main", "openrouter", "profile"].includes(extension_settings[extensionName].mindMineLineSource)) {
             extension_settings[extensionName].mindMineLineSource = generationProvider;
+            settingsChanged = true;
+        }
+
+        if (!hadClosingArgumentLineSource || !["main", "openrouter", "profile"].includes(extension_settings[extensionName].closingArgumentLineSource)) {
+            extension_settings[extensionName].closingArgumentLineSource = generationProvider;
+            settingsChanged = true;
+        }
+
+        if (!hadLogicDiveLineSource || !["main", "openrouter", "profile"].includes(extension_settings[extensionName].logicDiveLineSource)) {
+            extension_settings[extensionName].logicDiveLineSource = generationProvider;
+            settingsChanged = true;
+        }
+
+        if (!hadPsycheTaxiLineSource || !["main", "openrouter", "profile"].includes(extension_settings[extensionName].psycheTaxiLineSource)) {
+            extension_settings[extensionName].psycheTaxiLineSource = generationProvider;
             settingsChanged = true;
         }
 
@@ -128,7 +146,10 @@ export function createOpenRouterSettingsManager({ extensionName, extension_setti
         return getMonopadSetting("generationProvider") === "openrouter";
     }
 
-    async function generateWithOpenRouter(prompt, { maxTokens = 300, temperature = 0.25, topP = 0.9, stop = ["USER:", "ASSISTANT:", "###"] } = {}) {
+    // `reasoning` is passed to OpenRouter as is (e.g. { effort: "low" }) for
+    // thinking models, whose reasoning counts against max_tokens. `onMeta`
+    // receives the finish reason and token usage.
+    async function generateWithOpenRouter(prompt, { maxTokens = 300, temperature = 0.25, topP = 0.9, stop = ["USER:", "ASSISTANT:", "###"], reasoning = null, onMeta = null } = {}) {
         const apiKey = getOpenRouterApiKey();
         if (!apiKey) {
             throw new Error("OpenRouter is selected but no API key is configured in Monopad settings.");
@@ -150,7 +171,8 @@ export function createOpenRouterSettingsManager({ extensionName, extension_setti
                 max_tokens: maxTokens,
                 temperature,
                 top_p: topP,
-                stop
+                stop,
+                ...(reasoning ? { reasoning } : {}),
             })
         });
 
@@ -160,6 +182,11 @@ export function createOpenRouterSettingsManager({ extensionName, extension_setti
         }
 
         const data = await response.json();
+        onMeta?.({
+            model,
+            finishReason: data?.choices?.[0]?.finish_reason || data?.choices?.[0]?.native_finish_reason || "",
+            usage: data?.usage || null,
+        });
         return String(data?.choices?.[0]?.message?.content || "").trim();
     }
 

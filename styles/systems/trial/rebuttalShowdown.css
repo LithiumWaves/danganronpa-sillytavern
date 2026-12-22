@@ -1,0 +1,610 @@
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@900&display=swap");
+/* Rebuttal Showdown (vfx/rebuttalShowdown.js), after DRV3.
+   The opponent on the left, the protagonist on the right, a gold border
+   between them; statements fly into the right half and are slashed. */
+
+#dangan-rs {
+    --rs-split: 42%;
+    --rs-cyan: #5ff0ff;
+    --rs-gold: #e8c34a;
+    position: fixed;
+    inset: 0;
+    z-index: 2147483000;
+    overflow: hidden;
+    cursor: none;
+    user-select: none;
+    font-family: "Noto Sans", "Noto Sans JP", "Arial Black", sans-serif;
+    opacity: 0;
+    transition: opacity .25s ease;
+}
+#dangan-rs.rs-on { opacity: 1; }
+/* The split shown while an objection is still read: under the VN box
+   (z-index 2500), no game cursor. */
+#dangan-rs.rs-preview {
+    z-index: 2400;
+    cursor: auto;
+    pointer-events: none;
+}
+#dangan-rs * { box-sizing: border-box; }
+
+/* ── The two halves ──────────────────────────────────────────────────── */
+#dangan-rs .rs-half {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+}
+#dangan-rs .rs-left  { clip-path: inset(0 calc(100% - var(--rs-split)) 0 0); }
+#dangan-rs .rs-right { clip-path: inset(0 0 0 var(--rs-split)); }
+/* 2D backdrops: the warm side and the cool side of the courtroom. */
+#dangan-rs:not(.rs-3d) .rs-left {
+    background:
+        radial-gradient(ellipse 60% 50% at 20% 25%, rgba(255, 120, 200, .35), transparent 70%),
+        repeating-linear-gradient(90deg, rgba(0,0,0,.18) 0 2px, transparent 2px 70px),
+        linear-gradient(180deg, #5a1a4a 0%, #3a0d2c 55%, #1c0616 100%);
+}
+#dangan-rs:not(.rs-3d) .rs-right {
+    background:
+        radial-gradient(ellipse 50% 45% at 72% 20%, rgba(120, 160, 255, .35), transparent 70%),
+        repeating-linear-gradient(90deg, rgba(0,0,0,.2) 0 2px, transparent 2px 90px),
+        linear-gradient(180deg, #1c2a6a 0%, #121b4a 55%, #070c26 100%);
+}
+/* Colour grades over the 3D views (and the sprites). */
+#dangan-rs .rs-left::after,
+#dangan-rs .rs-right::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    mix-blend-mode: multiply;
+}
+#dangan-rs .rs-left::after  { background: linear-gradient(180deg, rgba(255, 90, 170, .55), rgba(170, 30, 80, .55)); }
+#dangan-rs .rs-right::after { background: linear-gradient(180deg, rgba(110, 140, 255, .55), rgba(40, 60, 170, .55)); }
+
+#dangan-rs .rs-sprite {
+    position: absolute;
+    bottom: -6vh;
+    width: auto;
+    max-width: none;
+    transform: translateX(-50%);
+    pointer-events: none;
+    filter: drop-shadow(0 0 12px rgba(0, 0, 0, .6));
+}
+#dangan-rs .rs-left .rs-sprite  { left: 20%; height: 140vh; bottom: -62vh; }
+#dangan-rs .rs-right .rs-sprite { left: 72%; height: 108vh; }
+
+/* The gold diamond-chain border. */
+#dangan-rs .rs-border {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--rs-split);
+    width: 26px;
+    margin-left: -13px;
+    pointer-events: none;
+    z-index: 5;
+    background:
+        url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='26' height='26'><path d='M13 2 L23 13 L13 24 L3 13 Z' fill='%23b8901e' stroke='%23fff3b0' stroke-width='1.5'/><path d='M13 8 L18 13 L13 18 L8 13 Z' fill='%23fff3b0'/></svg>") center top / 26px 26px repeat-y,
+        linear-gradient(90deg, transparent 0 9px, #7a5a10 9px 11px, var(--rs-gold) 11px 15px, #7a5a10 15px 17px, transparent 17px);
+    filter: drop-shadow(0 0 4px rgba(255, 220, 120, .6));
+}
+#dangan-rs.rs-hit-flash .rs-border { filter: drop-shadow(0 0 14px #9ff4ff) drop-shadow(0 0 30px #3cb8ff) brightness(1.6); }
+
+#dangan-rs .rs-layer { position: absolute; inset: 0; pointer-events: none; }
+#dangan-rs svg.rs-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+
+/* ── Statements: stacked word columns ────────────────────────────────── */
+#dangan-rs .rs-line {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .02em;
+    font-family: "Noto Sans JP", "Noto Sans", sans-serif;
+    font-weight: 900;
+    font-size: clamp(18px, 4.4vh, 46px);
+    line-height: 1.02;
+    color: #fff;
+    /* Depth under the outlined letters (V3's statements read as raised). */
+    filter: drop-shadow(2px 3px 0 rgba(6, 10, 40, .85)) drop-shadow(0 0 12px rgba(110, 170, 255, .55));
+    transform-origin: 0 50%;
+    will-change: transform, opacity;
+}
+#dangan-rs .rs-row { display: flex; gap: .26em; align-items: baseline; white-space: nowrap; }
+#dangan-rs .rs-w.t0 { font-size: .62em; }
+#dangan-rs .rs-w.t2 { font-size: 1.5em; }
+#dangan-rs .rs-g {
+    display: inline-block;
+    white-space: pre;
+    will-change: transform, opacity;
+    /* White with a cool bevel, thick dark outline. */
+    background: linear-gradient(180deg, #ffffff 0%, #ffffff 48%, #d9e4ff 52%, #eef3ff 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    -webkit-text-stroke: .07em #0b1030;
+    paint-order: stroke fill;
+}
+#dangan-rs .rs-w { display: inline-flex; white-space: nowrap; transform-origin: 50% 55%; }
+#dangan-rs .rs-spinword { filter: drop-shadow(0 0 8px rgba(160, 210, 255, .8)); }
+/* Phase 2: one or two horizontal rows in a condensed face. */
+#dangan-rs .rs-line.rows {
+    font-family: "Noto Sans JP", "Noto Sans", sans-serif;
+    font-weight: 900;
+    font-size: clamp(20px, 4.6vh, 48px);
+    line-height: 1.08;
+    align-items: center;
+    letter-spacing: -.01em;
+}
+#dangan-rs .rs-line.rows .rs-row { gap: .24em; }
+#dangan-rs .rs-line.rows .rs-row + .rs-row { margin-left: 1.6em; }
+#dangan-rs .rs-line.rows .rs-w.t0 { font-size: .8em; }
+#dangan-rs .rs-line.rows .rs-w.t2 { font-size: 1.15em; }
+/* The weak point: gold, embossed, dark outline. */
+#dangan-rs .rs-w.weak .rs-g {
+    background: linear-gradient(180deg, #fff3a0 0%, #ffd040 38%, #ff9a1a 62%, #ffb23a 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    text-shadow: none;
+    -webkit-text-stroke: .07em #3a1500;
+    paint-order: stroke fill;
+    filter: drop-shadow(1px 1px 0 #5a2200) drop-shadow(0 0 1.5px #2a0e00) drop-shadow(0 0 10px rgba(255, 170, 20, .7));
+}
+#dangan-rs .rs-line.weakline { animation: rsWeakFlicker 2.4s steps(1, end) infinite; }
+@keyframes rsWeakFlicker { 0%, 92% { opacity: 1; } 94% { opacity: .55; } 96% { opacity: 1; } 98% { opacity: .7; } }
+#dangan-rs .rs-bonus {
+    position: absolute;
+    font-family: "Orbitron", sans-serif;
+    font-weight: 700;
+    font-size: 16px;
+    color: #fff;
+    text-shadow: 0 0 8px var(--rs-cyan);
+    pointer-events: none;
+}
+
+/* ── HUD ─────────────────────────────────────────────────────────────── */
+#dangan-rs .rs-hud { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
+#dangan-rs .rs-timer {
+    position: absolute;
+    right: 2vw;
+    bottom: 2.6vh;
+    padding: .2em .8em;
+    font-family: "Orbitron", sans-serif;
+    font-weight: 700;
+    font-size: clamp(16px, 3vh, 30px);
+    letter-spacing: .08em;
+    color: #ffd27a;
+    background: rgba(6, 8, 24, .75);
+    border: 1px solid rgba(255, 210, 120, .5);
+    text-shadow: 0 0 8px rgba(255, 170, 40, .7);
+}
+#dangan-rs .rs-timer.urgent { color: #ff6a6a; border-color: #ff6a6a; }
+
+/* Loaded Truth Blade: medallion + sword tag, bottom left. */
+#dangan-rs .rs-blade {
+    position: absolute;
+    left: 1.2vw;
+    bottom: 1.6vh;
+    display: flex;
+    align-items: center;
+}
+#dangan-rs .rs-blade .rs-medal { width: 9vh; height: 9vh; min-width: 64px; min-height: 64px; margin-right: -2.5vh; z-index: 1; }
+
+#dangan-rs .rs-sword {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: 30px;
+    padding-left: 1.6em;
+}
+#dangan-rs .rs-sword-name {
+    position: relative;
+    z-index: 1;
+    min-width: 13em;
+    padding: .2em 1.2em .2em 1em;
+    font-size: 15px;
+    color: #fff;
+    background: linear-gradient(180deg, #2b4aa8, #13286e);
+    border: 1px solid #9cc0ff;
+    border-radius: 3px 0 0 3px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35);
+    white-space: nowrap;
+}
+#dangan-rs .rs-sword-tsuba {
+    width: 10px; height: 26px; margin: 0 2px;
+    background: linear-gradient(90deg, #3a2410, #a9771f, #3a2410);
+    border-radius: 3px;
+}
+#dangan-rs .rs-sword-hilt {
+    width: 70px; height: 14px;
+    background:
+        repeating-linear-gradient(60deg, #1a0d0d 0 6px, #5a1616 6px 8px),
+        #2a0e0e;
+    border-radius: 0 6px 6px 0;
+    box-shadow: 0 0 0 1px #000;
+}
+#dangan-rs .rs-sword.sel .rs-sword-name { background: linear-gradient(180deg, #ffffff, #c9dcff); color: #0b1f5a; border-color: #fff; box-shadow: 0 0 14px rgba(150, 200, 255, .9); }
+
+/* The cursor: an orange katana in a blue flower ring. */
+#dangan-rs .rs-cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 66px;
+    height: 66px;
+    margin: -33px 0 0 -33px;
+    pointer-events: none;
+    z-index: 30;
+}
+#dangan-rs .rs-cursor .rs-medal { position: absolute; inset: 0; opacity: .85; }
+#dangan-rs .rs-cursor .rs-katana {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 74px; height: 7px;
+    margin: -3.5px 0 0 -37px;
+    background: linear-gradient(90deg, #5a1a08 0 22%, #ffb020 22% 26%, #fff2c0 26% 30%, #ffa020 30% 100%);
+    clip-path: polygon(0 20%, 100% 0, 100% 100%, 0 80%);
+    transform-origin: 50% 50%;
+    filter: drop-shadow(0 0 4px #ff8a00);
+}
+
+/* ── Overlays ────────────────────────────────────────────────────────── */
+#dangan-rs .rs-brush {
+    font-family: "DanganNsdBrush", "Spell of Asia", cursive;
+    color: #eaf6ff;
+    -webkit-text-stroke: 2px #0a1430;
+    text-shadow: 0 0 18px rgba(80, 170, 255, .85), 3px 3px 0 rgba(0, 0, 20, .7);
+}
+#dangan-rs .rs-title {
+    position: absolute;
+    left: 50%; top: 46%;
+    transform: translate(-50%, -50%) rotate(-4deg);
+    text-align: center;
+    line-height: .9;
+    z-index: 25;
+}
+#dangan-rs .rs-title .a, #dangan-rs .rs-title .b { display: block; font-size: min(12vw, 17vh); }
+#dangan-rs .rs-title .b { margin-left: 8vw; }
+#dangan-rs .rs-title .c { display: block; margin-top: .3em; font-size: min(3.4vw, 5vh); letter-spacing: .1em; }
+
+#dangan-rs .rs-medal-corner { position: absolute; width: 46vh; height: 46vh; z-index: 2; opacity: .9; }
+
+#dangan-rs .rs-petal {
+    position: absolute;
+    width: 22px; height: 22px;
+    background: radial-gradient(circle at 40% 35%, #fff 0, #ffc6dc 45%, #ff86b4 100%);
+    border-radius: 80% 0 80% 0;
+    opacity: .9;
+    pointer-events: none;
+}
+
+#dangan-rs .rs-loadout { position: absolute; left: 2vw; top: 16vh; z-index: 26; }
+#dangan-rs .rs-loadout .rs-medal-big { position: absolute; left: -10vh; top: -6vh; width: 58vh; height: 58vh; z-index: -1; }
+#dangan-rs .rs-loadout .rs-sword { margin: 8px 0; }
+
+#dangan-rs .rs-card {
+    position: absolute;
+    right: 6vw;
+    bottom: 9vh;
+    width: 24vw;
+    max-width: 340px;
+    aspect-ratio: 4 / 3;
+    padding: 10px;
+    background: #fff;
+    transform: rotate(-6deg);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+    z-index: 26;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #1a1a2a;
+    font-size: clamp(14px, 2.4vh, 22px);
+    font-weight: 700;
+    text-align: center;
+}
+#dangan-rs .rs-card img { width: 100%; height: 100%; object-fit: contain; }
+
+#dangan-rs .rs-banner {
+    position: absolute;
+    left: 0; right: 0; top: 50%;
+    height: 14vh;
+    margin-top: -7vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(90deg, transparent, rgba(40, 200, 255, .5) 20%, rgba(170, 245, 255, .85) 50%, rgba(40, 200, 255, .5) 80%, transparent);
+    z-index: 27;
+}
+#dangan-rs .rs-banner span { font-size: min(9vw, 11vh); }
+
+#dangan-rs .rs-advantage {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 4.2vh;
+    min-width: 30px;
+    overflow: hidden;
+    background: linear-gradient(90deg, rgba(40, 60, 220, .9), rgba(40, 60, 220, .3));
+    z-index: 24;
+}
+#dangan-rs .rs-advantage div {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    writing-mode: vertical-rl;
+    transform: translateX(-50%) rotate(180deg);
+    font-family: "Orbitron", sans-serif;
+    font-weight: 700;
+    font-size: 2.2vh;
+    letter-spacing: .1em;
+    color: #cfe0ff;
+    white-space: nowrap;
+}
+
+#dangan-rs .rs-counter-box {
+    position: absolute;
+    left: 50%;
+    bottom: 7vh;
+    width: min(70vw, 760px);
+    transform: translateX(-50%);
+    padding: 14px 16px 10px;
+    background: rgba(6, 14, 30, .88);
+    border: 1px solid #4dffc0;
+    box-shadow: 0 0 18px rgba(60, 255, 180, .35);
+    z-index: 28;
+    cursor: auto;
+}
+#dangan-rs .rs-counter-box label {
+    display: block;
+    margin-bottom: 6px;
+    font-family: "Orbitron", sans-serif;
+    font-size: 12px;
+    letter-spacing: .18em;
+    color: #7affd0;
+}
+#dangan-rs .rs-counter-box textarea {
+    width: 100%;
+    min-height: 64px;
+    resize: none;
+    padding: 8px 10px;
+    font: 600 17px "Noto Sans", sans-serif;
+    color: #eafff6;
+    background: rgba(0, 0, 0, .45);
+    border: 1px solid rgba(122, 255, 208, .45);
+    outline: none;
+}
+#dangan-rs .rs-counter-box .hint { margin-top: 6px; font-size: 11px; color: rgba(200, 255, 235, .7); text-align: right; }
+
+#dangan-rs .rs-green-line {
+    position: absolute;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25em;
+    align-items: baseline;
+    max-width: 58vw;
+    font-weight: 900;
+    font-size: clamp(18px, 4vh, 40px);
+    color: #5dffbe;
+    text-shadow: 0 0 2px #00281a, 2px 2px 0 #00281a, 0 0 16px rgba(60, 255, 170, .6);
+    z-index: 23;
+}
+#dangan-rs .rs-green-line .t0 { font-size: .62em; }
+#dangan-rs .rs-green-line .t2 { font-size: 1.45em; }
+
+#dangan-rs .rs-bladelist { position: absolute; left: 2vw; top: 14vh; z-index: 26; display: none; }
+#dangan-rs.rs-list-open .rs-bladelist { display: block; }
+
+#dangan-rs .rs-result {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, .7);
+    z-index: 40;
+}
+#dangan-rs .rs-result span { font-size: min(9vw, 12vh); color: #ff4a5a; -webkit-text-stroke: 2px #200; text-shadow: 0 0 24px rgba(255, 40, 60, .8); }
+#dangan-rs [hidden] { display: none !important; }
+
+/* ── The aim: dotted ray from the blade through the pointer ─────────────── */
+#dangan-rs svg.rs-aim { z-index: 16; }
+#dangan-rs .rs-ray {
+    stroke: #bff4ff;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-dasharray: 1 7;
+    opacity: .85;
+    filter: drop-shadow(0 0 3px #2ec8ff);
+}
+#dangan-rs svg.rs-fx { z-index: 17; }
+#dangan-rs .rs-starburst {
+    position: absolute;
+    pointer-events: none;
+    z-index: 14;
+    mix-blend-mode: screen;
+    background:
+        radial-gradient(circle, #fff 0 8%, var(--tint) 22%, transparent 60%),
+        repeating-conic-gradient(from 0deg, rgba(255,255,255,.95) 0 3deg, transparent 3deg 22deg);
+    -webkit-mask: radial-gradient(circle, #000 30%, transparent 70%);
+            mask: radial-gradient(circle, #000 30%, transparent 70%);
+}
+/* A drawn Truth Blade sweeping along the ray. */
+#dangan-rs .rs-sweep {
+    position: absolute;
+    height: 34px;
+    margin-top: -17px;
+    transform-origin: 0 50%;
+    pointer-events: none;
+    z-index: 17;
+    background: linear-gradient(180deg, transparent, rgba(160, 255, 210, .55) 30%, #fff 48%, #fff 52%, rgba(160, 255, 210, .55) 70%, transparent);
+    filter: drop-shadow(0 0 12px #3dff9a);
+}
+#dangan-rs .rs-blade.rs-draw .rs-sword-hilt { animation: rsDraw .45s ease-out; }
+#dangan-rs .rs-blade.rs-draw .rs-sword-name { animation: rsDrawGlow .45s ease-out; }
+@keyframes rsDraw { 0% { transform: none; } 35% { transform: translateX(26px); } 100% { transform: none; } }
+@keyframes rsDrawGlow { 0% { box-shadow: 0 0 0 #fff; } 30% { box-shadow: 0 0 22px #9dffc8, inset 0 0 12px #fff; } 100% { box-shadow: inset 0 1px 0 rgba(255,255,255,.35); } }
+
+/* The advantage border flashes blue when pushed toward the opponent. */
+#dangan-rs .rs-border.rs-push { animation: rsBorderPush .45s ease-out; }
+@keyframes rsBorderPush {
+    0% { filter: drop-shadow(0 0 4px rgba(255, 220, 120, .6)); }
+    25% { filter: drop-shadow(0 0 16px #9ff4ff) drop-shadow(0 0 36px #3cb8ff) brightness(1.8); }
+    100% { filter: drop-shadow(0 0 4px rgba(255, 220, 120, .6)); }
+}
+
+#dangan-rs .rs-bonus {
+    z-index: 19;
+    font-family: "Orbitron", sans-serif;
+    font-style: italic;
+}
+
+/* ── Shared trial HUD (same assets and look as the Nonstop Debate / Scrum) ── */
+/* Speaker plate, top-left. */
+#dangan-rs .rs-left-hud {
+    position: absolute; top: 0; left: 0; z-index: 2;
+    display: flex; flex-direction: column; align-items: flex-start;
+    gap: 4px; pointer-events: none;
+    padding: 16px 28px;
+    isolation: isolate;
+}
+#dangan-rs .rs-left-hud-bar {
+    position: absolute; top: 0; left: 0;
+    width: 500px; height: 108px;
+    object-fit: fill;
+    z-index: -1;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+#dangan-rs .rs-speaker {
+    font-family: "Orbitron", monospace;
+    font-size: 32px;
+    font-weight: 900;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #00ffff;
+    text-shadow: 0 0 15px rgba(0, 255, 255, 0.6), 2px 2px 0px rgba(0, 0, 0, 0.8);
+    padding: 0 20px 5px;
+}
+#dangan-rs .rs-round-dots { display: flex; gap: 6px; padding-left: 22px; }
+
+/* Status: hearts + concentration stars, top-right. */
+#dangan-rs .rs-status-frame {
+    position: absolute;
+    top: 10px; right: 10px;
+    width: clamp(260px, 26vw, 320px);
+    aspect-ratio: 770 / 442;
+    z-index: 2;
+    pointer-events: none;
+}
+#dangan-rs .rs-status-bar-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 1; user-select: none; -webkit-user-drag: none; }
+#dangan-rs .rs-hp-gauge, #dangan-rs .rs-stars-gauge { position: absolute; z-index: 2; }
+#dangan-rs .rs-hp-gauge { top: 14.7%; right: 1.875%; width: 71.875%; aspect-ratio: 420.62 / 162.12; }
+#dangan-rs .rs-stars-gauge { top: 54.5%; right: 11.25%; width: 62.5%; aspect-ratio: 831.39 / 183.14; }
+#dangan-rs .rs-hp-bg, #dangan-rs .rs-hp-fg-wrap, #dangan-rs .rs-hp-fg,
+#dangan-rs .rs-stars-bg, #dangan-rs .rs-stars-fg-wrap, #dangan-rs .rs-stars-fg { position: absolute; inset: 0; }
+#dangan-rs .rs-hp-bg, #dangan-rs .rs-hp-fg, #dangan-rs .rs-stars-bg, #dangan-rs .rs-stars-fg {
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+    -webkit-mask-position: center; mask-position: center;
+    -webkit-mask-size: contain; mask-size: contain;
+}
+#dangan-rs .rs-hp-bg, #dangan-rs .rs-stars-bg { background: #000; }
+#dangan-rs .rs-hp-fg-wrap { filter: drop-shadow(0 0 6px rgba(255, 55, 196, .9)) drop-shadow(0 0 14px rgba(255, 55, 196, .55)); }
+#dangan-rs .rs-hp-fg { background: #ff37c4; clip-path: inset(0 calc(100% - var(--hp-pct, 100%)) 0 0); transition: clip-path 180ms ease; }
+#dangan-rs .rs-stars-fg-wrap { filter: drop-shadow(0 0 6px rgba(43, 209, 79, .9)) drop-shadow(0 0 14px rgba(43, 209, 79, .55)); }
+#dangan-rs .rs-stars-fg { background: #2bd14f; clip-path: inset(0 calc(100% - var(--conc-pct, 100%)) 0 0); transition: clip-path 80ms linear; }
+#dangan-rs .rs-stars-gauge.rs-conc-depleted .rs-stars-fg-wrap { filter: none; }
+#dangan-rs .rs-stars-gauge.rs-conc-active .rs-stars-fg-wrap { animation: rsConcPulse .38s ease-in-out infinite; }
+@keyframes rsConcPulse {
+    0%, 100% { filter: drop-shadow(0 0 6px rgba(43, 209, 79, .9)) drop-shadow(0 0 14px rgba(43, 209, 79, .55)); }
+    50% { filter: drop-shadow(0 0 18px rgba(80, 255, 120, .95)) drop-shadow(0 0 30px rgba(43, 209, 79, .6)); }
+}
+
+/* Damage: the Nonstop Debate's red flash (the shake is body.dangan-nsd-shaking). */
+#dangan-rs .rs-damage-flash {
+    position: absolute; inset: 0; z-index: 39; pointer-events: none;
+    background: rgba(255, 0, 0, .38);
+    opacity: 0;
+    transition: opacity .08s;
+}
+#dangan-rs .rs-damage-flash.flash { opacity: 1; }
+
+/* Concentrating: the trial's green tint and scrolling ALERT rows
+   (.hg-alert-* from trial.css), plus the scene's green grade. */
+#dangan-rs .rs-bt-vfx {
+    position: absolute; inset: 0; z-index: 9; pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(0,160,30,0.12) 0%, rgba(0,90,15,0.28) 100%);
+    mix-blend-mode: screen;
+    opacity: 0; transition: opacity 180ms ease;
+}
+#dangan-rs .rs-alert {
+    position: absolute; inset: 0; z-index: 8; pointer-events: none;
+    overflow: hidden;
+    display: flex; flex-direction: column; justify-content: space-evenly;
+    opacity: 0; transition: opacity 80ms ease;
+}
+#dangan-rs.rs-focusing .rs-bt-vfx { opacity: 1; }
+#dangan-rs.rs-focusing .rs-alert { opacity: .2; }
+#dangan-rs.rs-focusing .rs-half { filter: sepia(1) hue-rotate(60deg) saturate(2.2) brightness(.95); }
+#dangan-rs.rs-focusing .rs-left { filter: sepia(1) hue-rotate(10deg) saturate(1.8) brightness(.9); }
+#dangan-rs .rs-half { transition: opacity .3s ease, filter .22s ease; }
+#dangan-rs .rs-lines { z-index: 10; }
+
+/* Danganronpa-like rules: the wrong blade bounces off the weak point. */
+#dangan-rs .rs-not-it {
+    position: absolute;
+    z-index: 38;
+    pointer-events: none;
+    white-space: nowrap;
+    font-size: clamp(26px, 5.5vh, 56px);
+    color: #fff;
+    -webkit-text-stroke: 2px #3a0010;
+    text-shadow: 0 0 14px rgba(255, 40, 80, .9), 3px 3px 0 rgba(30, 0, 10, .8);
+    animation: rsNotIt .9s ease-out forwards;
+}
+@keyframes rsNotIt {
+    0%   { opacity: 0; transform: translate(-50%, -130%) rotate(-6deg) scale(1.6); }
+    18%  { opacity: 1; transform: translate(-50%, -130%) rotate(-6deg) scale(1); }
+    75%  { opacity: 1; transform: translate(-50%, -160%) rotate(-6deg) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -180%) rotate(-6deg) scale(.95); }
+}
+
+/* Regular slashes locked after a Truth Blade hit ordinary words: the blade
+   greys out and a ring drains until it's back. */
+#dangan-rs .rs-cursor.rs-locked .rs-katana { filter: grayscale(1) brightness(.6); }
+#dangan-rs .rs-cursor.rs-locked .rs-medal { filter: grayscale(.8) brightness(.7); }
+#dangan-rs .rs-cursor.rs-locked::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    border-radius: 50%;
+    background: conic-gradient(rgba(255, 90, 90, .85) calc(var(--lock, 0) * 360deg), transparent 0);
+    -webkit-mask: radial-gradient(circle, transparent 58%, #000 60%);
+            mask: radial-gradient(circle, transparent 58%, #000 60%);
+    pointer-events: none;
+}
+
+/* Scenes (silence / wrong blade): no split, tints, border or HUD; one view
+   at a time (3D: the camera; 2D: a single big sprite). */
+#dangan-rs.rs-scene .rs-border,
+#dangan-rs.rs-scene .rs-hud,
+#dangan-rs.rs-scene .rs-lines,
+#dangan-rs.rs-scene .rs-cursor,
+#dangan-rs.rs-scene svg.rs-aim,
+#dangan-rs.rs-scene svg.rs-fx,
+#dangan-rs.rs-scene .rs-alert,
+#dangan-rs.rs-scene .rs-bt-vfx,
+#dangan-rs.rs-scene .rs-bladelist,
+#dangan-rs.rs-scene .rs-card,
+#dangan-rs.rs-scene svg.dangan-vpoint { opacity: 0 !important; visibility: hidden !important; }
+#dangan-rs.rs-scene .rs-left::after,
+#dangan-rs.rs-scene .rs-right::after { opacity: 0; }
+#dangan-rs.rs-scene .rs-half { filter: none !important; transition: opacity .25s ease; }
+#dangan-rs.rs-scene[data-scene="opponent"] .rs-left { clip-path: none; }
+#dangan-rs.rs-scene[data-scene="opponent"] .rs-right { opacity: 0; }
+#dangan-rs.rs-scene[data-scene="player"] .rs-right { clip-path: none; }
+#dangan-rs.rs-scene[data-scene="player"] .rs-left { opacity: 0; }
+#dangan-rs.rs-scene[data-scene] .rs-sprite { left: 50%; }
+#dangan-rs.rs-scene.rs-3d .rs-half { opacity: 0; }
+#dangan-rs.rs-scene:not(.rs-3d) .rs-half {
+    background: radial-gradient(ellipse 70% 60% at 50% 30%, rgba(255, 255, 255, .08), transparent 70%), linear-gradient(180deg, #2b2742 0%, #15132a 60%, #0a0916 100%);
+}

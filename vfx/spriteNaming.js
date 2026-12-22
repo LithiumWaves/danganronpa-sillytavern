@@ -15,7 +15,9 @@ export const VFX_EMOTIONS = [
     "sadness", "grief", "nervousness", "disgust", "embarrassment", "love",
 ];
 
-export const SPECIAL_SPRITES = ["scrumleft", "scrumright", "argumentarmament"];
+// corpse: the body as it lies where they died, shown in that room during
+// the investigation (never picked as an expression).
+export const SPECIAL_SPRITES = ["scrumleft", "scrumright", "argumentarmament", "corpse"];
 
 export const MANAGED_SPRITES = ["neutral", ...VFX_EMOTIONS, ...SPECIAL_SPRITES];
 
@@ -30,9 +32,10 @@ export const EXACT_SPRITE_LABELS = new Set([
     "mugshot",
     "interjection",
     "death-portrait",
+    "corpse",
 ]);
 
-const HIDDEN_IMPORTS = new Set(["death-portrait", "mugshot", "dead"]);
+const HIDDEN_IMPORTS = new Set(["death-portrait", "mugshot", "dead", "corpse"]);
 
 const OUTFIT_EMOTIONS = new Set(["neutral", ...VFX_EMOTIONS]);
 

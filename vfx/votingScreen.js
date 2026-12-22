@@ -8,6 +8,9 @@
  */
 
 import { promptMinigameTutorial } from "../core/onboarding/minigameGuides.js";
+import { beginMinigame } from "../core/skip/skipRegistry.js";
+
+const VOTE_ABORTED = Symbol("vote aborted");
 
 const VT_ID    = 'vt-overlay';
 const VT_STYLE = 'vt-style';
@@ -503,7 +506,16 @@ export function createVotingScreenController({
         document.head.appendChild(styleEl);
 
         // ── Phase 1: player selects ────────────────────────────────────────────
-        const playerVote = await runSelectionPhase(chars);
+        // Escape backs out before a vote is cast; the trial resumes as if
+        // voting never started.
+        let abortSelection = null;
+        const endSession = beginMinigame({ abort: () => abortSelection?.(), label: "the vote" });
+        const playerVote = await runSelectionPhase(chars, (fn) => { abortSelection = fn; });
+        endSession();
+        if (playerVote === VOTE_ABORTED) {
+            destroy();
+            return { guess: null, votes: {}, error: true, aborted: true };
+        }
 
         // ── Loading screen while NPC votes come in ─────────────────────────────
         let loadingEl = null;
@@ -534,8 +546,26 @@ export function createVotingScreenController({
         const votes    = Object.assign({}, npcVotes);
         if (playerVote) votes[playerVote] = (votes[playerVote] || 0) + 1;
 
+        // Classmates whose vote couldn't be read from the AI's reply (or the
+        // whole reply failed) go with the room: the most-voted so far, else
+        // your pick. The vote always happens.
+        const npcCount  = livingNames.filter(n => n !== playerName).length;
+        const npcCast   = Object.values(npcVotes || {}).reduce((a, b) => a + b, 0);
+        const missing   = Math.max(0, npcCount - npcCast);
+        if (missing > 0) {
+            let lead = playerVote || null, leadCount = 0;
+            for (const [name, cnt] of Object.entries(votes)) {
+                if (cnt > leadCount || (cnt === leadCount && name === playerVote)) { lead = name; leadCount = cnt; }
+            }
+            lead = lead || livingNames[0] || null;
+            if (lead) {
+                votes[lead] = (votes[lead] || 0) + missing;
+                console.warn(`[VotingScreen] ${missing} vote(s) missing from the AI's reply; they go to ${lead}.`);
+            }
+        }
+
         const totalVotes = Object.values(votes).reduce((a, b) => a + b, 0);
-        if (totalVotes <= 1) {
+        if (totalVotes < 1) {
             await showVoteErrorScreen();
             destroy();
             return { guess: null, votes: {}, error: true };
@@ -580,7 +610,7 @@ export function createVotingScreenController({
 
     // ── Selection phase ──────────────────────────────────────────────────────────
 
-    function runSelectionPhase(chars) {
+    function runSelectionPhase(chars, onAbortReady) {
         return new Promise(resolve => {
             const living  = chars.filter(c => !c.dead && !c.missing);
             let selected  = living[0]?.name ?? null;
@@ -719,6 +749,7 @@ export function createVotingScreenController({
                 overlay.style.opacity    = '0';
                 setTimeout(() => { overlay.remove(); resolve(choice); }, 260);
             }
+            onAbortReady?.(() => settle(VOTE_ABORTED));
 
             function timerTick(ts) {
                 if (settled) return;

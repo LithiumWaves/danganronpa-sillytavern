@@ -299,11 +299,19 @@ body.dangan-trial-active #dangan-trial-pre-debate-notif .dangan-trial-notif-body
     flex-direction: column !important;
     gap: 0;
     padding: 0;
-    overflow: hidden;
-    max-height: 90vh;
+    /* Stops above the dialogue box (fitTrialPanel in trial/trialManager.js
+       measures it) and scrolls, so every button can be reached. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    max-height: var(--dgn-trial-panel-max, calc(100vh - var(--dgn-input-height, 44px) - 60px));
+    scrollbar-width: thin;
+    scrollbar-color: rgba(108, 230, 255, 0.55) transparent;
     opacity: 1;
     transition: max-height 0.3s ease, opacity 0.2s ease;
 }
+body.dangan-trial-active #dangan-trial-pre-debate-notif .dangan-trial-notif-body::-webkit-scrollbar { width: 5px; }
+body.dangan-trial-active #dangan-trial-pre-debate-notif .dangan-trial-notif-body::-webkit-scrollbar-thumb { background: rgba(108, 230, 255, 0.55); }
 body.dangan-trial-active #dangan-trial-pre-debate-notif.collapsed .dangan-trial-notif-body {
     max-height: 0 !important;
     opacity: 0 !important;
@@ -519,6 +527,56 @@ body.dangan-trial-active .dgn-controls-grid .dangan-trial-start-btn:active {
     background: rgba(var(--dgn-neon-rgb), 0.32) !important;
 }
 
+/* Speak — a chip per character; one click makes them reply. The header folds it. */
+body.dangan-trial-active .dgn-speak-toggle { cursor: pointer; user-select: none; }
+body.dangan-trial-active .dgn-speak-toggle:hover { text-shadow: 0 0 10px var(--dgn-neon); }
+body.dangan-trial-active .dgn-speak-toggle:focus-visible { outline: 1px dashed var(--dgn-neon); outline-offset: 3px; }
+body.dangan-trial-active .dgn-speak-chev { display: inline-block; font-size: 11px; margin-left: 6px; transition: transform 0.2s ease; }
+body.dangan-trial-active .dgn-trial-section--speak.is-collapsed .dgn-speak-chev { transform: rotate(-90deg); }
+body.dangan-trial-active .dgn-trial-section--speak.is-collapsed .dgn-speak-grid { display: none; }
+body.dangan-trial-active .dgn-trial-section--speak.is-collapsed .dgn-speak-toggle { margin-bottom: 0; }
+body.dangan-trial-active .dgn-speak-grid {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-speak-chip {
+    background: transparent;
+    color: var(--dgn-neon);
+    border: 1.5px solid var(--dgn-neon);
+    border-radius: 0;
+    padding: 5px 9px;
+    font: 500 9px 'Orbitron', sans-serif;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    box-shadow: 0 0 6px var(--dgn-neon-faint), inset 0 0 8px rgba(var(--dgn-neon-rgb), 0.08);
+    transition: background 0.15s ease, box-shadow 0.15s ease, color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+body.dangan-trial-active .dgn-speak-chip:hover {
+    background: rgba(var(--dgn-neon-rgb), 0.18);
+    color: #fff;
+    box-shadow: 0 0 14px var(--dgn-neon), inset 0 0 12px rgba(var(--dgn-neon-rgb), 0.25);
+    transform: translateY(-1px);
+}
+body.dangan-trial-active .dgn-speak-chip:active { transform: translateY(0); background: rgba(var(--dgn-neon-rgb), 0.32); }
+body.dangan-trial-active .dgn-speak-chip.is-any { border-style: dashed; }
+/* Hosts: gold, so they read apart from the classmates */
+body.dangan-trial-active .dgn-speak-chip.is-host {
+    color: #ffd86a; border-color: #ffd86a;
+    box-shadow: 0 0 6px rgba(255, 216, 106, 0.25), inset 0 0 8px rgba(255, 216, 106, 0.08);
+}
+body.dangan-trial-active .dgn-speak-chip.is-host:hover {
+    background: rgba(255, 216, 106, 0.16); color: #fff;
+    box-shadow: 0 0 14px #ffd86a, inset 0 0 12px rgba(255, 216, 106, 0.25);
+}
+body.dangan-trial-active .dgn-speak-chip.is-speaker { color: #fff; background: rgba(var(--dgn-neon-rgb), 0.22); }
+body.dangan-trial-active .dgn-speak-grid.busy .dgn-speak-chip { opacity: 0.35; pointer-events: none; }
+body.dangan-trial-active .dgn-speak-grid.busy::after {
+    content: "…"; width: 100%; text-align: center; color: var(--dgn-neon); font: 500 12px 'Orbitron', sans-serif; letter-spacing: 0.3em;
+}
+
 body.dangan-trial-active .dgn-controls-footer {
     margin: 10px -18px -12px;
     padding: 8px 10px 10px;
@@ -560,6 +618,18 @@ body.dangan-trial-active .dgn-controls-footer .dgn-controls-footer-btn:hover {
 body.dangan-trial-active .dgn-controls-footer .dgn-controls-footer-btn:active {
     transform: translateY(0);
     background: rgba(var(--dgn-neon-rgb), 0.28) !important;
+}
+
+/* Suspend / Leave sit side by side under the footer button. */
+body.dangan-trial-active .dgn-controls-footer .dgn-controls-exit {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+body.dangan-trial-active .dgn-controls-footer .dgn-controls-exit .dgn-controls-footer-btn {
+    flex: 1 1 0;
+    width: auto;
 }
 
 /* Hide legacy group labels inside neon panel */
@@ -761,8 +831,11 @@ body.dangan-trial-active #dangan-bgm-panel .dbgm-ctrl-btn:hover {
 body.dangan-trial-active .dgn-fx-section {
     padding: 8px 12px;
     transition: max-height 0.3s ease, opacity 0.25s ease, padding 0.3s ease;
-    overflow: hidden;
-    max-height: 600px;
+    /* Scrolls when its sections don't fit under the music controls. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    max-height: calc(100vh - 150px);
     opacity: 1;
 }
 
@@ -1544,36 +1617,6 @@ body.dangan-trial-active #dangan-vn-overlay .dangan-vn-nav-button:hover {
     box-shadow: 0 0 14px var(--dgn-neon);
 }
 
-/* SillyTavern composer recolouring while in trial — match BGM panel */
-body.dangan-trial-active #send_form {
-    /* Vertical anchor is owned by the VN compose-docking JS, which pins the
-       composer to the viewport bottom in trials (see index.js dockTypingSection).
-       A hardcoded top here (was 915px) overrides that inline value via !important
-       and leaves the panel floating mid-screen on taller viewports. */
-    background: var(--dgn-panel-bg) !important;
-    border: 1.5px solid var(--dgn-panel-border) !important;
-    border-radius: 0 !important;
-    box-shadow:
-        0 0 18px rgba(var(--dgn-neon-rgb), 0.65),
-        0 0 32px rgba(var(--dgn-neon-rgb), 0.40),
-        inset 0 0 22px rgba(var(--dgn-neon-rgb), 0.15) !important;
-    margin: 0 !important;
-}
-body.dangan-trial-active #send_textarea {
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    border-radius: 0 !important;
-}
-/* Remove gap between #form_sheld and #send_form so they touch the bottom edge.
-   Pink glow on #form_sheld (no border-radius — that lives on #send_form). */
-body.dangan-trial-active #form_sheld {
-    margin-bottom: 0 !important;
-    padding-bottom: 0 !important;
-    box-shadow:
-        0 0 18px rgba(var(--dgn-neon-rgb), 0.65),
-        0 0 32px rgba(var(--dgn-neon-rgb), 0.40) !important;
-}
 /* Lift the composer above the magenta frame overlay AND the VN dialogue
    frame so the user can always type. #sheld is already position:absolute
    in SillyTavern — don't touch its position or its inner flex layout,
@@ -1581,12 +1624,356 @@ body.dangan-trial-active #form_sheld {
 body.dangan-trial-active #sheld {
     z-index: 9994 !important;
 }
-body.dangan-trial-active #send_textarea {
-    color: #f5e6f8 !important;
-    caret-color: var(--dgn-neon) !important;
+/* ── 3D Courtroom (Controls Panel) ─────────────────────────────────────────── */
+body.dangan-trial-active .dgn-fx-3d-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
 }
-body.dangan-trial-active #send_textarea::placeholder {
-    color: var(--dgn-neon-soft) !important;
-    text-transform: uppercase;
-    letter-spacing: 0.16em;
+body.dangan-trial-active .dgn-fx-3d-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+body.dangan-trial-active .dgn-fx-3d-toggle input {
+    accent-color: var(--dgn-neon);
+    margin: 0;
+}
+body.dangan-trial-active .dgn-fx-3d-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-fx-3d-model,
+body.dangan-trial-active .dgn-fx-3d-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-fx-3d-url {
+    flex: 1;
+    min-width: 0;
+    background: rgba(8, 2, 14, 0.7);
+    color: #fff;
+    border: 1px solid var(--dgn-neon);
+    border-radius: 0;
+    padding: 3px 6px;
+    font-size: 11px;
+}
+
+/* ── Camera Focus row (Controls Panel) ─────────────────────────────────────── */
+body.dangan-trial-active .dgn-fx-focus-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 8px;
+}
+body.dangan-trial-active .dgn-fx-focus-row .dgn-fx-seating-btn {
+    min-width: 28px;
+}
+
+/* Side panels can be dragged by their header (trialManager makeSidePanelDraggable). */
+body.dangan-trial-active .dgn-side-panel .dgn-side-panel-header.dgn-side-panel-draggable {
+    cursor: grab !important;
+    user-select: none;
+}
+body.dangan-trial-active .dgn-side-panel .dgn-side-panel-header.dgn-side-panel-draggable:active {
+    cursor: grabbing !important;
+}
+
+/* ── Controls Panel: scrollbars, sliders, checkboxes (no browser chrome) ─── */
+body.dangan-trial-active .dgn-fx-section,
+body.dangan-trial-active .dgn-fx-3d-body {
+    scrollbar-width: thin;
+    scrollbar-color: var(--dgn-neon) rgba(8, 2, 14, 0.6);
+}
+body.dangan-trial-active .dgn-fx-section::-webkit-scrollbar,
+body.dangan-trial-active .dgn-fx-3d-body::-webkit-scrollbar {
+    width: 6px;
+}
+body.dangan-trial-active .dgn-fx-section::-webkit-scrollbar-track,
+body.dangan-trial-active .dgn-fx-3d-body::-webkit-scrollbar-track {
+    background: rgba(8, 2, 14, 0.6);
+}
+body.dangan-trial-active .dgn-fx-section::-webkit-scrollbar-thumb,
+body.dangan-trial-active .dgn-fx-3d-body::-webkit-scrollbar-thumb {
+    background: var(--dgn-neon);
+    box-shadow: 0 0 6px var(--dgn-neon);
+}
+
+/* Range sliders: thin neon track, filled up to the thumb (--fill is set by
+   trialManager paintRangeFill), square glowing thumb. */
+body.dangan-trial-active .dgn-fx-section input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 16px;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    accent-color: unset;
+    cursor: pointer;
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]:focus {
+    outline: none;
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border: 1px solid rgba(var(--dgn-neon-rgb), 0.55);
+    background: linear-gradient(to right,
+        var(--dgn-neon) 0, var(--dgn-neon) var(--fill, 50%),
+        rgba(8, 2, 14, 0.85) var(--fill, 50%), rgba(8, 2, 14, 0.85) 100%);
+    box-shadow: 0 0 4px var(--dgn-neon-faint);
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 10px;
+    height: 14px;
+    margin-top: -6px;
+    border: 1px solid var(--dgn-neon);
+    border-radius: 0;
+    background: #fff;
+    box-shadow: 0 0 6px var(--dgn-neon);
+    transition: transform 0.1s ease;
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]:hover::-webkit-slider-thumb,
+body.dangan-trial-active .dgn-fx-section input[type="range"]:focus-visible::-webkit-slider-thumb {
+    transform: scaleY(1.2);
+    box-shadow: 0 0 10px var(--dgn-neon);
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-moz-range-track {
+    height: 4px;
+    border: 1px solid rgba(var(--dgn-neon-rgb), 0.55);
+    background: rgba(8, 2, 14, 0.85);
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-moz-range-progress {
+    height: 4px;
+    background: var(--dgn-neon);
+}
+body.dangan-trial-active .dgn-fx-section input[type="range"]::-moz-range-thumb {
+    width: 10px;
+    height: 14px;
+    border: 1px solid var(--dgn-neon);
+    border-radius: 0;
+    background: #fff;
+    box-shadow: 0 0 6px var(--dgn-neon);
+}
+
+/* Checkboxes: neon square with a filled centre when on. */
+body.dangan-trial-active .dgn-fx-section input[type="checkbox"].dgn-fx-check {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: none;
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    border: 1px solid var(--dgn-neon);
+    border-radius: 0;
+    background: rgba(8, 2, 14, 0.8);
+    box-shadow: 0 0 4px var(--dgn-neon-faint);
+    cursor: pointer;
+    display: grid;
+    place-content: center;
+}
+body.dangan-trial-active .dgn-fx-section input[type="checkbox"].dgn-fx-check::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    background: var(--dgn-neon);
+    box-shadow: 0 0 6px var(--dgn-neon);
+    transform: scale(0);
+    transition: transform 0.12s ease;
+}
+body.dangan-trial-active .dgn-fx-section input[type="checkbox"].dgn-fx-check:checked::before {
+    transform: scale(1);
+}
+body.dangan-trial-active .dgn-fx-section input[type="checkbox"].dgn-fx-check:focus-visible {
+    outline: 1px solid #fff;
+    outline-offset: 1px;
+}
+
+/* Text field focus. */
+body.dangan-trial-active .dgn-fx-3d-url:focus {
+    outline: none;
+    box-shadow: 0 0 8px var(--dgn-neon);
+}
+
+/* ── 3D Courtroom: own header, folds away, scrolls on its own ─────────── */
+body.dangan-trial-active .dgn-fx-3d-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-fx-3d-collapse {
+    background: rgba(8, 2, 14, 0.7);
+    border: 1px solid var(--dgn-neon);
+    border-radius: 0;
+    color: var(--dgn-neon);
+    width: 22px;
+    height: 18px;
+    padding: 0;
+    display: grid;
+    place-content: center;
+    cursor: pointer;
+    box-shadow: 0 0 4px var(--dgn-neon-faint);
+    transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+body.dangan-trial-active .dgn-fx-3d-collapse:hover {
+    background: rgba(var(--dgn-neon-rgb), 0.18);
+    box-shadow: 0 0 8px var(--dgn-neon);
+}
+body.dangan-trial-active .dgn-fx-3d-chev {
+    font-size: 11px;
+    line-height: 1;
+    transition: transform 0.2s ease;
+}
+body.dangan-trial-active .dgn-fx-3d-collapsed .dgn-fx-3d-chev {
+    transform: rotate(-90deg);
+}
+body.dangan-trial-active .dgn-fx-3d-body {
+    max-height: 42vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+}
+body.dangan-trial-active .dgn-fx-3d-collapsed .dgn-fx-3d-body {
+    display: none !important;
+}
+body.dangan-trial-active .dgn-fx-3d-select {
+    flex: 1;
+    min-width: 0;
+}
+/* 3D slider rows: fixed label column so long labels never run under the track. */
+body.dangan-trial-active .dgn-fx-3d-sliders {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+body.dangan-trial-active .dgn-fx-3d-sliders .dgn-fx-podium-row {
+    display: grid;
+    grid-template-columns: minmax(106px, 42%) minmax(0, 1fr);
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-fx-3d-body .dgn-fx-podium-label {
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+body.dangan-trial-active .dgn-fx-3d-sliders .dgn-fx-podium-slider-wrap {
+    gap: 6px;
+}
+body.dangan-trial-active .dgn-fx-3d-sliders .dgn-fx-podium-slider {
+    min-width: 0;
+    max-width: none;
+}
+body.dangan-trial-active .dgn-fx-3d-sliders .dgn-fx-podium-value {
+    min-width: 34px;
+    font-size: 9px;
+}
+body.dangan-trial-active .dgn-fx-3d-actions {
+    flex-wrap: wrap;
+}
+body.dangan-trial-active .dgn-fx-3d-actions .dgn-fx-3d-toggle {
+    min-width: 0;
+}
+
+/* ── Resize grip (Controls Panel, 3D window) ───────────────────────────── */
+body.dangan-trial-active .dgn-resize-grip {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 14px;
+    height: 14px;
+    cursor: nwse-resize;
+    touch-action: none;
+    z-index: 2;
+    background:
+        linear-gradient(135deg, transparent 0 45%, var(--dgn-neon) 45% 55%, transparent 55% 70%, var(--dgn-neon) 70% 80%, transparent 80%);
+    opacity: 0.7;
+    filter: drop-shadow(0 0 3px var(--dgn-neon));
+}
+body.dangan-trial-active .dgn-resize-grip:hover {
+    opacity: 1;
+}
+body.dangan-trial-active .dgn-side-panel.collapsed > .dgn-resize-grip {
+    display: none;
+}
+
+/* ── 3D Courtroom in its own window ────────────────────────────────────── */
+body.dangan-trial-active #dangan-3d-window {
+    top: 60px;
+    left: 280px;
+    width: 280px;
+    z-index: 9996;
+}
+body.dangan-trial-active #dangan-3d-window .dgn-float-body {
+    max-height: calc(100vh - 90px);
+    padding-bottom: 14px; /* room for the grip */
+}
+body.dangan-trial-active #dangan-3d-window.collapsed .dgn-float-body {
+    display: none;
+}
+/* The window scrolls as a whole; the section inside doesn't need its own scroll. */
+body.dangan-trial-active #dangan-3d-window .dgn-fx-3d-body {
+    max-height: none;
+    overflow: visible;
+}
+body.dangan-trial-active .dgn-fx-3d-head-btns {
+    display: flex;
+    gap: 4px;
+}
+body.dangan-trial-active .dgn-fx-3d-detach-icon {
+    font-size: 11px;
+    line-height: 1;
+}
+body.dangan-trial-active .dgn-fx-3d-docked-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+body.dangan-trial-active .dgn-fx-3d-docked-note[hidden] {
+    display: none !important;
+}
+body.dangan-trial-active .dgn-fx-3d-docked-hint {
+    flex: 1;
+    color: var(--dgn-neon-soft);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 9px;
+    letter-spacing: 0.06em;
+}
+body.dangan-trial-active #dangan-bgm-panel .dgn-fx-section {
+    padding-bottom: 14px; /* room for the grip */
+}
+
+/* Hidden with the Controls Panel while a minigame runs. */
+body.dangan-trial-active.dangan-minigame-active #dangan-3d-window,
+body.dangan-trial-active.dangan-nsd-running    #dangan-3d-window,
+body.dangan-trial-active.dangan-mpd-active     #dangan-3d-window,
+body.dangan-trial-active.dangan-rs-active      #dangan-3d-window {
+    display: none !important;
+}
+
+/* Counter Voice (Controls Panel): the chosen clip's name under the row. */
+body.dangan-trial-active .dgn-fx-counter-voice-name {
+    color: var(--dgn-neon-soft);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-align: right;
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+body.dangan-trial-active .dgn-fx-seating-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+    box-shadow: none;
 }

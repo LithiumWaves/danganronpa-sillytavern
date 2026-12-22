@@ -104,6 +104,8 @@
     pointer-events: none;
     z-index: 50;
 }
+/* Controls Panel → "Debate Blue Tint" off (the earlier games have none). */
+body.dangan-nsd-no-tint #dangan-nonstop-debate-overlay:not(.mpd-active)::after { display: none; }
 
 #dangan-trial-reticle {
     position: absolute;
@@ -645,6 +647,8 @@ body.dangan-nsd-lie-armed .dangan-tb-bar-bg {
  * picks up the active trial theme's hue-shift. */
 #dangan-scrum-win-notif.dangan-trial-notification.rebuttal-active,
 #dangan-mindmine-win-notif.dangan-trial-notification.rebuttal-active,
+#dangan-logicdive-win-notif.dangan-trial-notification.rebuttal-active,
+#dangan-psychetaxi-win-notif.dangan-trial-notification.rebuttal-active,
 #dangan-trial-rebuttal-notif.dangan-trial-notification.rebuttal-active {
     background: transparent !important;
     border: none !important;
@@ -658,11 +662,15 @@ body.dangan-nsd-lie-armed .dangan-tb-bar-bg {
 /* Render the Mind Mine completion panel below the Trial Panel (which sits
  * at the default .dangan-trial-notification z-index: 9998) so the trial
  * goal/suspects remain readable. */
-#dangan-mindmine-win-notif.dangan-trial-notification {
+#dangan-mindmine-win-notif.dangan-trial-notification,
+#dangan-logicdive-win-notif.dangan-trial-notification,
+#dangan-psychetaxi-win-notif.dangan-trial-notification {
     z-index: 9990;
 }
 #dangan-scrum-win-notif.dangan-trial-notification.rebuttal-active::before,
 #dangan-mindmine-win-notif.dangan-trial-notification.rebuttal-active::before,
+#dangan-logicdive-win-notif.dangan-trial-notification.rebuttal-active::before,
+#dangan-psychetaxi-win-notif.dangan-trial-notification.rebuttal-active::before,
 #dangan-trial-rebuttal-notif.dangan-trial-notification.rebuttal-active::before {
     content: "";
     position: absolute;
@@ -676,6 +684,8 @@ body.dangan-nsd-lie-armed .dangan-tb-bar-bg {
 }
 #dangan-scrum-win-notif .rebuttal-header,
 #dangan-mindmine-win-notif .rebuttal-header,
+#dangan-logicdive-win-notif .rebuttal-header,
+#dangan-psychetaxi-win-notif .rebuttal-header,
 #dangan-trial-rebuttal-notif .rebuttal-header {
     font-family: "Quickend", "Boldonse", "Orbitron", "Rajdhani", monospace;
 }
@@ -906,6 +916,75 @@ body.dangan-nsd-lie-armed .dangan-tb-bar-bg {
     cursor: none;
 }
 
+/* ── V3 statement layout (vfx/nsdStatementLayout.js) ─────────────────────
+   Mixed word sizes, stacked / tilted / vertical lines, white fill with a
+   hard navy outline instead of the old white glow.                        */
+.dangan-statement-single.nsd-v3 {
+    font-size: 46px;
+    filter: none;
+    text-shadow:
+        2px 0 0 #0b1238, -2px 0 0 #0b1238, 0 2px 0 #0b1238, 0 -2px 0 #0b1238,
+        2px 2px 0 #0b1238, -2px 2px 0 #0b1238, 2px -2px 0 #0b1238, -2px -2px 0 #0b1238,
+        0 6px 14px rgba(0, 0, 30, 0.55);
+}
+
+.nsd-v3 .nsd-stmt-inner {
+    display: inline-block;
+    transform-origin: center center;
+}
+
+.nsd-v3 .nsd-line {
+    display: block;
+    white-space: nowrap;
+    line-height: 0.98;
+}
+
+.nsd-v3 .nsd-w {
+    display: inline-block;
+    vertical-align: baseline;
+}
+
+/* Columns of stacked words side by side; each column drops a little. */
+.nsd-v3 .nsd-layout-columns {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 0.3em;
+}
+.nsd-v3 .nsd-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 0.98;
+    white-space: nowrap;
+}
+.nsd-v3 .nsd-col .nsd-w { display: block; }
+
+.nsd-v3 .nsd-w-t0 { font-size: 0.62em; }
+.nsd-v3 .nsd-w-t1 { font-size: 1em; }
+.nsd-v3 .nsd-w-t2 { font-size: 1.55em; letter-spacing: -0.01em; }
+
+/* Gradient-clipped spans can't take an outline text-shadow (it would paint
+   over the gradient), so they get drop-shadow filters instead. */
+.nsd-v3 .dangan-weak-point {
+    text-shadow: none;
+    filter: drop-shadow(0 0 1.5px #3a1500) drop-shadow(0 0 10px rgba(255, 150, 5, 0.75));
+    animation: nsdWeakPulse 1.1s ease-in-out infinite alternate;
+}
+
+.nsd-v3 .dangan-agree-text {
+    text-shadow: none;
+    filter: drop-shadow(0 0 1.5px #002a3a) drop-shadow(0 0 10px rgba(5, 213, 255, 0.7));
+}
+
+@keyframes nsdWeakPulse {
+    from { filter: drop-shadow(0 0 1.5px #3a1500) drop-shadow(0 0 6px rgba(255, 150, 5, 0.55)); }
+    to   { filter: drop-shadow(0 0 1.5px #3a1500) drop-shadow(0 0 16px rgba(255, 170, 20, 0.95)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nsd-v3 .dangan-weak-point { animation: none; }
+}
+
 .dangan-trial-overlay.explanation {
     background: rgba(0, 0, 0, 0.7);
     display: flex;
@@ -1080,6 +1159,45 @@ body.dangan-nsd-shaking { animation: danganNsdScreenShake 80ms steps(2, end) inf
 @keyframes danganNsdTimerBlink {
     0%, 100% { opacity: 1; }
     50%      { opacity: 0.3; }
+}
+
+/* White Noise time (trial/debateTime.js): "+1.5" when the silencer breaks a
+   piece, "−1.5" when a bullet is fired into one. The tag floats up from the
+   digits and the digits flash the same colour. */
+.dangan-nsd-time-pop {
+    position: absolute;
+    left: 77px;
+    bottom: 100%;               /* rises from just above the bar, clear of the digits */
+    z-index: 2;
+    font-family: "Orbitron", "Impact", monospace;
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    pointer-events: none;
+    white-space: nowrap;
+    animation: danganNsdTimePop 0.95s ease-out forwards;
+}
+.dangan-nsd-time-pop.is-gain {
+    color: #7dff9e;
+    text-shadow: 0 0 10px #22e060, 0 0 3px #d6ffe0;
+}
+.dangan-nsd-time-pop.is-loss {
+    color: #ff5a5a;
+    text-shadow: 0 0 10px #ff1a1a, 0 0 3px #ffd0d0;
+}
+@keyframes danganNsdTimePop {
+    0%   { opacity: 0; transform: translateY(10px) scale(0.8); }
+    15%  { opacity: 1; transform: translateY(0) scale(1.15); }
+    100% { opacity: 0; transform: translateY(-30px) scale(1); }
+}
+#dangan-nsd-timer.time-gain { color: #7dff9e; text-shadow: 0 0 14px #22e060, 0 0 4px #d6ffe0; }
+#dangan-nsd-timer.time-loss { color: #ff5a5a; text-shadow: 0 0 14px #ff1a1a, 0 0 4px #ffd0d0; }
+@media (prefers-reduced-motion: reduce) {
+    .dangan-nsd-time-pop { animation: danganNsdTimePopStill 0.95s linear forwards; }
+}
+@keyframes danganNsdTimePopStill {
+    0%, 70% { opacity: 1; }
+    100%    { opacity: 0; }
 }
 
 /* ─── Status bar PNG (sits behind both gauges) ────────────────────────── */
@@ -1488,77 +1606,58 @@ body.dangan-mpd-active #dangan-bullet-intro-cylinder .dangan-cyl-line {
 }
 
 /* ─── White Noise ────────────────────────────── */
-/* Break animation: opacity + transform only — both are compositor
- * properties, so no repaint happens during the 0.32 s.  The bright flash
- * feel is provided by the .flash class added at the same instant in
- * hitWhiteNoise(), which animates color + text-shadow for 0.18 s and ends
- * before the break does.  Avoid animating text-shadow / filter here:
- * either forces per-frame paint or a fresh GPU layer and was the source of
- * jank when multiple breaks overlapped. */
-@keyframes white-noise-break {
-    0%   { opacity: 1; transform: translate(-50%, -50%) scale(1.3); }
-    100% { opacity: 0; transform: translate(-50%, -50%) scale(2.2); }
-}
-
+/* V3: short magenta-red reactions with a thick white outline and a hard
+ * drop shadow, no glow. Position, tilt and pop-in come from JS (transform);
+ * hits change the fill, the break shatters the letters in place. Only
+ * compositor-friendly properties animate. */
 @keyframes white-noise-flash {
-    0%   { color: #ff69b4; text-shadow: 0 0 8px rgba(255, 105, 180, 0.9), 0 0 20px rgba(255, 105, 180, 0.5); }
-    30%  { color: #ffffff; text-shadow: 0 0 20px rgba(255, 0, 255, 1), 0 0 40px rgba(200, 0, 255, 0.9), 0 0 70px rgba(180, 0, 255, 0.7); }
-    100% { color: #ff69b4; text-shadow: 0 0 8px rgba(255, 105, 180, 0.9), 0 0 20px rgba(255, 105, 180, 0.5); }
+    0%   { color: #ffffff; -webkit-text-stroke-color: #ff2a6d; }
+    100% { color: var(--wn-fill); -webkit-text-stroke-color: #ffffff; }
 }
 
 .dangan-white-noise {
+    --wn-fill: #ee1250;
     position: fixed;
     left: 0;
     top: 0;
-    font-family: 'Noto Sans JP', sans-serif;
-    font-size: 32px;
+    font-family: 'Noto Sans JP', 'Arial Black', sans-serif;
+    font-size: calc(30px * var(--wn-scale, 1));
     font-weight: 900;
-    background: linear-gradient(to bottom, #FFE8E8, #F808C0);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    text-shadow:
-        0 0 8px  rgba(248, 8, 192, 0.9),
-        0 0 20px rgba(200, 10, 150, 0.5);
+    letter-spacing: -0.02em;
+    line-height: 1;
+    color: var(--wn-fill);
+    -webkit-text-stroke: 0.24em #ffffff;
+    paint-order: stroke fill;
+    text-shadow: 0.06em 0.1em 0 rgba(30, 0, 18, 0.6);
     pointer-events: none;
     z-index: 2147483645;
     white-space: nowrap;
     user-select: none;
-    transition: text-shadow 0.08s ease;
     will-change: transform, opacity;
 }
 
+/* Under the reticle: outline turns hot pink-yellow so you know it's targeted. */
 .dangan-white-noise.hovered {
-    text-shadow:
-        0 0 12px rgba(255, 105, 180, 1),
-        0 0 28px rgba(255, 105, 180, 0.75),
-        0 0 48px rgba(255, 105, 180, 0.4);
+    -webkit-text-stroke-color: #fff3a8;
+    text-shadow: 0.06em 0.1em 0 rgba(30, 0, 18, 0.75);
 }
 
-.dangan-white-noise.hit-1 {
-    color: #ff1493;
-    text-shadow:
-        0 0 12px rgba(255, 20, 147, 1),
-        0 0 28px rgba(255, 20, 147, 0.7),
-        0 0 50px rgba(255, 20, 147, 0.4);
-}
-
-.dangan-white-noise.hit-2 {
-    color: #ff00ff;
-    text-shadow:
-        0 0 16px rgba(255, 0, 255, 1),
-        0 0 36px rgba(255, 0, 255, 0.85),
-        0 0 64px rgba(255, 0, 255, 0.5);
-}
+.dangan-white-noise.hit-1 { --wn-fill: #ff6f9c; }
+.dangan-white-noise.hit-2 { --wn-fill: #ffd1e1; -webkit-text-stroke-color: #ff2a6d; }
 
 .dangan-white-noise.flash {
-    animation: white-noise-flash 0.18s ease-out forwards;
-    transition: none;
+    animation: white-noise-flash 0.16s ease-out;
 }
 
 .dangan-white-noise.breaking {
     pointer-events: none;
-    animation: white-noise-break 0.32s ease-out forwards;
+    animation: none;
+}
+
+/* No will-change here: it made one composited layer per letter. */
+.dangan-white-noise .dangan-wn-shard {
+    display: inline-block;
+    white-space: pre;
 }
 
 /* ─── NSD truth bullet projectile ────────────── */
@@ -2375,4 +2474,170 @@ body.dangan-mpd-active #dangan-bullet-intro-cylinder .dangan-cyl-line {
 
 .dangan-suspect-refresh-btn:hover {
     color: #00ffff;
+}
+
+/* Counter refute sequence: only the Counter / BREAK banners on screen.
+   (visibility, so it also beats the debug controls' display:flex !important) */
+body.dangan-nsd-refuting .dangan-trial-top-left,
+body.dangan-nsd-refuting .dangan-trial-bottom-left,
+body.dangan-nsd-refuting #dangan-nsd-timer-wrap,
+body.dangan-nsd-refuting #dangan-nsd-status-bar,
+body.dangan-nsd-refuting #dangan-nsd-hearts,
+body.dangan-nsd-refuting #dangan-concentrate-stars,
+body.dangan-nsd-refuting #dangan-xp-popup,
+body.dangan-nsd-refuting #dangan-levelup-popup,
+body.dangan-nsd-refuting #monocoin-toast,
+body.dangan-nsd-refuting #dangan-hud-topright,
+body.dangan-nsd-refuting #trust-debug-controls {
+    visibility: hidden !important;
+}
+
+/* Concentration (slow motion): the scene turns green, as in V3. Only the
+   scene layers are graded (3D room + cast, 2D backdrop/portraits, the
+   statements); the HUD keeps its colours. */
+/* (bg-loop keeps its opacity fade for the Monokuma overlay) */
+body.dangan-trial-active #dangan-gcp-bg-loop {
+    transition: filter 220ms ease, opacity 0.55s ease;
+}
+body.dangan-trial-active #dangan-gcp-bg-loop.dangan-gcp-pan {
+    transition: background-position-x 0.5s ease-in-out, opacity 0.55s ease, filter 220ms ease;
+}
+body.dangan-nsd-concentrating #dangan-gcp-bg-loop,
+body.dangan-nsd-concentrating #dangan-nonstop-debate-overlay .dangan-trial-portrait-stage,
+body.dangan-nsd-concentrating .dangan-floating-statement {
+    filter: sepia(1) hue-rotate(60deg) saturate(2.2) brightness(0.95);
+}
+
+/* Loop-end aside: the player's thought in a V3-style dialogue box. */
+body.dangan-nsd-aside .dangan-trial-top-left,
+body.dangan-nsd-aside .dangan-trial-bottom-left,
+body.dangan-nsd-aside #dangan-nsd-timer-wrap,
+body.dangan-nsd-aside #dangan-nsd-status-bar,
+body.dangan-nsd-aside #dangan-nsd-hearts,
+body.dangan-nsd-aside #dangan-concentrate-stars,
+body.dangan-nsd-aside #dangan-trial-reticle {
+    visibility: hidden !important;
+}
+#dangan-nsd-aside {
+    position: fixed;
+    left: 50%;
+    bottom: 5vh;
+    transform: translateX(-50%);
+    width: min(1000px, 90vw);
+    min-height: 92px;
+    padding: 30px 26px 18px;
+    box-sizing: border-box;
+    z-index: 2147483641;
+    background: linear-gradient(180deg, rgba(14, 6, 40, 0.88), rgba(8, 4, 26, 0.94));
+    border: 1px solid rgba(255, 90, 210, 0.75);
+    box-shadow: 0 0 18px rgba(255, 60, 200, 0.35), inset 0 0 24px rgba(90, 40, 200, 0.25);
+    clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
+    cursor: pointer;
+    animation: nsdAsideIn 220ms ease-out both;
+}
+#dangan-nsd-aside.nsd-aside-out {
+    animation: nsdAsideOut 200ms ease-in both;
+}
+#dangan-nsd-aside .nsd-aside-name {
+    position: absolute;
+    top: 6px;
+    left: 22px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 15px;
+    letter-spacing: 0.08em;
+    color: #3fe0ff;
+    text-shadow: 0 0 6px rgba(63, 224, 255, 0.7);
+}
+#dangan-nsd-aside .nsd-aside-text {
+    font-family: 'Noto Sans', sans-serif;
+    font-size: 19px;
+    line-height: 1.45;
+    color: #7dffa1;
+}
+@keyframes nsdAsideIn { from { opacity: 0; transform: translateX(-50%) translateY(12px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+@keyframes nsdAsideOut { to { opacity: 0; transform: translateX(-50%) translateY(8px); } }
+
+/* 3D debate text: the statement lives in the courtroom canvas; this holder
+   only carries invisible stand-ins over each weak / agree span (moved every
+   frame by trial/nsdText3d.js) so hit-testing keeps working. */
+.dangan-floating-statement.nsd3d-holder {
+    position: fixed;
+    inset: 0;
+    width: auto !important;
+    transform: none !important;
+    pointer-events: none;
+    background: none;
+}
+.nsd3d-holder .nsd3d-proxy {
+    position: fixed;
+    display: block;
+    pointer-events: auto;
+    overflow: hidden;
+    font-size: 1px;
+    color: transparent !important;
+    -webkit-text-fill-color: transparent !important;
+    background: none !important;
+    text-shadow: none !important;
+    filter: none !important;
+    animation: none !important;
+}
+
+/* V-Points: see vpoint.css (vfx/vPointMarker.js). */
+
+
+
+/* Scripted lines during a debate (wrong-shot scene, loop-end aside): the
+   talk-phase text box comes back over the debate, the statements, white
+   noise and reticle step aside, and the Status bar stays up. */
+/* (html + body to outrank trial-aesthetic.css's z-index: 9996 !important,
+   which loads later and kept the box under the debate.) */
+html body.dangan-trial-cutscene.dangan-trial-talk #dangan-vn-overlay {
+    display: flex !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    z-index: 2147483645 !important;
+}
+html body.dangan-trial-cutscene.dangan-trial-talk #dangan-vn-overlay .dangan-vn-frame {
+    pointer-events: auto !important;
+    /* Pinned to the bottom: the input it normally sits on is hidden here. */
+    position: fixed !important;
+    top: auto !important;
+    bottom: 24px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+}
+body.dangan-trial-cutscene .dangan-floating-statement,
+body.dangan-trial-cutscene .dangan-white-noise,
+body.dangan-trial-cutscene #dangan-trial-reticle,
+body.dangan-trial-cutscene .dangan-trial-bottom-left {
+    visibility: hidden !important;
+}
+body.dangan-trial-cutscene:not(.dangan-nsd-aside) #dangan-nsd-status-bar,
+body.dangan-trial-cutscene:not(.dangan-nsd-aside) #dangan-nsd-hearts,
+body.dangan-trial-cutscene:not(.dangan-nsd-aside) #dangan-concentrate-stars {
+    visibility: visible !important;
+}
+/* Above a minigame root (Rebuttal Showdown) too. */
+body.dangan-trial-cutscene #dangan-rs .rs-lines,
+body.dangan-trial-cutscene #dangan-rs .rs-cursor,
+body.dangan-trial-cutscene #dangan-rs svg.rs-aim {
+    visibility: hidden !important;
+}
+
+/* ── Trial keybinds: hide the buttons / hide the typing box ───────────── */
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-trial-context-panel,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-trial-pre-debate-notif,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-3d-window,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan_monopad_button,
+body.dangan-trial-active.dangan-trial-hide-buttons #trust-debug-controls,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-seating-debug,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-hud-topright,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-bgm-panel,
+body.dangan-trial-active.dangan-trial-hide-buttons #dangan-bgm-display,
+body.dangan-trial-active.dangan-trial-hide-buttons #top-bar,
+body.dangan-trial-active.dangan-trial-hide-buttons #top-settings-holder,
+body.dangan-trial-active.dangan-trial-hide-input #send_form,
+body.dangan-trial-active.dangan-trial-hide-input #form_sheld {
+    opacity: 0 !important;
+    pointer-events: none !important;
 }

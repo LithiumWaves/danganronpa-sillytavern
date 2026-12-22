@@ -1,0 +1,459 @@
+/* Class Trial UIs per game, and a tidier trial screen.
+
+   The dialogue box follows the text box style the player picked
+   (<body data-dangan-vn-skin>): Trigger Happy Havoc, Goodbye Despair and
+   Killing Harmony each get their own trial look, built on the shared VN box
+   DOM plus the pieces trial/trialSkin.js adds (#dangan-trial-skin: cut-in
+   portrait, case tab, banners, frame lines). "current" keeps the neon trial
+   look. body.dangan-ts-on is set while a game look is mounted.
+
+   Every trial (all four styles) is also decluttered: the SillyTavern top bar
+   slides away (hover the top edge to bring it back) and the box buttons only
+   show while the box is hovered. */
+
+
+/* ── Decluttering, every style ─────────────────────────────────────────── */
+
+/* SillyTavern's top bar: out of the way, back while the top edge (or the bar
+   itself) is hovered, and while one of its drawers is open (index.js keeps
+   dangan-stbar-peek on then). The hover strip is #dangan-stbar-hotzone. */
+body.dangan-trial-active #dangan-stbar-hotzone {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 8px;
+    z-index: 10000;
+}
+body.dangan-trial-active #top-settings-holder {
+    transition: transform 220ms ease !important;
+}
+body.dangan-trial-active:not(.dangan-stbar-peek) #top-settings-holder {
+    transform: translateY(calc(-100% - 8px)) !important;
+}
+
+/* Line counter: never in a trial. */
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-position {
+    display: none !important;
+}
+
+/* Box buttons float above the box and only show while it's hovered or
+   focused (or after the ☰ MENU toggle on touch screens). */
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame {
+    overflow: visible !important;
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-controls,
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-nav {
+    position: absolute !important;
+    top: auto !important;
+    right: 8px !important;
+    left: auto !important;
+    margin: 0 !important;
+    padding: 0 0 6px !important;
+    display: flex !important;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    width: auto !important;
+    max-width: calc(100% - 16px);
+    z-index: 3;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 160ms ease 300ms, visibility 0s linear 460ms;
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-controls { bottom: 100% !important; }
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-nav { bottom: calc(100% + 34px) !important; }
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-input { display: none !important; }
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-footer {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-progress {
+    position: absolute !important;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px !important;
+    border-radius: 0 !important;
+    z-index: 1;
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame.chrome-open :is(.dangan-vn-controls, .dangan-vn-nav),
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame:not(.chrome-hidden):focus-within :is(.dangan-vn-controls, .dangan-vn-nav) {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 160ms ease, visibility 0s;
+}
+@media (hover: hover) {
+    body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame:not(.chrome-hidden):hover :is(.dangan-vn-controls, .dangan-vn-nav) {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+        transition: opacity 160ms ease, visibility 0s;
+    }
+}
+body.dangan-trial-active #dangan-vn-overlay .dangan-vn-chrome-toggle {
+    display: inline-flex !important;
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    z-index: 3;
+    height: 24px;
+    padding: 0 8px;
+    font-size: 10px;
+    opacity: 0.75;
+}
+@media (hover: hover) and (pointer: fine) {
+    body.dangan-trial-active #dangan-vn-overlay .dangan-vn-frame:not(.chrome-hidden) .dangan-vn-chrome-toggle {
+        display: none !important;
+    }
+}
+
+/* The neon frame (the triangles round the screen) stays at full strength in
+   "current" and V3 — it's their whole flair; the THH / SDR2 looks drop it. */
+body.dangan-trial-active.dangan-ts-on #dangan-trial-frame,
+body.dangan-trial-active.dangan-ts-on #dangan-trial-badge,
+body.dangan-trial-active.dangan-ts-on #dangan-trial-speaker-sticker {
+    display: none !important;
+}
+
+/* The game chrome (and the 2D-cast drift text) steps aside for minigames. */
+body.dangan-trial-active:is(.dangan-minigame-active, .dangan-nsd-running, .dangan-mpd-active, .dangan-rs-active) #dangan-trial-skin {
+    display: none !important;
+}
+
+#dangan-trial-skin {
+    position: fixed;
+    inset: 0;
+    z-index: 9991;
+    pointer-events: none;
+    overflow: hidden;
+}
+body.dangan-ts-nospeaker #dangan-trial-skin .ts-cutin {
+    opacity: 0;
+}
+#dangan-trial-skin .ts-cutin {
+    transition: opacity 160ms ease;
+}
+#dangan-trial-skin .ts-cutin-face img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 0%;
+}
+#dangan-trial-skin .ts-cutin-face img:not([src]) {
+    visibility: hidden;
+}
+
+@keyframes danganTsScroll {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+}
+.dangan-trial-skin .ts-marquee-track {
+    display: flex;
+    width: max-content;
+    white-space: nowrap;
+    animation: danganTsScroll 30s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .dangan-trial-skin .ts-marquee-track {
+        animation: none;
+    }
+}
+
+
+/* ── Shared box base for the game styles ────────────────────────────────── */
+/* Full-width bars along the bottom, sitting on the typing bar (THH, SDR2,
+   and V3, which otherwise keeps the default trial chrome). */
+
+body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #dangan-vn-overlay .dangan-vn-frame,
+body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #dangan-vn-overlay .dangan-vn-frame.dangan-vn-custom-pos {
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    transform: none !important;
+    bottom: var(--dgn-input-height, 44px) !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    animation: none !important;
+    clip-path: none !important;
+}
+body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #dangan-vn-overlay .dangan-vn-header {
+    margin: 0 !important;
+    position: relative;
+}
+body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #dangan-vn-overlay .dangan-vn-nameplate {
+    display: block !important;
+    position: static !important;
+    animation: none !important;
+    filter: none !important;
+    text-shadow: none !important;
+    background: none !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    text-transform: none !important;
+}
+body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #dangan-vn-overlay .dangan-vn-text-wrap {
+    margin: 0 !important;
+    overflow-y: auto;
+    max-height: none !important;
+}
+body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #dangan-vn-overlay .dangan-vn-text {
+    min-height: 0 !important;
+    padding-top: 0 !important;
+    color: #fff;
+}
+body.dangan-trial-active:is(.dangan-ts-on, [data-dangan-vn-skin="v3"]) #dangan-vn-overlay .dangan-vn-advance {
+    display: none !important;
+}
+/* Typing bar: the same docked bar as daily life (styles/systems/vn/skins.css
+   applies in trials too). Classic gets the trial theme's colours so it
+   matches the neon box above it; THH's box is full width in trials, so its
+   bar drops the curved corner that finishes the daily-life box. */
+body.dangan-trial-active[data-dangan-vn-skin="current"] .dangan-vn-compose-docked {
+    --SmartThemeBlurTintColor: var(--dgn-panel-bg);
+    --SmartThemeBorderColor: var(--dgn-panel-border);
+    --SmartThemeBodyColor: #f5e6f8;
+    --dangan-nameplate-glow-rgb: var(--dgn-neon-rgb);
+    border-color: var(--dgn-panel-border) !important;
+}
+body.dangan-trial-active[data-dangan-vn-skin="current"] .dangan-vn-compose-docked :is(#send_textarea, textarea, .send_textarea) {
+    border-color: rgba(var(--dgn-neon-rgb), 0.45) !important;
+}
+body.dangan-trial-active[data-dangan-vn-skin="thh"] .dangan-vn-compose-docked {
+    border-radius: 0 !important;
+}
+
+
+/* ── Trigger Happy Havoc ────────────────────────────────────────────────── */
+/* Measured from the game at 1280×720: a full-height cut-in panel (red, with
+   the orange "CASE 01" band curving over its top corner; Monokuma's on the
+   right), two thin black arcs over the scene with "THE FIRST MURDER CASE"
+   between them, a tall grey name bar with black edges, and a translucent
+   dark text box with big white text. */
+
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] {
+    --ts-thh-name-h: 8.2vh;
+    --ts-thh-text-h: max(118px, calc(26vh - var(--dgn-input-height, 44px)));
+    --ts-thh-inset: 3vw;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-header {
+    height: var(--ts-thh-name-h);
+    box-sizing: border-box;
+    display: flex !important;
+    align-items: center;
+    justify-content: flex-start !important;
+    padding: 0 24px 0 calc(var(--ts-thh-inset) + 12px) !important;
+    background: linear-gradient(180deg, #e6e6e6 0%, #d5d5d5 62%, #8a8a8a 63%, #6e6e6e 100%);
+    background-size: 100% 100%;
+    border-top: 3px solid #121212;
+    border-bottom: 3px solid #121212;
+}
+body.dangan-trial-active.dangan-ts-on.dangan-ts-right[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-header {
+    justify-content: flex-end !important;
+    padding: 0 calc(var(--ts-thh-inset) + 12px) 0 24px !important;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-nameplate {
+    margin-top: -0.9vh;
+    font: 800 3.9vh/1 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
+    letter-spacing: 0.01em !important;
+    color: #1b1b1b !important;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-text-wrap {
+    height: var(--ts-thh-text-h);
+    box-sizing: border-box;
+    padding: 2.4vh 6vw 1.6vh 3.8vw !important;
+    background: rgba(40, 40, 42, 0.74);
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-text {
+    font: 700 clamp(15px, 4.3vh, 36px)/1.62 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
+    letter-spacing: 0.005em;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+#dangan-trial-skin.ts-thh .ts-arcs {
+    position: absolute;
+    inset: 0;
+}
+#dangan-trial-skin.ts-thh .ts-arcs svg {
+    width: 100%;
+    height: 100%;
+}
+#dangan-trial-skin.ts-thh .ts-thh-arc {
+    fill: none;
+    stroke: #111;
+    stroke-width: 3px;
+    vector-effect: non-scaling-stroke;
+}
+#dangan-trial-skin.ts-thh .ts-thh-wm {
+    font: 800 54px "M PLUS Rounded 1c", "Noto Sans", sans-serif;
+    letter-spacing: 4px;
+    fill: rgba(255, 255, 255, 0.3);
+}
+#dangan-trial-skin.ts-thh .ts-cutin {
+    position: absolute;
+    top: 0;
+    left: var(--ts-thh-inset, 3vw);
+    height: calc(100vh - var(--dgn-input-height, 44px) - var(--ts-thh-name-h, 8.2vh) - var(--ts-thh-text-h, 140px));
+    aspect-ratio: 210 / 465;
+}
+body.dangan-ts-right #dangan-trial-skin.ts-thh .ts-cutin {
+    left: auto;
+    right: var(--ts-thh-inset, 3vw);
+}
+#dangan-trial-skin.ts-thh .ts-cutin svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+#dangan-trial-skin.ts-thh .ts-thh-case {
+    font: 800 34px "M PLUS Rounded 1c", "Noto Sans", sans-serif;
+    letter-spacing: 1.5px;
+    fill: #fff;
+}
+
+
+/* ── Goodbye Despair ────────────────────────────────────────────────────── */
+/* "CASE | 01" tab, a square cut-in on red speed-stripes, the hollow
+   "CLASS TRIAL" banner scrolling along the top, a red→orange name bar with
+   cream and pink lines under it, and a checkered text area. */
+
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] {
+    --ts-sdr2-name-h: 42px;
+    --ts-sdr2-text-h: 140px;
+    --ts-sdr2-cutin-w: clamp(150px, 18vw, 245px);
+    --ts-sdr2-tab-h: 54px;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-overlay .dangan-vn-header {
+    height: var(--ts-sdr2-name-h);
+    display: flex !important;
+    align-items: center;
+    padding: 0 0 0 24px !important;
+    margin-bottom: 10px !important;
+    background: linear-gradient(90deg, #b5101b 0%, #e2431e 48%, rgba(226, 67, 30, 0.6) 66%, rgba(226, 67, 30, 0) 80%);
+    box-shadow: 0 4px 0 #efe7d2, 0 10px 0 #ff2f80;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-overlay .dangan-vn-nameplate {
+    font: 800 24px/1 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
+    letter-spacing: 0.05em !important;
+    color: #fff !important;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-overlay .dangan-vn-text-wrap {
+    height: var(--ts-sdr2-text-h);
+    padding: 16px 5vw 14px 4vw !important;
+    background-color: rgba(14, 10, 16, 0.9);
+    background-image: repeating-conic-gradient(rgba(255, 255, 255, 0.045) 0 25%, transparent 0 50%);
+    background-size: 128px 128px;
+}
+body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] #dangan-vn-overlay .dangan-vn-text {
+    font: 700 clamp(15px, 1.65vw, 24px)/1.5 "M PLUS Rounded 1c", "Noto Sans", sans-serif !important;
+}
+
+#dangan-trial-skin.ts-sdr2 .ts-case-tab {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--ts-sdr2-cutin-w, 220px);
+    height: var(--ts-sdr2-tab-h, 54px);
+    display: flex;
+    align-items: stretch;
+    font: 900 clamp(22px, 2.4vw, 34px)/1 "Orbitron", "Rajdhani", sans-serif;
+    letter-spacing: 0.06em;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+}
+#dangan-trial-skin.ts-sdr2 .ts-case-word {
+    flex: 1.5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(180deg, #4a4a4a, #2e2e2e);
+    color: #f4f4f4;
+    clip-path: polygon(0 0, 100% 0, 84% 100%, 0 100%);
+    margin-right: -14px;
+}
+#dangan-trial-skin.ts-sdr2 .ts-case-num {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #141414;
+    color: #ff2b2b;
+    text-shadow: 0 0 8px rgba(255, 40, 40, 0.45);
+}
+#dangan-trial-skin.ts-sdr2 .ts-marquee {
+    position: absolute;
+    top: 0;
+    left: var(--ts-sdr2-cutin-w, 220px);
+    right: 0;
+    height: var(--ts-sdr2-tab-h, 54px);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+}
+#dangan-trial-skin.ts-sdr2 .ts-marquee-track {
+    font: 900 clamp(32px, 3.6vw, 50px)/1 "Orbitron", "Rajdhani", sans-serif;
+    letter-spacing: 0.04em;
+    color: rgba(255, 255, 255, 0.08);
+    -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.62);
+    animation-duration: 34s;
+}
+#dangan-trial-skin.ts-sdr2 .ts-cutin {
+    position: absolute;
+    left: 0;
+    top: var(--ts-sdr2-tab-h, 54px);
+    width: var(--ts-sdr2-cutin-w, 220px);
+    bottom: calc(var(--dgn-input-height, 44px) + var(--ts-sdr2-name-h, 42px) + 10px + var(--ts-sdr2-text-h, 140px));
+    max-height: calc(var(--ts-sdr2-cutin-w, 220px) * 1.9);
+}
+#dangan-trial-skin.ts-sdr2 .ts-cutin-face {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: repeating-linear-gradient(118deg, #c00f1a 0 15px, #e6242b 15px 30px);
+    box-shadow: inset 0 0 0 4px #fff, 0 0 0 3px #141414;
+}
+
+
+/* ── Killing Harmony ────────────────────────────────────────────────────── */
+/* The default trial chrome (neon frame, crescent chapter badge, speaker
+   sticker with the name) already is V3's, so V3 keeps it and only swaps the
+   dialogue box: a dark strip along the bottom with a neon top edge and big
+   white text, starting past the speaker sticker. */
+
+body.dangan-trial-active[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn-header {
+    display: none !important;
+}
+body.dangan-trial-active[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn-text-wrap {
+    height: max(118px, calc(24vh - var(--dgn-input-height, 44px)));
+    box-sizing: border-box;
+    padding: 2.6vh 5vw 1.6vh min(330px, 26vw) !important;
+    /* Translucent so the frame's triangles show through it, as in the game,
+       while the text stays crisp on top. */
+    background: linear-gradient(0deg, rgba(4, 2, 14, 0.72), rgba(14, 4, 30, 0.5));
+    border-top: 2px solid var(--dgn-neon, #ef4dff);
+    box-shadow: 0 -2px 14px rgba(var(--dgn-neon-rgb, 239, 77, 255), 0.55);
+}
+body.dangan-trial-active[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn-text {
+    font: 500 clamp(16px, 3.9vh, 32px)/1.5 "Noto Sans", sans-serif !important;
+    letter-spacing: 0.01em;
+}
+
+
+/* ── Phones: smaller bars and cut-ins ───────────────────────────────────── */
+@media (max-width: 700px) {
+    body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] { --ts-thh-name-h: 44px; --ts-thh-text-h: 120px; --ts-thh-inset: 8px; }
+    body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="thh"] #dangan-vn-overlay .dangan-vn-nameplate { font-size: 18px !important; }
+    #dangan-trial-skin.ts-thh .ts-cutin { height: 40vh; }
+    body.dangan-trial-active.dangan-ts-on[data-dangan-vn-skin="sdr2"] { --ts-sdr2-text-h: 116px; --ts-sdr2-cutin-w: 112px; --ts-sdr2-tab-h: 40px; }
+    body.dangan-trial-active[data-dangan-vn-skin="v3"] #dangan-vn-overlay .dangan-vn-text-wrap { padding-left: 16px !important; }
+}

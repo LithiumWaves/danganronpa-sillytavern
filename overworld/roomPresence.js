@@ -217,3 +217,31 @@ export function isPresenceExtensionPresent() {
     } catch { /* ignore */ }
     return false;
 }
+
+/**
+ * Who can hear a conversation in 3D: the listener's own target always, plus
+ * anyone standing within `radius` of the listener (flat distance) that
+ * `canHear(key)` allows (line of sight: not behind a wall).
+ *
+ * @param {object} opts
+ * @param {[number, number]} opts.from         listener position [x, z]
+ * @param {{key: string, pos: [number, number]}[]} opts.actors
+ * @param {string} opts.target                 who you are talking to
+ * @param {number} opts.radius                 in the same units as positions
+ * @param {(key: string) => boolean} [opts.canHear]
+ * @returns {string[]} keys, the target first, then nearest first
+ */
+export function keysWithinEarshot({ from, actors = [], target, radius, canHear = () => true } = {}) {
+    const out = [];
+    if (target) out.push(target);
+    if (!Array.isArray(from) || !(radius > 0)) return out;
+    const near = [];
+    for (const a of actors) {
+        if (!a || a.key === target || !Array.isArray(a.pos)) continue;
+        const d = Math.hypot(a.pos[0] - from[0], a.pos[1] - from[1]);
+        if (d <= radius && canHear(a.key)) near.push({ key: a.key, d });
+    }
+    near.sort((x, y) => x.d - y.d);
+    for (const n of near) if (!out.includes(n.key)) out.push(n.key);
+    return out;
+}

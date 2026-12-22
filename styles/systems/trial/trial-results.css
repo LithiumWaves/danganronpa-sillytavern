@@ -1,0 +1,513 @@
+/* Phase N: the trial results screen (vfx/trialResults.js), after V3's "Rank"
+   screen. Laid out on a 1280×720 stage (1 design px = var(--px)) measured
+   from the game's frames; a 720×1280 stage on portrait phones. */
+
+#dangan-trial-results {
+    --dtr-cyan: #2cc3ff;
+    --dtr-cyan-soft: rgba(44, 195, 255, 0.35);
+    --dtr-navy: rgba(2, 8, 22, 0.88);
+    --dtr-cream: #f4e4b4;
+    --dtr-row-h: 54.25;
+    position: fixed;
+    inset: 0;
+    z-index: 2147483640;
+    background: #000;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity 300ms ease;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+}
+#dangan-trial-results.dtr--in { opacity: 1; }
+#dangan-trial-results.dtr--gone { background: transparent; transition: opacity var(--dtr-gone-ms, 700ms) ease; opacity: 0; }
+#dangan-trial-results.dtr--gone .dtr-bg,
+#dangan-trial-results.dtr--gone .dtr-stage { visibility: hidden; }
+
+/* ── Backdrop: the courtroom, blurred and tinted, with neon streaks ─────── */
+.dtr-bg, .dtr-bg > div { position: absolute; inset: 0; }
+.dtr-bg-img {
+    background: var(--dtr-bg, none) center / cover no-repeat, radial-gradient(120% 90% at 70% 30%, #1c2a55 0%, #060a1a 70%);
+    filter: blur(5px) brightness(0.42) saturate(1.25);
+    transform: scale(1.06);
+}
+.dtr-bg-streaks {
+    background:
+        repeating-linear-gradient(-6deg, transparent 0 46px, rgba(90, 170, 255, 0.10) 46px 48px, transparent 48px 90px),
+        repeating-linear-gradient(0deg, transparent 0 22px, rgba(140, 200, 255, 0.05) 22px 23px),
+        linear-gradient(180deg, rgba(4, 10, 30, 0.25), rgba(4, 12, 40, 0.55));
+}
+.dtr-bg > .dtr-bg-band {
+    top: auto;
+    height: 12%;
+    background:
+        repeating-linear-gradient(-28deg, transparent 0 30px, rgba(130, 200, 255, 0.18) 30px 34px),
+        linear-gradient(172deg, #0a1b55 0%, #0f3fe0 45%, #0a2ca6 100%);
+    box-shadow: 0 -8px 30px rgba(20, 90, 255, 0.45);
+}
+
+/* ── Stage ───────────────────────────────────────────────────────────── */
+.dtr-stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: min(100vw, 177.78vh);
+    aspect-ratio: 16 / 9;
+    transform: translate(-50%, -50%);
+    container-type: inline-size;
+}
+.dtr-canvas {
+    --px: calc(100cqw / 1280);
+    position: absolute;
+    inset: 0;
+    font-family: "Noto Sans", sans-serif;
+    color: #fff;
+}
+
+/* Header strip */
+.dtr-header {
+    position: absolute;
+    left: 0; right: 0;
+    top: calc(32 * var(--px));
+    height: calc(43 * var(--px));
+    border-top: calc(2 * var(--px)) solid var(--dtr-cyan);
+    border-bottom: calc(2 * var(--px)) solid var(--dtr-cyan);
+    background: linear-gradient(90deg, rgba(2, 10, 26, 0.9), rgba(2, 10, 26, 0.55));
+    box-shadow: 0 0 calc(10 * var(--px)) rgba(44, 195, 255, 0.35);
+    opacity: 0;
+    transform: translateX(-6%);
+    transition: opacity 400ms ease, transform 400ms cubic-bezier(.2, .8, .2, 1);
+}
+.dtr-case {
+    position: absolute;
+    left: calc(68 * var(--px));
+    top: 50%;
+    transform: translateY(-50%);
+    font-family: "Cormorant SC", "Cardo", Georgia, serif;
+    font-weight: 600;
+    font-size: calc(27 * var(--px));
+    letter-spacing: calc(1.5 * var(--px));
+    color: #eaf6ff;
+    text-shadow: 0 0 calc(6 * var(--px)) rgba(44, 195, 255, 0.8);
+}
+.dtr-rank-title {
+    position: absolute;
+    right: calc(72 * var(--px));
+    top: 50%;
+    transform: translateY(-45%);
+    font-family: "Cardo", Georgia, serif;
+    font-size: calc(25 * var(--px));
+    letter-spacing: calc(7 * var(--px));
+    color: rgba(170, 220, 240, 0.75);
+}
+.dtr-divider {
+    position: absolute;
+    left: calc(549 * var(--px));
+    top: 0;
+    height: calc(636 * var(--px));
+    width: calc(2 * var(--px));
+    background: var(--dtr-cyan);
+    box-shadow: 0 0 calc(8 * var(--px)) var(--dtr-cyan);
+    opacity: 0;
+    transition: opacity 400ms ease;
+}
+
+/* ── Left: the list and the MISS/Retry box ───────────────────────────── */
+.dtr-left {
+    position: absolute;
+    left: calc(64 * var(--px));
+    top: calc(86 * var(--px));
+    width: calc(480 * var(--px));
+    opacity: 0;
+    transform: translateX(-40%);
+    transition: opacity 400ms ease, transform 400ms cubic-bezier(.2, .8, .2, 1);
+}
+.dtr-list {
+    position: relative;
+    height: calc(var(--dtr-row-h) * 8 * var(--px));
+    border: calc(2 * var(--px)) solid var(--dtr-cyan);
+    box-shadow: 0 0 calc(10 * var(--px)) rgba(44, 195, 255, 0.5), inset 0 0 calc(12 * var(--px)) rgba(44, 195, 255, 0.15);
+    background: var(--dtr-navy);
+    overflow: hidden;
+}
+.dtr-rows {
+    transform: translateY(calc(var(--dtr-offset, 0) * var(--dtr-row-h) * -1 * var(--px)));
+    transition: transform 160ms ease-out;
+}
+.dtr-row {
+    position: relative;
+    height: calc(var(--dtr-row-h) * var(--px));
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    border-bottom: calc(1 * var(--px)) solid rgba(10, 40, 70, 0.9);
+    cursor: pointer;
+}
+.dtr-row-tab {
+    flex: 0 0 auto;
+    align-self: stretch;
+    width: calc(62 * var(--px));
+    background: linear-gradient(180deg, #2bb6ec, #1a95d2);
+    box-shadow: inset calc(-2 * var(--px)) 0 0 rgba(0, 40, 80, 0.4);
+}
+.dtr-row-num {
+    width: calc(72 * var(--px));
+    text-align: center;
+    font-family: "Cormorant SC", "Cardo", Georgia, serif;
+    font-weight: 600;
+    font-size: calc(20 * var(--px));
+    letter-spacing: calc(4 * var(--px));
+    color: #d6f1ff;
+}
+.dtr-row-icon {
+    width: calc(64 * var(--px));
+    height: calc(50 * var(--px));
+    display: flex;
+}
+.dtr-row-icon svg { width: 100%; height: 100%; overflow: visible; }
+.dtr-row-score {
+    flex: 1 1 auto;
+    text-align: right;
+    padding-right: calc(22 * var(--px));
+    font-family: "Rajdhani", "Barlow Condensed", sans-serif;
+    font-weight: 600;
+    font-size: calc(37 * var(--px));
+    letter-spacing: calc(5 * var(--px));
+    color: var(--dtr-cream);
+    text-shadow: 0 calc(2 * var(--px)) calc(2 * var(--px)) rgba(0, 0, 0, 0.8);
+    font-variant-numeric: tabular-nums;
+}
+.dtr-row-medal {
+    width: calc(52 * var(--px));
+    height: calc(52 * var(--px));
+    margin-right: calc(28 * var(--px));
+    display: flex;
+}
+.dtr-row-medal svg, .dtr-d-medal svg { width: 100%; height: 100%; }
+.dtr-row--on {
+    background: linear-gradient(90deg, rgba(48, 178, 236, 0.95) 0%, rgba(26, 128, 196, 0.92) 55%, rgba(18, 96, 160, 0.9) 100%);
+    box-shadow: inset 0 0 calc(10 * var(--px)) rgba(170, 240, 255, 0.55);
+}
+.dtr-row--on .dtr-row-tab { background: linear-gradient(180deg, #7ff0ff, #3fd6ff); }
+.dtr-row--on .dtr-row-num { color: #eafcff; opacity: 0.75; }
+.dtr-row--on .dtr-row-score { color: #f4fbff; }
+.dtr-empty {
+    padding: calc(30 * var(--px));
+    color: #9bd6f0;
+    font-size: calc(22 * var(--px));
+}
+.dtr-scroll {
+    position: absolute;
+    right: calc(6 * var(--px));
+    top: calc(6 * var(--px));
+    bottom: calc(6 * var(--px));
+    width: calc(3 * var(--px));
+    background: rgba(44, 195, 255, 0.22);
+}
+.dtr-scroll-thumb {
+    position: absolute;
+    left: 0; right: 0;
+    height: calc(var(--dtr-thumb, 1) * 100%);
+    top: calc(var(--dtr-thumb-pos, 0) * (100% - var(--dtr-thumb, 1) * 100%));
+    background: var(--dtr-cyan);
+    box-shadow: 0 0 calc(5 * var(--px)) var(--dtr-cyan);
+    transition: top 160ms ease-out;
+}
+.dtr-summary {
+    margin-top: calc(10 * var(--px));
+    height: calc(102 * var(--px));
+    box-sizing: border-box;
+    border: calc(2 * var(--px)) solid var(--dtr-cyan);
+    box-shadow: 0 0 calc(10 * var(--px)) rgba(44, 195, 255, 0.5);
+    background: var(--dtr-navy);
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-content: center;
+    row-gap: calc(4 * var(--px));
+    padding: 0 calc(40 * var(--px)) 0 calc(42 * var(--px));
+}
+.dtr-sum-label {
+    font-family: "Cardo", Georgia, serif;
+    font-weight: 400;
+    font-size: calc(25 * var(--px));
+    letter-spacing: calc(2.5 * var(--px));
+    color: #6fd0ff;
+}
+.dtr-sum-val {
+    text-align: right;
+    font-family: "Rajdhani", "Barlow Condensed", sans-serif;
+    font-weight: 700;
+    font-style: italic;
+    font-size: calc(33 * var(--px));
+    letter-spacing: calc(1.5 * var(--px));
+    line-height: 1;
+    color: #fbf2cf;
+    transform: skewX(-6deg);
+    -webkit-text-stroke: calc(1 * var(--px)) #2b220a;
+    text-shadow: 0 calc(2 * var(--px)) 0 rgba(0, 0, 0, 0.8);
+}
+
+/* ── Right: the certificate and the Details panel ───────────────────── */
+.dtr-right {
+    position: absolute;
+    left: calc(552 * var(--px));
+    top: calc(77 * var(--px));
+    right: 0;
+    height: calc(556 * var(--px));
+    overflow: hidden;
+    opacity: 0;
+    transform: translateX(-12%);
+    transition: opacity 450ms ease 80ms, transform 450ms cubic-bezier(.2, .8, .2, 1) 80ms;
+}
+.dtr-cert {
+    position: absolute;
+    left: calc(108 * var(--px));
+    top: calc(18 * var(--px));
+    width: calc(600 * var(--px));
+    height: calc(860 * var(--px));
+    transform-origin: 0 0;
+    transform: rotate(12.3deg);
+    background:
+        radial-gradient(120% 80% at 50% 30%, rgba(255, 255, 255, 0.55), transparent 70%),
+        linear-gradient(160deg, #f8f2df 0%, #efe6cc 55%, #e5dabc 100%);
+    box-shadow: 0 calc(10 * var(--px)) calc(40 * var(--px)) rgba(0, 0, 0, 0.6);
+    color: #1f2a33;
+    transition: opacity 260ms ease, filter 260ms ease;
+}
+.dtr-cert-frame { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dtr-cert > div { position: absolute; left: 0; right: 0; text-align: center; }
+.dtr-cert-title {
+    top: calc(125 * var(--px));
+    font-family: "Marcellus", "Cardo", Georgia, serif;
+    font-size: calc(54 * var(--px));
+    letter-spacing: calc(1.5 * var(--px));
+    color: #1d2a33;
+    left: calc(20 * var(--px)) !important;
+}
+.dtr-cert-sub {
+    top: calc(202 * var(--px));
+    font-family: "Marcellus", "Cardo", Georgia, serif;
+    font-size: calc(31 * var(--px));
+    letter-spacing: calc(2.5 * var(--px));
+    color: #24313b;
+}
+.dtr-cert-sign {
+    top: calc(262 * var(--px));
+    left: calc(90 * var(--px)) !important;
+    font-family: "Kaushan Script", "Gochi Hand", cursive;
+    font-size: calc(30 * var(--px));
+    color: #111820;
+    transform: rotate(-2deg);
+}
+.dtr-cert-lines {
+    top: calc(330 * var(--px));
+    left: calc(108 * var(--px)) !important;
+    right: calc(92 * var(--px)) !important;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    row-gap: calc(8 * var(--px));
+    text-align: left !important;
+    font-family: "Marcellus", "Cardo", Georgia, serif;
+    font-size: calc(28 * var(--px));
+    color: #2b3440;
+}
+.dtr-cert-lines > span:nth-child(even) {
+    text-align: right;
+    letter-spacing: calc(3 * var(--px));
+    font-variant-numeric: tabular-nums;
+}
+.dtr-cert-congrats {
+    top: calc(462 * var(--px));
+    left: calc(92 * var(--px)) !important;
+    right: calc(80 * var(--px)) !important;
+    text-align: left !important;
+    font-family: "Marcellus", "Cardo", Georgia, serif;
+    font-size: calc(26 * var(--px));
+    line-height: 1.1;
+    color: #2b3440;
+}
+.dtr-stamp {
+    left: calc(35 * var(--px)) !important;
+    top: calc(55 * var(--px));
+    width: calc(152 * var(--px));
+    height: calc(152 * var(--px));
+    right: auto !important;
+    transform: rotate(-3deg) scale(3);
+    opacity: 0;
+    mix-blend-mode: multiply;
+    pointer-events: none;
+}
+.dtr-stamp svg { width: 100%; height: 100%; }
+.dtr--stamped .dtr-stamp { animation: dtr-stamp-slam 420ms cubic-bezier(.3, .0, .4, 1) forwards; }
+.dtr--stamped .dtr-cert { animation: dtr-cert-thud 300ms ease-out 230ms; }
+@keyframes dtr-stamp-slam {
+    0%   { transform: rotate(-9deg) scale(3);    opacity: 0; }
+    55%  { transform: rotate(-3deg) scale(0.93); opacity: 0.95; }
+    78%  { transform: rotate(-3deg) scale(1.04); opacity: 0.9; }
+    100% { transform: rotate(-3deg) scale(1);    opacity: 0.88; }
+}
+@keyframes dtr-cert-thud {
+    0%, 100% { transform: rotate(12.3deg) translate(0, 0); }
+    30% { transform: rotate(12.3deg) translate(calc(-3 * var(--px)), calc(4 * var(--px))); }
+    60% { transform: rotate(12.3deg) translate(calc(2 * var(--px)), calc(-2 * var(--px))); }
+}
+
+.dtr-details {
+    position: absolute;
+    left: calc(28 * var(--px));
+    width: calc(625 * var(--px));
+    top: calc(132 * var(--px));
+    opacity: 0;
+    transition: opacity 220ms ease;
+    pointer-events: none;
+    font-family: "Noto Sans", sans-serif;
+    color: #fff;
+    text-shadow: 0 calc(2 * var(--px)) calc(3 * var(--px)) rgba(0, 0, 0, 0.8);
+}
+.dtr--details .dtr-details { opacity: 1; }
+.dtr--details .dtr-cert { opacity: 0.3; filter: brightness(0.55) saturate(0.6); }
+.dtr--details .dtr-right::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 0;
+}
+.dtr-details > * { position: relative; }
+.dtr-d-head {
+    display: flex;
+    align-items: center;
+    height: calc(52 * var(--px));
+}
+.dtr-d-num {
+    width: calc(80 * var(--px));
+    padding-left: calc(26 * var(--px));
+    font-family: "Cormorant SC", "Cardo", Georgia, serif;
+    font-weight: 600;
+    font-size: calc(20 * var(--px));
+    letter-spacing: calc(4 * var(--px));
+    color: #6fd0ff;
+}
+.dtr-d-name { flex: 1; text-align: center; font-size: calc(33 * var(--px)); }
+.dtr-d-medal { width: calc(52 * var(--px)); height: calc(52 * var(--px)); display: flex; margin-right: calc(4 * var(--px)); }
+.dtr-d-rule {
+    height: calc(2 * var(--px));
+    margin: calc(10 * var(--px)) 0;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.55));
+}
+.dtr-d-grid {
+    display: grid;
+    grid-template-columns: 1fr calc(170 * var(--px)) calc(110 * var(--px));
+    row-gap: calc(4 * var(--px));
+    font-size: calc(29 * var(--px));
+    line-height: 1.25;
+}
+.dtr-d-grid--two { grid-template-columns: 1fr auto; }
+.dtr-d-r { text-align: right; white-space: nowrap; }
+.dtr-d-total { text-align: right; font-size: calc(30 * var(--px)); }
+
+/* ── Footer ──────────────────────────────────────────────────────────── */
+.dtr-footer {
+    position: absolute;
+    left: 0; right: 0;
+    top: calc(636 * var(--px));
+    height: calc(54 * var(--px));
+    border-top: calc(2 * var(--px)) solid var(--dtr-cyan);
+    background: linear-gradient(90deg, rgba(0, 6, 18, 0.55), rgba(0, 6, 18, 0.85) 60%);
+    opacity: 0;
+    transition: opacity 400ms ease;
+}
+.dtr-prompts {
+    position: absolute;
+    right: calc(104 * var(--px));
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    gap: calc(22 * var(--px));
+    opacity: 0;
+    transition: opacity 250ms ease;
+}
+.dtr--ready .dtr-prompts { opacity: 1; }
+.dtr-btn {
+    all: unset;
+    display: inline-flex;
+    align-items: center;
+    gap: calc(4 * var(--px));
+    font-family: "Noto Sans", sans-serif;
+    font-size: calc(26 * var(--px));
+    color: #fff;
+    cursor: pointer;
+}
+.dtr-btn:hover, .dtr-btn:focus-visible { color: #9fe6ff; }
+.dtr-glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(24 * var(--px));
+    height: calc(24 * var(--px));
+    border: calc(2 * var(--px)) solid currentColor;
+    border-radius: 50%;
+    font-size: calc(14 * var(--px));
+    line-height: 1;
+}
+.dtr-glyph-sq { font-size: calc(16 * var(--px)); }
+
+/* Slide-in */
+.dtr--in .dtr-header,
+.dtr--in .dtr-left,
+.dtr--in .dtr-right { opacity: 1; transform: none; }
+.dtr--in .dtr-divider,
+.dtr--in .dtr-footer { opacity: 1; }
+
+/* Next: dim to black */
+.dtr-black {
+    position: absolute;
+    inset: 0;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 800ms ease;
+}
+.dtr--out .dtr-black { opacity: 1; }
+
+/* ── Portrait phones: list above the certificate (720×1280 stage) ─────── */
+@media (max-aspect-ratio: 4 / 5) {
+    .dtr-stage { width: min(100vw, 56.25vh); aspect-ratio: 9 / 16; }
+    .dtr-canvas { --px: calc(100cqw / 720); }
+    .dtr-header { top: calc(40 * var(--px)); }
+    .dtr-rank-title { right: calc(32 * var(--px)); }
+    .dtr-case { left: calc(32 * var(--px)); }
+    .dtr-divider { display: none; }
+    .dtr-left { left: calc(16 * var(--px)); top: calc(100 * var(--px)); width: calc(688 * var(--px)); }
+    .dtr-right { left: 0; top: calc(712 * var(--px)); height: calc(470 * var(--px)); }
+    .dtr-cert { left: calc(150 * var(--px)); top: calc(-10 * var(--px)); transform: rotate(12.3deg) scale(0.8); }
+    @keyframes dtr-cert-thud { 0%, 100% { transform: rotate(12.3deg) scale(0.8); } 40% { transform: rotate(12.3deg) scale(0.8) translateY(calc(4 * var(--px))); } }
+    .dtr-details { left: calc(32 * var(--px)); width: calc(656 * var(--px)); top: calc(40 * var(--px)); }
+    .dtr-footer { top: calc(1190 * var(--px)); }
+    .dtr-prompts { right: calc(32 * var(--px)); }
+    .dtr-bg > .dtr-bg-band { height: 6%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #dangan-trial-results, .dtr-header, .dtr-left, .dtr-right, .dtr-rows { transition-duration: 1ms !important; }
+}
+
+/* ── After the verdict: everyone off the podiums (2D stage) ──────────── */
+body.dangan-trial-standing .dangan-gcp-lectern,
+body.dangan-trial-standing .dangan-gcp-horse {
+    display: none !important;
+}
+body.dangan-trial-standing .dangan-gcp-slot.has-horse .dangan-gcp-scale-wrap {
+    transform: none;
+}
+body.dangan-trial-standing:not(.dangan-court3d) .dangan-gcp-slot.gcp-dead {
+    visibility: hidden;
+}
+/* The trial panel offers Punishment Time only. */
+.dgn-trial-panel--verdict .dgn-trial-section--goal,
+.dgn-trial-panel--verdict .dgn-trial-section--suspects,
+.dgn-trial-panel--verdict .dangan-trial-btn-group--seating,
+.dgn-trial-panel--verdict .dgn-controls-loading,
+.dgn-trial-panel--verdict #dangan-load-truth-bullets-btn {
+    display: none !important;
+}

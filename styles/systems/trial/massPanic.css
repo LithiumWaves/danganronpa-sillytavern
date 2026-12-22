@@ -331,3 +331,96 @@ body.dangan-mpd-active #dangan_monopad_button,
 body.dangan-mpd-active #dangan-level-bar {
     display: none !important;
 }
+
+/* ── Split-screen panels (DRV3) ──────────────────────────────────────────
+   Three full-screen layers, each clipped to its panel (clip-path set from
+   vfx/mpdPanels.js). --fx / --fy: where the panel's speaker stands.
+   3D: the courtroom renders the camera views underneath; 2D: each panel
+   shows its speaker's sprite. */
+
+/* The old left / centre / right portraits are replaced by the panels. */
+#dangan-nonstop-debate-overlay.mpd-active .dangan-trial-portrait-stage {
+    visibility: hidden !important;
+}
+
+.mpd-column.mpd-panel {
+    left: 0;
+    right: 0;
+    width: 100%;
+}
+
+.mpd-column.mpd-panel::before {
+    background: radial-gradient(ellipse 55% 70% at var(--fx, 50%) var(--fy, 50%),
+        transparent 30%,
+        rgba(150, 0, 0, 0.28) 62%,
+        rgba(190, 0, 0, 0.55) 100%);
+}
+.mpd-column.mpd-panel.mpd-key-col::after {
+    background: radial-gradient(ellipse 55% 70% at var(--fx, 50%) var(--fy, 50%),
+        rgba(255, 230, 0, 0.18) 0%,
+        transparent 40%,
+        rgba(255, 190, 0, 0.45) 75%,
+        rgba(255, 230, 0, 0.8) 100%);
+}
+
+.mpd-panel .mpd-col-speedline {
+    top: var(--fy, 50%);
+    left: var(--fx, 50%);
+}
+
+/* 2D: the speaker, chest on the panel's focus point. */
+.mpd-panel-sprite {
+    position: absolute;
+    left: var(--fx, 50%);
+    top: var(--fy, 50%);
+    height: calc(120vh * var(--panel-scale, 1));
+    width: auto;
+    max-width: none;
+    transform: translate(-50%, -34%);
+    pointer-events: none;
+    user-select: none;
+    z-index: 1;
+}
+.mpd-panel-sprite.mpd-sprite-in {
+    animation: mpd-sprite-in 0.28s ease-out;
+}
+@keyframes mpd-sprite-in {
+    from { opacity: 0; transform: translate(calc(-50% + 40px), -34%) scale(1.04); }
+    to   { opacity: 1; transform: translate(-50%, -34%) scale(1); }
+}
+
+/* Lock: shake the free panel's speaker, not the panel itself. */
+.mpd-panel.mpd-col-focus {
+    animation: none !important;
+}
+.mpd-panel.mpd-col-focus .mpd-panel-sprite {
+    animation: mpd-panel-sprite-shake 0.52s ease-out;
+}
+@keyframes mpd-panel-sprite-shake {
+    0%, 58%, 100% { transform: translate(-50%, -34%); }
+    8%  { transform: translate(calc(-50% - 6px), -34%); }
+    18% { transform: translate(calc(-50% + 6px), -34%); }
+    28% { transform: translate(calc(-50% - 4px), -34%); }
+    38% { transform: translate(calc(-50% + 4px), -34%); }
+    48% { transform: translate(calc(-50% - 2px), -34%); }
+}
+
+/* 2D slashes between the panels (3D draws its own). */
+.mpd-slashes {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 5;
+    filter: drop-shadow(0 0 4px rgba(255, 30, 50, 0.6));
+}
+.mpd-slashes line {
+    stroke: #8a0012;
+    stroke-width: 5px;
+    vector-effect: non-scaling-stroke;
+    stroke-linecap: square;
+}
+.mpd-panel .mpd-statement {
+    z-index: 30;
+}

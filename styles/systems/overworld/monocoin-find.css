@@ -1,0 +1,148 @@
+/* Finding Monocoins while examining (overworld/monocoinFind.js), after
+   Trigger Happy Havoc: a big coin where you looked, glinting, "NICE!" in
+   white with a cyan glow over it; then a blue bar bottom left with a small
+   coin and the count. Over the game, never in the way of a click. */
+
+.dangan-coinfind {
+    position: fixed;
+    z-index: 2500;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+}
+.dangan-coinfind-coin {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: max(84px, 15vh);
+    height: max(84px, 15vh);
+    transform: translate(-50%, -50%);
+    animation: dangan-coinfind-coin 1.5s cubic-bezier(.2, .9, .3, 1.2) both;
+}
+.dangan-coinfind-coin img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    filter: drop-shadow(0 0 1.2vh rgba(255, 196, 120, 0.55)) drop-shadow(0 0.6vh 1vh rgba(0, 0, 0, 0.6));
+}
+@keyframes dangan-coinfind-coin {
+    0% { opacity: 0; transform: translate(-50%, -50%) scale(0.35); }
+    14% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+    22%, 78% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+}
+
+/* Four-point glints that flash round the rim. */
+.dangan-coinfind-glint {
+    position: absolute;
+    width: 28%;
+    height: 28%;
+    margin: -14% 0 0 -14%;
+    background:
+        radial-gradient(circle, #fff 0 9%, rgba(255, 240, 200, 0.9) 10%, transparent 34%),
+        conic-gradient(from 45deg, transparent 0 20deg, #fff8d8 22deg 23deg, transparent 25deg 110deg, #fff8d8 112deg 113deg, transparent 115deg 200deg, #fff8d8 202deg 203deg, transparent 205deg 290deg, #fff8d8 292deg 293deg, transparent 295deg);
+    border-radius: 50%;
+    mix-blend-mode: screen;
+    opacity: 0;
+    animation: dangan-coinfind-glint 0.55s ease-out both;
+}
+.dangan-coinfind-glint.is-a { left: 84%; top: 22%; animation-delay: 0.22s; }
+.dangan-coinfind-glint.is-b { left: 14%; top: 70%; animation-delay: 0.48s; }
+.dangan-coinfind-glint.is-c { left: 88%; top: 74%; animation-delay: 0.74s; }
+@keyframes dangan-coinfind-glint {
+    0% { opacity: 0; transform: scale(0.2) rotate(0deg); }
+    40% { opacity: 1; transform: scale(1.1) rotate(25deg); }
+    100% { opacity: 0; transform: scale(0.6) rotate(45deg); }
+}
+
+.dangan-coinfind-nice {
+    position: absolute;
+    left: 0;
+    top: calc(max(84px, 15vh) / -2 - 1.2vh);
+    transform: translate(-50%, -100%);
+    color: #fff;
+    font: 800 max(18px, 3.6vh) / 1 "Rajdhani", "Barlow Condensed", "Noto Sans", sans-serif;
+    letter-spacing: 0.1em;
+    white-space: nowrap;
+    -webkit-text-stroke: 0.08vh #a9e6ff;
+    text-shadow: 0 0 0.6vh #3ab8ff, 0 0 1.6vh #1d8fe0, 0 0.25vh 0 #0b3c66;
+    animation: dangan-coinfind-nice 1.5s ease-out both;
+}
+@keyframes dangan-coinfind-nice {
+    0%, 16% { opacity: 0; transform: translate(-50%, -70%) scale(0.7); }
+    26% { opacity: 1; transform: translate(-50%, -100%) scale(1.08); }
+    32%, 72% { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -100%) scale(1); }
+}
+
+/* The count: a blue band fading out to the right, the coin over its left
+   end, the digits in a blocky pixel face. */
+.dangan-coinbar {
+    position: fixed;
+    left: 0;
+    bottom: max(14px, 3vh);
+    z-index: 2500;
+    display: flex;
+    align-items: center;
+    gap: 1vh;
+    width: min(420px, 46vw);
+    height: max(26px, 4.2vh);
+    padding-left: max(8px, 1.2vh);
+    background: linear-gradient(90deg, #2fa8ee 0%, #1f7fc4 35%, rgba(18, 90, 150, 0.55) 70%, transparent 100%);
+    pointer-events: none;
+    animation: dangan-coinbar-in 0.26s cubic-bezier(.2, .9, .3, 1) both;
+}
+.dangan-coinbar img {
+    width: max(34px, 6vh);
+    height: max(34px, 6vh);
+    flex: none;
+    border-radius: 50%;
+    filter: drop-shadow(0 0.3vh 0.5vh rgba(0, 0, 0, 0.6));
+}
+.dangan-coinbar-count {
+    color: #fff;
+    font: 700 max(14px, 2.6vh) / 1 "Press Start 2P", "Courier New", monospace;
+    letter-spacing: 0.12em;
+    text-shadow: 0 0.2vh 0 rgba(0, 0, 0, 0.45);
+}
+.dangan-coinbar.is-out { animation: dangan-coinbar-out 0.3s ease-in both; }
+@keyframes dangan-coinbar-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes dangan-coinbar-out { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(0 100% 0 0); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .dangan-coinfind-coin, .dangan-coinfind-nice, .dangan-coinfind-glint, .dangan-coinbar, .dangan-coinbar.is-out { animation-duration: 0.01s; }
+}
+
+/* A gift found while examining (playItemFind): its picture instead of the
+   coin, and the bar names it. */
+.dangan-coinfind.is-item .dangan-itemfind-pic {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 0 1.2vh rgba(255, 220, 120, 0.6)) drop-shadow(0 0.6vh 1vh rgba(0, 0, 0, 0.6));
+}
+.dangan-itemfind-pic.is-glyph svg, .dangan-itembar-pic.is-glyph svg { display: block; width: 100%; height: 100%; }
+.dangan-coinbar.is-item { width: min(520px, 60vw); }
+.dangan-coinbar.is-item .dangan-itembar-pic {
+    width: max(34px, 6vh);
+    height: max(34px, 6vh);
+    flex: none;
+    object-fit: contain;
+    filter: drop-shadow(0 0.3vh 0.5vh rgba(0, 0, 0, 0.6));
+}
+.dangan-itembar-text {
+    display: flex;
+    align-items: baseline;
+    gap: 1vh;
+    min-width: 0;
+    color: #fff;
+    font: 700 max(14px, 2.4vh) / 1 "Rajdhani", "Barlow Condensed", "Noto Sans", sans-serif;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    text-shadow: 0 0.2vh 0 rgba(0, 0, 0, 0.45);
+    white-space: nowrap;
+}
+.dangan-itembar-text b { font-size: 0.72em; letter-spacing: 0.24em; opacity: 0.85; }
+.dangan-itembar-text > span { overflow: hidden; text-overflow: ellipsis; }

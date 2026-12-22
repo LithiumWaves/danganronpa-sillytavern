@@ -1,0 +1,88 @@
+/* Line spawn editor (vfx/lineSpawnEditor.js): a side panel with its own
+   preview stage, styled like the camera move editor. */
+#dgn-spawn-editor {
+    --dse-bg: rgba(14, 12, 22, 0.96);
+    --dse-line: rgba(255, 255, 255, 0.14);
+    --dse-accent: #ffb02e;
+    --dse-text: #f2eef8;
+    --dse-dim: #a59fb4;
+    position: fixed; top: 0; right: 0; bottom: 0;
+    width: min(460px, 100vw);
+    z-index: 2147483646;
+    display: flex; flex-direction: column;
+    background: var(--dse-bg);
+    border-left: 2px solid var(--dse-accent);
+    color: var(--dse-text);
+    font: 13px/1.35 'Noto Sans', system-ui, sans-serif;
+    box-shadow: -8px 0 28px rgba(0, 0, 0, 0.5);
+}
+#dgn-spawn-editor * { box-sizing: border-box; }
+#dgn-spawn-editor .dse-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--dse-line); }
+#dgn-spawn-editor .dse-title { font-weight: 900; letter-spacing: 0.12em; color: var(--dse-accent); }
+#dgn-spawn-editor .dse-body { flex: 1; overflow-y: auto; padding: 4px 12px 16px; }
+#dgn-spawn-editor .dse-row { display: flex; gap: 6px; align-items: center; padding: 4px 12px; }
+#dgn-spawn-editor .dse-body .dse-row { padding: 4px 0; }
+#dgn-spawn-editor .dse-wrap { flex-wrap: wrap; }
+#dgn-spawn-editor .dse-grow { flex: 1; min-width: 0; }
+#dgn-spawn-editor .dse-small { font-size: 12px; color: var(--dse-dim); }
+#dgn-spawn-editor .dse-small > span:first-child { min-width: 120px; }
+#dgn-spawn-editor .dse-section { margin: 14px 0 6px; font-size: 11px; font-weight: 800; letter-spacing: 0.14em; color: var(--dse-dim); border-bottom: 1px solid var(--dse-line); padding-bottom: 3px; }
+#dgn-spawn-editor .dse-btn { background: rgba(255, 255, 255, 0.08); color: var(--dse-text); border: 1px solid var(--dse-line); border-radius: 4px; padding: 4px 9px; cursor: pointer; font: inherit; font-size: 12px; }
+#dgn-spawn-editor .dse-btn:hover:not(:disabled) { border-color: var(--dse-accent); }
+#dgn-spawn-editor .dse-btn:disabled { opacity: 0.4; cursor: default; }
+#dgn-spawn-editor .dse-danger:hover:not(:disabled) { background: rgba(255, 61, 122, 0.25); }
+#dgn-spawn-editor .dse-select, #dgn-spawn-editor .dse-input, #dgn-spawn-editor .dse-num {
+    background: rgba(0, 0, 0, 0.35); color: var(--dse-text); border: 1px solid var(--dse-line); border-radius: 4px; padding: 4px 6px; font: inherit; min-width: 0;
+}
+#dgn-spawn-editor .dse-num { width: 100%; padding: 2px 4px; }
+#dgn-spawn-editor .dse-field { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
+#dgn-spawn-editor .dse-field > span { font-size: 11px; color: var(--dse-dim); }
+#dgn-spawn-editor .dse-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; align-items: end; }
+#dgn-spawn-editor .dse-check { display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 2px 0; }
+#dgn-spawn-editor .dse-field-row { margin: 6px 0 10px; }
+#dgn-spawn-editor .dse-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+#dgn-spawn-editor .dse-checks3 { grid-template-columns: 1fr 1fr 1fr; }
+#dgn-spawn-editor .dse-spawn { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 4px 6px; align-items: center; }
+#dgn-spawn-editor .dse-note { font-size: 12px; color: var(--dse-dim); padding: 2px 12px; }
+#dgn-spawn-editor .dse-body .dse-note { padding: 2px 0; }
+#dgn-spawn-editor .dse-tpl-note { color: #ffd27a; }
+#dgn-spawn-editor .dse-scrub, #dgn-spawn-editor input[type="range"] { accent-color: var(--dse-accent); }
+#dgn-spawn-editor .dse-time { width: 64px; text-align: right; color: var(--dse-dim); font-variant-numeric: tabular-nums; }
+/* Preview stage: a 16:9 window with a dark courtroom-ish gradient. */
+#dgn-spawn-editor .dse-stage { margin: 8px 0 4px; border: 1px solid var(--dse-line); border-radius: 6px; overflow: hidden; }
+#dgn-spawn-editor .dse-stage-inner {
+    position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+    background: radial-gradient(ellipse at 50% 120%, #3a1d3d 0%, #14122a 60%, #0b0a16 100%);
+}
+#dgn-spawn-editor .dse-line {
+    position: absolute !important; left: 0 !important; top: 0 !important;
+    width: max-content !important; max-width: none !important;
+    font-size: 15px !important; white-space: nowrap; pointer-events: none;
+    transform-origin: center center; animation: none !important;
+}
+#dgn-spawn-editor .dse-spawnmark {
+    position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px;
+    border: 1px dashed rgba(255, 176, 46, 0.7); border-radius: 50%; pointer-events: none;
+}
+#dgn-spawn-editor .dse-lane-label { font-size: 11px; color: var(--dse-dim); margin-top: 4px; }
+#dgn-spawn-editor .dse-lane {
+    position: relative; height: 30px; margin: 2px 0 4px; border-radius: 4px; cursor: default; touch-action: none;
+    background: repeating-linear-gradient(90deg, rgba(255,255,255,0.05) 0 1px, transparent 1px 10%), rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--dse-line);
+}
+#dgn-spawn-editor .dse-lane[data-lane="exit"] { background-color: rgba(60, 0, 20, 0.35); }
+#dgn-spawn-editor .dse-track { position: absolute; inset: 0 8px; }
+#dgn-spawn-editor .dse-key { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; background: #fff; transform: rotate(45deg); border: 2px solid #3a3550; cursor: grab; }
+#dgn-spawn-editor .dse-key.dse-sel { background: var(--dse-accent); border-color: #fff; }
+#dgn-spawn-editor .dse-kf-head, #dgn-spawn-editor .dse-kf { display: grid; grid-template-columns: 118px 1fr 62px 54px; gap: 6px; align-items: center; margin: 3px 0; }
+#dgn-spawn-editor .dse-kf-head { font-size: 11px; color: var(--dse-dim); }
+#dgn-spawn-editor .dse-kf-head span:first-child { grid-column: 1 / 3; }
+#dgn-spawn-editor .dse-kf input[type="range"] { min-width: 0; }
+#dgn-spawn-editor .dse-kf.dse-inherit { opacity: 0.55; }
+#dgn-spawn-editor .dse-warn { color: #ffb347; font-size: 12px; margin-top: 6px; }
+#dgn-spawn-editor .dse-mixval { width: 30px; text-align: right; }
+#dgn-spawn-editor.dse-readonly .dse-keypanel, #dgn-spawn-editor.dse-readonly .dse-hold { opacity: 0.75; }
+@media (max-width: 520px) {
+    #dgn-spawn-editor { width: 100vw; }
+    #dgn-spawn-editor .dse-kf, #dgn-spawn-editor .dse-kf-head { grid-template-columns: 100px 1fr 54px 48px; }
+}
