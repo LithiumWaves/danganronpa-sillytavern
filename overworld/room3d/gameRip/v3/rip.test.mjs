@@ -164,4 +164,27 @@ assert(gRoom.meshes[0].uvs[2] === 1 && !gRoom.meshes[0].uv1, '52-byte layout: uv
 // The plain 48-byte layout has a tangent, not a second set.
 assert(!room3d.meshes[0].uv1 && !room3d.meshes[0].colors && !room3d.meshes[0].blend, 'plain layout: no uv2, colours or blend');
 
+
+// Layouts without a tangent (the 5th floor's): 40 bytes = uv + uv2 (type
+// 516), 44 = colour + uv + uv2 (type 517). The lightmap's coordinates
+// were missed there, so the walls were drawn unshaded.
+for (const colors of [null, [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]]) {
+    const flat = buildSrd({
+        meshName: 'wall', positions: [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0], uvs: [0, 0, 8, 0, 8, 8, 0, 8], tris: [0, 1, 2, 0, 2, 3],
+        uv1: [0.1, 0.1, 0.5, 0.1, 0.5, 0.6, 0.1, 0.6], colors, tangent: false,
+        texture: { name: 'kabe.tga', width: 8, height: 8, format: 0x0f, data: bc1(0x07e0) },
+        lightmap: { name: 'lm_room.tga', width: 8, height: 8, format: 0x0f, data: bc1(0xf800) },
+    });
+    const fCpk = new Blob([buildCpk([{ path: 'stage/st06_hall.spc', data: buildSpc([
+        { name: 'f.srd', data: flat.srd }, { name: 'f.srdi', data: flat.srdi }, { name: 'f.srdv', data: flat.srdv },
+    ]) }])]);
+    const fScan = await scanGameArchive(fCpk);
+    const fLoaded = await loadRoom(fCpk, fScan, fScan.rooms[0]);
+    const vi = fLoaded.parts[0].model.vtxInfo[0];
+    const want = colors ? { stride: 44, type: 517, uv: '0+28', uv1: '0+36' } : { stride: 40, type: 516, uv: '0+24', uv1: '0+32' };
+    assert(vi.sections[0].stride === want.stride && vi.meshType === want.type && vi.uv === want.uv && vi.uv1 === want.uv1, 'no-tangent layout: ' + JSON.stringify(vi));
+    const fw = assembleRoom(fLoaded).meshes[0];
+    assert(fw.lightKey === 'lm_room.tga' && Math.abs(fw.uv1[5] - 0.6) < 1e-6 && fw.uvs[2] === 8, 'no-tangent wall keeps its lightmap');
+}
+
 console.log('v3 rip: all passed');

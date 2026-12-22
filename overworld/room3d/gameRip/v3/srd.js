@@ -225,23 +225,31 @@ function vtx(main) {
     return { meshType, vertexCount, sections, head: [dv.getInt32(0, true), dv.getInt16(4, true), dv.getInt16(0x0c, true), main[0x0e]] };
 }
 
-// One-section vertices, from the stride (checked on real rooms):
-//   32 position, normal, uv          48 ... uv, tangent(16)
-//   52 position, normal, RGBA8 colour, uv @28, tangent
-//   56 ... uv, uv2 @32, tangent      60 ... colour, uv @28, uv2 @36, tangent
+// One-section vertices: position(12), normal(12), then [RGBA8 colour(4)],
+// uv sets (8 each), [tangent(16)]. The mesh type counts the attributes
+// (515 = 3: position, normal, uv), so with the stride it says which:
+//   40 type 516  uv, uv2            48 type 516  uv, tangent
+//   44 type 517  colour, uv, uv2    52 type 517  colour, uv, tangent
+//   56 type 517  uv, uv2, tangent   60 type 518  colour, uv, uv2, tangent
 // The colour (meshes that name "colorSet1") is there when stride % 8 is 4.
-export function singleLayout(stride) {
+// Checked on real rooms (the 5th floor has no tangents, the 1st and 3rd do).
+export function singleLayout(stride, meshType = 0) {
     if (stride < 32) return { color: null, uv: null, uv1: null };
     const color = stride % 8 === 4 ? 24 : null;
     const base = color != null ? 28 : 24;
     const rest = stride - base;
-    return { color, uv: rest >= 8 ? base : null, uv1: rest >= 32 ? base + 8 : null };
+    const attrs = meshType - 512 - 2 - (color != null ? 1 : 0); // uv sets + tangent
+    let uvSets;
+    const tangent = rest / 8 - attrs;
+    if (attrs >= 1 && Number.isInteger(tangent) && (tangent === 0 || tangent === 1)) uvSets = attrs - tangent;
+    else uvSets = rest >= 32 ? 2 : rest >= 8 ? 1 : 0; // unknown type: assume a tangent
+    return { color, uv: uvSets >= 1 ? base : null, uv1: uvSets >= 2 ? base + 8 : null };
 }
 
 // Where a texture's UVs sit: with one section see singleLayout; with more,
 // DRV3-Sharp reads them from the third (the second holds weights).
-function uvSource(sections) {
-    if (sections.length === 1) { const at = singleLayout(sections[0].stride).uv; return at != null ? { section: 0, offset: at } : null; }
+function uvSource(sections, meshType) {
+    if (sections.length === 1) { const at = singleLayout(sections[0].stride, meshType).uv; return at != null ? { section: 0, offset: at } : null; }
     if (sections.length >= 3 && sections[2].stride >= 8) return { section: 2, offset: 0 };
     if (sections.length === 2 && sections[1].stride === 8) return { section: 1, offset: 0 };
     return null;
@@ -252,7 +260,7 @@ function uvSource(sections) {
 // vary over the mesh. A guess until checked against real rooms; the
 // report says where it was found.
 function secondUvSource(g, v, first) {
-    if (v.sections.length === 1) { const at = singleLayout(v.sections[0].stride).uv1; return at != null ? { section: 0, offset: at } : null; }
+    if (v.sections.length === 1) { const at = singleLayout(v.sections[0].stride, v.meshType).uv1; return at != null ? { section: 0, offset: at } : null; }
     const n = v.vertexCount;
     const cands = [];
     v.sections.forEach((sec, si) => {
@@ -433,7 +441,7 @@ function readVertices(v, geo, idx, name, warnings) {
         positions[i * 3 + 2] = g.getFloat32(at + 8, true);
     }
     let uvs = null;
-    const src = uvSource(v.sections);
+    const src = uvSource(v.sections, v.meshType);
     if (src) {
         const s = v.sections[src.section];
         if (s.start + s.stride * (n - 1) + src.offset + 8 <= geo.length) {
@@ -458,7 +466,7 @@ function readVertices(v, geo, idx, name, warnings) {
     }
     // Vertex colours (RGBA8), as 0..1 RGBA.
     let colors = null;
-    const colorAt = v.sections.length === 1 ? singleLayout(s0.stride).color : null;
+    const colorAt = v.sections.length === 1 ? singleLayout(s0.stride, v.meshType).color : null;
     if (colorAt != null) {
         colors = new Float32Array(n * 4);
         for (let i = 0; i < n * 4; i++) colors[i] = geo[s0.start + Math.floor(i / 4) * s0.stride + colorAt + (i & 3)] / 255;
@@ -546,12 +554,14 @@ function withStrings(headLen, strings) {
 //   slots: the mesh's map table, e.g. { map1: ['COLORMAP1'], lightmap: ['COLORMAP0'] }
 //   colors: RGBA 0..255 per vertex (a "colorSet1" layout: 52, or 60 with uv1)
 //   flag: the mesh's flag string ('alpha' for see-through ones)
+//   tangent: false for the layouts without one (the 5th floor's)
 //   Vertices are laid out as the game's: position, normal, [colour], uv,
-//   [uv2], tangent.
-export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture, uv1 = null, lightmap = null, tree = false, slots = null, colors = null, flag = '' }) {
+//   [uv2], [tangent]; the mesh type counts them (512 + attributes).
+export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture, uv1 = null, lightmap = null, tree = false, slots = null, colors = null, flag = '', tangent = true }) {
     const n = positions.length / 3;
     const cAt = colors ? 24 : null, uAt = colors ? 28 : 24;
-    const stride = uAt + 8 + (uv1 ? 8 : 0) + 16;
+    const stride = uAt + 8 + (uv1 ? 8 : 0) + (tangent ? 16 : 0);
+    const meshType = 512 + 2 + (colors ? 1 : 0) + (uv1 ? 2 : 1) + (tangent ? 1 : 0);
     const geo = new Uint8Array(n * stride);
     const g = new DataView(geo.buffer);
     for (let i = 0; i < n; i++) {
@@ -568,7 +578,7 @@ export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture, uv
             g.setFloat32(i * stride + uAt + 8, uv1[i * 2], true);
             g.setFloat32(i * stride + uAt + 12, uv1[i * 2 + 1], true);
         }
-        g.setFloat32(i * stride + stride - 16, 1, true); // tangent
+        if (tangent) g.setFloat32(i * stride + stride - 16, 1, true);
     }
     const idx = new Uint8Array(tris.length * 2);
     const d = new DataView(idx.buffer);
@@ -587,7 +597,7 @@ export function buildSrd({ meshName = 'mesh0', positions, uvs, tris, texture, uv
     const vtxMain = new Uint8Array(0x30);
     const vdv = new DataView(vtxMain.buffer);
     vdv.setInt32(0, 0, true);
-    vdv.setInt16(6, uv1 ? 517 : 0, true);
+    vdv.setInt16(6, meshType, true);
     vdv.setInt32(8, n, true);
     vtxMain[0x0f] = 1;
     vdv.setUint16(0x10, 0x28, true);

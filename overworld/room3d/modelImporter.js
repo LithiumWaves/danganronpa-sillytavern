@@ -218,6 +218,8 @@ function shadowMasks(buckets, u) {
     const mask = findDropShadows(all, u, groups);
     return buckets.map((b, i) => {
         if (b.material.name?.endsWith(SHADOW_SUFFIX)) return null;
+        // Light added onto the scene (stacked light shafts) casts no shadow.
+        if (b.material.userData?.blend === 'add') return null;
         const t0 = starts[i] / 9, n = b.merged.attributes.position.array.length / 9;
         return mask.subarray(t0, t0 + n);
     });
